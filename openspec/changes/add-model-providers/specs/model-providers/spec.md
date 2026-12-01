@@ -5,18 +5,29 @@ Lets every Little Helper component talk to any supported language model through 
 ## ADDED Requirements
 
 ### Requirement: Protocol-based providers
-A provider SHALL be defined by an id, a wire protocol (`openai-responses`, `anthropic-messages` or `chat-completions`), a base URL, an API key source and a list of model ids. A model SHALL be addressed as `<provider>/<model>`.
+A provider SHALL be defined by an id, a wire protocol (`openai-responses`, `anthropic-messages` or `chat-completions`), a base URL, an API key source and a list of model ids. A model SHALL be addressed as `<provider>/<model>`, split at the first `/` only, because model ids may themselves contain `/` (e.g. OpenRouter's `anthropic/claude-x`). A provider MAY declare extra HTTP headers sent with every request.
 
 #### Scenario: Same protocol, different vendor
 - **WHEN** provider `kimi` is configured with protocol `anthropic-messages` and base URL `https://api.moonshot.ai/anthropic`
 - **THEN** requests to `kimi/<model>` use the Anthropic Messages wire format against that URL
 
+#### Scenario: Model id containing a slash
+- **WHEN** a caller requests `openrouter/anthropic/claude-x`
+- **THEN** the provider is `openrouter` and the model id sent upstream is `anthropic/claude-x`
+
 #### Scenario: Unknown model address
 - **WHEN** a caller requests `nope/model-x` and no provider `nope` exists
 - **THEN** the call fails with an `invalid_request` error naming the unknown provider
 
-### Requirement: Built-in presets and user configuration
-Little Helper SHALL ship presets for `openai` (openai-responses, `https://api.openai.com/v1`), `kimi` (chat-completions, `https://api.moonshot.ai/v1`), `anthropic` (anthropic-messages, `https://api.anthropic.com`) and `ollama` (chat-completions, `http://127.0.0.1:11434/v1`, no key). Entries in `providers.yaml` in the config directory SHALL override presets field by field and MAY add new providers.
+### Requirement: Built-in presets
+Little Helper SHALL ship presets: `openai` (openai-responses, `https://api.openai.com/v1`), `kimi` (chat-completions, `https://api.moonshot.ai/v1`), `anthropic` (anthropic-messages, `https://api.anthropic.com`), `openrouter` (chat-completions, `https://openrouter.ai/api/v1`, header `X-OpenRouter-Title: Little Helper`) and `ollama` (chat-completions, `http://127.0.0.1:11434/v1`, no key). Cloud presets use key source `keychain:<provider id>`.
+
+#### Scenario: OpenRouter attribution header
+- **WHEN** a request is sent to `openrouter/<model>`
+- **THEN** it carries the header `X-OpenRouter-Title: Little Helper` and the bearer key from `keychain:openrouter`
+
+### Requirement: User configuration
+Entries in `providers.yaml` in the config directory SHALL override presets field by field and MAY add new providers.
 
 #### Scenario: Override a preset's protocol
 - **WHEN** `providers.yaml` sets `kimi.protocol: openai-responses` and `kimi.base_url: https://api.moonshot.ai/v1`
@@ -75,7 +86,11 @@ A request MAY carry a JSON schema for the answer. Adapters SHALL use the provide
 - **THEN** the call fails with `invalid_output` and the raw text is available to the caller
 
 ### Requirement: Error classes
-Failures SHALL be classified as `auth`, `rate_limit` (with retry-after when given), `context_length`, `invalid_request`, `invalid_output`, `server`, `network` or `timeout`.
+Failures SHALL be classified as `auth`, `billing` (insufficient credits or spending limit, e.g. HTTP 402), `rate_limit` (with retry-after when given), `context_length`, `invalid_request`, `invalid_output`, `server`, `network` or `timeout`.
+
+#### Scenario: Out of credits
+- **WHEN** OpenRouter answers 402 without a `Retry-After` header
+- **THEN** the call fails with `billing` and is not retried
 
 #### Scenario: Context too long
 - **WHEN** the provider rejects a request because the input exceeds the model's context window
@@ -102,3 +117,14 @@ Requests SHALL use a 10 s connect timeout, and a stream SHALL fail with `timeout
 #### Scenario: Silent server
 - **WHEN** a server accepts the connection but sends nothing
 - **THEN** the call fails with `timeout` after the idle limit
+
+### Requirement: Tolerant stream parsing
+Stream parsers SHALL ignore SSE comment lines (starting with `:`, e.g. OpenRouter's `: OPENROUTER PROCESSING` keep-alive) and unknown event types, and SHALL turn an error delivered inside the stream (e.g. a Chat Completions chunk with an `error` object or `finish_reason: "error"`) into an error event classified by its code.
+
+#### Scenario: Keep-alive comments
+- **WHEN** a stream contains `: OPENROUTER PROCESSING` lines between data events
+- **THEN** the resulting events are the same as without those lines
+
+#### Scenario: Error chunk mid-stream
+- **WHEN** a Chat Completions stream sends a text delta and then a chunk with `error: {code: 502, message: "upstream"}` and `finish_reason: "error"`
+- **THEN** the caller receives the text delta and then a `server` error event

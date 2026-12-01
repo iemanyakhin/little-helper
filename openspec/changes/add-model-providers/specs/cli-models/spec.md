@@ -28,3 +28,10 @@ Gives the user a direct way to configure keys, see which models are usable and g
 #### Scenario: Missing key
 - **WHEN** the key for the provider is missing
 - **THEN** stderr shows the `auth` error with the `lh secret set` hint and the exit status is 1
+
+### Requirement: Remote model catalog
+`lh models <provider> --remote [--filter <text>]` SHALL fetch the provider's model list from its `/models` endpoint (OpenAI-compatible shape `data[].id`) and print matching ids, so the user can pick OpenRouter models without copying ids from the website.
+
+#### Scenario: Filter OpenRouter catalog
+- **WHEN** the user runs `lh models openrouter --remote --filter claude`
+- **THEN** only model ids containing `claude` are printed, each usable as `openrouter/<id>`
