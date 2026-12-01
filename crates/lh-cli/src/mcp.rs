@@ -312,6 +312,7 @@ impl ServerHandler for MemoryServer {
                 ));
             }
         }
+        trace_initialize(&request);
         if let Some(name) = client_name(&request.client_info) {
             *self.client.lock().expect("client lock") = Some(name);
         }
@@ -338,10 +339,12 @@ impl ServerHandler for MemoryServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        // MCP 2026-07-28 has no `initialize`: the client sends its identity in each request's
+        // `_meta` (`io.modelcontextprotocol/clientInfo`, SEP-2575). `client_info()` checks the
+        // request meta first and falls back to the handshake's peer info.
         let client = context
-            .peer
-            .peer_info()
-            .and_then(|i| client_name(&i.client_info))
+            .client_info()
+            .and_then(|i| client_name(&i))
             .or_else(|| self.client.lock().expect("client lock").clone())
             .unwrap_or_else(|| "unknown".into());
         let known = matches!(request.name.as_ref(), SEARCH | GET)
@@ -794,5 +797,29 @@ mod client_name_tests {
             Some("Codex")
         );
         assert_eq!(client_name(&imp("", None)), None);
+    }
+}
+
+/// Append the client's `initialize` identity (name, title, version, protocol) to
+/// `<logs>/mcp-clients.log`, so a client that shows up as "unknown" can be diagnosed.
+fn trace_initialize(request: &InitializeRequestParams) {
+    use std::io::Write;
+    let dir = lh_platform::paths::current().logs;
+    if lh_platform::paths::ensure_dir(&dir).is_err() {
+        return;
+    }
+    let line = serde_json::json!({
+        "at": jiff::Timestamp::now().to_string(),
+        "name": request.client_info.name,
+        "title": request.client_info.title,
+        "version": request.client_info.version,
+        "protocol": request.protocol_version.to_string(),
+    });
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("mcp-clients.log"))
+    {
+        let _ = writeln!(f, "{line}");
     }
 }

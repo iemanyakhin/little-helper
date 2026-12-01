@@ -493,3 +493,47 @@ fn write_claude_code_runs_claude_mcp_add() {
     );
     assert_eq!(&args[9..], ["mcp", "serve"]);
 }
+
+/// MCP 2026-07-28 clients (e.g. Codex app-server 0.171) skip `initialize` and name themselves
+/// in each request's `_meta`; the access log must still show the client (found live with Codex).
+#[test]
+fn stateless_client_named_in_request_meta() {
+    use std::io::{BufRead, BufReader, Write};
+    let env = Env::start("");
+    env.add("Не пьёт кофе, пьёт чай", false);
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("lh"))
+        .args(["mcp", "serve"])
+        .env("LH_HOME", env.home.path())
+        .env("LH_SECRET_STORE", "memory")
+        .env("LH_DAEMON", &env.url)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let request = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {
+            "name": "memory_search",
+            "arguments": {"query": "чай"},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "0.171.0"},
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
+        }
+    });
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{request}").unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("пьёт чай"), "{line}");
+    drop(stdin);
+    let _ = child.wait();
+    let out = env.lh().args(["mcp", "log"]).assert().success();
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("codex-mcp-client"), "{stdout}");
+    assert!(!stdout.contains("unknown"), "{stdout}");
+}

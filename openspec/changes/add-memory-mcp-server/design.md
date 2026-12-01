@@ -27,3 +27,7 @@ Implemented with `rmcp` 3.12 (default features off; `server` + `transport-io`, t
    - Codex: `--write` appends a `[mcp_servers.little-helper]` table (`command`, `args`, optional `.env`) to `~/.codex/config.toml`, leaving the rest of the file byte for byte; an existing table with other content is not touched (the user is told to edit it).
    - Cursor: `--write` merges `mcpServers.little-helper = {type: "stdio", command, args, env?}` into `~/.cursor/mcp.json`; an invalid file is never overwritten. The file is rewritten by `serde_json`, so key order and formatting of the rest of the file may change (the backup keeps the original).
    - All three were verified, so all three support `--write`; none is print-only. Backups are `<file>.lh-backup-<YYYYMMDD-HHMMSS>` next to the file.
+
+## Live finding (2026-12-01)
+
+Codex in the ChatGPT app (app-server 0.171.0-alpha) speaks MCP 2026-07-28, which has no `initialize`: client identity arrives per request in `_meta` (`io.modelcontextprotocol/clientInfo`, SEP-2575). The access log showed `unknown` until `call_tool` used `RequestContext::client_info()` (meta first, then handshake). Test: `stateless_client_named_in_request_meta`. `lh mcp serve` also appends each `initialize` identity to `<logs>/mcp-clients.log` for diagnosis (legacy handshakes only).

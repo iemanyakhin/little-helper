@@ -5,7 +5,7 @@ Shares the user's memory with other AI agents through MCP, read-mostly and witho
 ## ADDED Requirements
 
 ### Requirement: MCP server over stdio
-`lh mcp serve` SHALL run an MCP server on stdio that connects to the running daemon; if the daemon is not running it SHALL fail the MCP initialization with an error telling how to start it. It SHALL expose `memory_search` (query, limit, include_history) and `memory_get` (id) returning fact text, kind, validity and source.
+`lh mcp serve` SHALL run an MCP server on stdio that connects to the running daemon; if the daemon is not running it SHALL fail the MCP initialization (or, for clients of protocol versions without `initialize`, each request) with an error telling how to start it. The client name for the access log SHALL come from the request's `_meta` client info when present, else from the handshake. It SHALL expose `memory_search` (query, limit, include_history) and `memory_get` (id) returning fact text, kind, validity and source.
 
 #### Scenario: Search from another agent
 - **WHEN** an MCP client calls `memory_search` with "отчёты"
