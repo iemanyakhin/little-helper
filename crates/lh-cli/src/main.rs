@@ -2,6 +2,7 @@
 //! memory-facts, memory-review, git-backup, memory-mcp-server, temporal, cli-settings).
 
 mod backup;
+mod brief;
 mod calendar;
 mod capture;
 mod chat;
@@ -210,6 +211,18 @@ enum Command {
     /// Mark a task item done.
     Done {
         id: String,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The morning brief: today's (or --date's) stored brief, or a new one with --now.
+    Brief {
+        /// Build a brief now instead of showing the stored one.
+        #[arg(long)]
+        now: bool,
+        /// The day, YYYY-MM-DD (default today).
+        #[arg(long)]
+        date: Option<String>,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -739,6 +752,7 @@ async fn main() -> ExitCode {
         Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
+        Command::Brief { now, date, json } => brief::run(&cli.daemon, now, date, json).await,
         Command::Calendar { command } => calendar::run(&cli.daemon, command).await,
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,

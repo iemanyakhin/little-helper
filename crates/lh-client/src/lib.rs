@@ -2,6 +2,7 @@
 //! (add-desktop-shell design §2): token discovery, typed requests, the thread event stream with
 //! resume, and service installation.
 
+mod brief;
 mod calendar;
 pub mod service;
 

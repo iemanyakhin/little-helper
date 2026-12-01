@@ -76,6 +76,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         )
         .with_cache(paths.cache.clone())
         .with_tools(lhd::tools::Registry::standard(tool_env))
+        .with_scheduler()
         // EventKit is touched only by `lh calendar connect eventkit` and by reads of a
         // connected account (add-calendar-read design §4).
         .with_calendar(lhd::calendar::Backends::system(Arc::from(

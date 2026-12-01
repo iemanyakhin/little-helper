@@ -5,6 +5,8 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod backup_api;
+pub mod brief;
+pub mod brief_api;
 pub mod calendar;
 pub mod calendar_api;
 pub mod clarify;
@@ -17,6 +19,7 @@ pub mod memory;
 pub mod memory_api;
 pub mod models;
 pub mod modules;
+pub mod scheduler;
 pub mod settings;
 pub mod settings_api;
 pub mod store;
@@ -55,6 +58,11 @@ pub struct Options {
     pub clock: store::Clock,
     /// Calendar sources and the secret store for CalDAV passwords (offline by default).
     pub calendar: calendar::Backends,
+    /// Where briefs go besides the app when `nudges.channels` has `telegram` (a stub until
+    /// the bot exists).
+    pub telegram: Arc<dyn brief::BriefChannel>,
+    /// Run scheduled jobs in the background (`lhd` sets it; tests tick by hand).
+    pub run_scheduler: bool,
 }
 
 impl Options {
@@ -68,7 +76,15 @@ impl Options {
             tools: Arc::new(tools::Registry::builtin()),
             clock: store::system_clock(),
             calendar: calendar::Backends::offline(),
+            telegram: Arc::new(brief::TelegramStub),
+            run_scheduler: false,
         }
+    }
+
+    /// Run scheduled jobs (the morning brief) in the background.
+    pub fn with_scheduler(mut self) -> Options {
+        self.run_scheduler = true;
+        self
     }
 
     /// Use this cache directory.
@@ -100,6 +116,8 @@ pub struct Daemon {
     token: Arc<str>,
     started: Instant,
     calendar: Arc<calendar::Calendar>,
+    briefs: Arc<brief::Briefs>,
+    scheduler: Arc<scheduler::Scheduler>,
 }
 
 impl Daemon {
@@ -164,6 +182,19 @@ impl Daemon {
             time.clone(),
             inbox.clone(),
             task_events,
+        ));
+        let briefs = Arc::new(brief::Briefs::new(
+            store.clone(),
+            time.clone(),
+            inbox.clone(),
+            calendar.clone(),
+            o.telegram.clone(),
+        ));
+        let scheduler = Arc::new(scheduler::Scheduler::new(
+            store.clone(),
+            time.clone(),
+            modules.clone(),
+            briefs.clone(),
         ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
@@ -249,7 +280,16 @@ impl Daemon {
         } else {
             tracing::warn!("no async runtime: automatic memory backup is off");
         }
+        if o.run_scheduler {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                scheduler.spawn();
+            } else {
+                tracing::warn!("no async runtime: the scheduler is off");
+            }
+        }
         Ok(Daemon {
+            briefs,
+            scheduler,
             threads,
             backup,
             inbox,
@@ -290,6 +330,14 @@ impl Daemon {
         &self.tasks
     }
 
+    pub fn briefs(&self) -> &Arc<brief::Briefs> {
+        &self.briefs
+    }
+
+    pub fn scheduler(&self) -> &Arc<scheduler::Scheduler> {
+        &self.scheduler
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
@@ -310,6 +358,10 @@ impl Daemon {
             .merge(inbox_api::routes().with_state(self.inbox.clone()))
             .merge(clarify_api::routes().with_state(self.clarify.clone()))
             .merge(tasks_api::routes().with_state(self.tasks.clone()))
+            .merge(brief_api::routes().with_state(brief_api::BriefState {
+                briefs: self.briefs.clone(),
+                scheduler: self.scheduler.clone(),
+            }))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(
