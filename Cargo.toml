@@ -19,6 +19,7 @@ lh-models = { path = "crates/lh-models" }
 lh-client = { path = "crates/lh-client" }
 lh-memory = { path = "crates/lh-memory" }
 lh-memory-relate = { path = "crates/lh-memory-relate" }
+lh-time = { path = "crates/lh-time" }
 
 anyhow = "1"
 thiserror = "2"

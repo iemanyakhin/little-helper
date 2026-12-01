@@ -3319,6 +3319,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lh-time"
+version = "0.0.1"
+dependencies = [
+ "jiff 1.0.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lhd"
 version = "0.0.1"
 dependencies = [
