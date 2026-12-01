@@ -262,6 +262,11 @@ impl Follow {
             self.turn = Some(turn_id.clone());
             return None;
         }
+        if self.turn.is_none() && matches!(e.kind, EventKind::TurnStopped { .. }) {
+            // a stop drops queued messages: ours will not be answered
+            eprintln!("the thread was stopped before this message was answered");
+            return Some(ExitCode::from(1));
+        }
         if !self.mine(e.kind.turn_id()) {
             return None;
         }
@@ -368,6 +373,40 @@ pub async fn show(base: &str, id: &str) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ev(seq: u64, kind: EventKind) -> String {
+        serde_json::to_string(&ThreadEvent {
+            seq,
+            ts: String::new(),
+            kind,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn follow_ends_on_own_turn_or_dropped_queue() {
+        let mut f = Follow::new(3);
+        // another turn's end does not end ours once we know our turn
+        let started = |t: &str, u| EventKind::TurnStarted {
+            turn_id: t.into(),
+            model: "m".into(),
+            user_seq: u,
+        };
+        assert!(f.on("turn_started", &ev(4, started("mine", 3))).is_none());
+        let other_end = EventKind::TurnStopped {
+            turn_id: "other".into(),
+        };
+        assert!(f.on("turn_stopped", &ev(5, other_end.clone())).is_none());
+        let fin = EventKind::TurnFinished {
+            turn_id: "mine".into(),
+            stop_reason: "end_turn".into(),
+            usage: Default::default(),
+        };
+        assert!(f.on("turn_finished", &ev(6, fin)).is_some());
+        // still queued when the thread is stopped: our message is dropped
+        let mut q = Follow::new(3);
+        assert!(q.on("turn_stopped", &ev(4, other_end)).is_some());
+    }
 
     #[test]
     fn env_token_overrides_file() {
