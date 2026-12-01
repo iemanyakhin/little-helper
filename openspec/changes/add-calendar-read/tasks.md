@@ -1,0 +1,38 @@
+# Tasks
+
+## 1. Sources and parsing (`lh-calendar`, `lh-platform`)
+
+- [ ] 1.1 `lh_platform::calendar`: `EventStore` trait, `Access`, `EkCalendar`, `EkEvent`, `Unsupported`, `FakeEventStore`; macOS EventKit implementation (scoped `unsafe`, design §4)
+- [ ] 1.2 `lh-calendar` types, `CalendarSource`, free/busy; `EventKitSource` adapter
+- [ ] 1.3 `ical`: parse and expand with `calcard`, convert to `jiff`; tests `weekly_series_with_an_exception_date`, `moved_occurrence`, `daylight_saving_change_keeps_wall_time`, `all_day_and_floating_events`, `broken_component_skipped`
+- [ ] 1.4 CalDAV client (discovery, calendar-query, Basic auth, https-only); tests against a mock HTTP server: `discovery_through_well_known`, `time_range_query`, `wrong_password`, `plain_http_refused`
+- [ ] 1.5 EventKit adapter tests with the fake: `occurrences_from_a_source`, `reading_never_asks`
+
+## 2. Daemon
+
+- [ ] 2.1 Migration `0007_calendar.sql`, `store/calendar.rs`; `lh-proto` calendar types
+- [ ] 2.2 `lhd::calendar::Calendar`: accounts (connect, disconnect, secrets), cache policy (15 min windows, stale on failure), free/busy, sync; `Options::with_calendar`, `Backends`
+- [ ] 2.3 API routes `/v1/calendar/*`; tests `connect_asks_once`, `denied_access`, `not_on_linux`, `fresh_cache_answers`, `offline_source_gives_stale_data`, `disconnect_forgets`, `merged_busy_time`, `events_listed_in_order`, `range_too_long`
+- [ ] 2.4 Tool `calendar_events` scoped to `productivity`; tests `tool_reads_events`, `tool_hidden_with_the_module_off`
+- [ ] 2.5 macOS: `crates/lhd/Info.plist` embedded by `build.rs`; `scripts/entitlements/lhd.plist` used by `scripts/dev-sign.sh`
+
+## 3. CLI
+
+- [ ] 3.1 `lh-client` calendar calls; `lh calendar list|events|connect|disconnect|sync`
+- [ ] 3.2 Tests `events_by_day`, `connect_caldav_with_the_password_on_stdin`, `no_calendar_connected`
+
+## 4. Verification
+
+- [ ] 4.1 fmt, clippy, tests, `openspec validate --all --strict`
+- [ ] 4.2 Live check: EventKit (user, macOS; shows the system permission dialog once). Steps:
+  1. `scripts/build-dev.sh` (signs `lhd` with the calendar entitlement), `lh service restart`.
+  2. `codesign -d --entitlements - "$(which lhd)"` shows `com.apple.security.personal-information.calendars`; `otool -s __TEXT __info_plist "$(which lhd)" | head` is not empty.
+  3. `lh calendar connect eventkit` → macOS asks "lhd would like full access to your calendar" → Allow → the command prints the account and the calendars of Calendar.app.
+  4. `lh calendar events --days 7` matches Calendar.app (a recurring event, an all-day event, an event in another time zone).
+  5. Revoke access in System Settings → Privacy & Security → Calendars, `lh calendar sync` → `permission_denied` with the settings hint, no dialog. Re-enable.
+  6. `lh module enable productivity`; `lh chat "что у меня завтра в календаре?"` → the model calls `time_resolve` then `calendar_events`; the answer lists tomorrow's events.
+- [ ] 4.3 Live check: a real CalDAV account (user; e.g. Fastmail or iCloud with an app password). Steps:
+  1. iCloud: create an app-specific password at appleid.apple.com; `lh calendar connect caldav --url https://caldav.icloud.com/ --user <apple id>` and enter it.
+  2. `lh calendar list` shows the iCloud calendars; `lh calendar events --days 14` matches; a recurring event with a deleted occurrence is shown without it.
+  3. Wrong password → `auth_failed`, nothing stored. Wi-Fi off → `lh calendar events` shows cached events marked stale.
+  4. `lh calendar disconnect <id>` → the account disappears and `security find-generic-password -s "Little Helper" -a calendar:<id>` finds nothing.
