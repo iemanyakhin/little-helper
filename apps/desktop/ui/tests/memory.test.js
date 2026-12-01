@@ -11,6 +11,7 @@ import {
   rememberCard,
   validity,
   sourceOf,
+  mcpClientOf,
 } from "../memory.js";
 import * as stream from "../stream.js";
 import { S } from "../strings.js";
@@ -260,4 +261,11 @@ test("memory_remember approval card shows the fact text and kind", () => {
     kind: "предпочтение",
   });
   assert.equal(rememberCard({ text: "x" }, S).kind, "факт");
+});
+
+test("candidate proposed over MCP names its client (memory-mcp-server)", () => {
+  const c = { source: { type: "mcp", client: "claude-code" } };
+  assert.equal(mcpClientOf(c), "claude-code");
+  assert.equal(sourceOf(c), null, "no thread to open");
+  assert.equal(mcpClientOf({ source: { type: "manual" } }), null);
 });

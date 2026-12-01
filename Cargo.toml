@@ -59,6 +59,8 @@ jiff = "1"
 tokio-util = "0.7"
 # add-memory-retrieval: full-text fact search (no stemmer feature: lh-memory stems with rust-stemmers).
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
+# add-memory-mcp-server: official Rust MCP SDK (stdio server in `lh mcp serve`).
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io"] }
 assert_cmd = "2"
 predicates = "3"
 

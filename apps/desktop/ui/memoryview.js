@@ -1,7 +1,7 @@
 // Memory screen ("Память", add-memory-ui): the DOM side of memory.js.
 import { invoke } from "./api.js";
 import { S } from "./strings.js";
-import { createMemory, KINDS, sourceOf, validity } from "./memory.js";
+import { createMemory, KINDS, mcpClientOf, sourceOf, validity } from "./memory.js";
 import { commandError } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
@@ -74,6 +74,8 @@ export function mountMemory({ openThread, onCount }) {
 
   function sourceNode(item) {
     const s = sourceOf(item);
+    const client = mcpClientOf(item);
+    if (client) return el("span", "", `${S.memoryFromMcp} ${client}`);
     if (!s) return el("span", "", S.memoryManual);
     return link(S.memorySource, () => mem.openSource(item));
   }

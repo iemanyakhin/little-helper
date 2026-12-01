@@ -1,10 +1,11 @@
 //! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart,
-//! memory-facts, memory-review, git-backup).
+//! memory-facts, memory-review, git-backup, memory-mcp-server).
 
 mod backup;
 mod chat;
 mod chatgpt;
 mod doctor;
+mod mcp;
 mod memory;
 mod models;
 mod service;
@@ -122,6 +123,11 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// Share your memory with other agents (Claude Code, Codex, Cursor) over MCP.
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
     /// Backup of your memory to git: status, commit now, remote.
     Backup {
         #[command(subcommand)]
@@ -161,6 +167,28 @@ enum ServiceCommand {
         /// Keep printing new lines.
         #[arg(short, long)]
         follow: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    /// Run the MCP server on stdio (started by the MCP client, not by hand).
+    Serve,
+    /// Which agent searched what, and when (last 90 days, newest first).
+    Log {
+        /// At most this many entries.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the configuration a client needs to start `lh mcp serve` (or add it with --write).
+    Install {
+        client: mcp::Client,
+        /// Add it to the client's user configuration (a backup of the old file is kept).
+        #[arg(long)]
+        write: bool,
     },
 }
 
@@ -361,6 +389,11 @@ async fn main() -> ExitCode {
         } => chat::show(&cli.daemon, &id).await,
         Command::Memory { command } => memory_command(&cli.daemon, command).await,
         Command::Service { command } => service_command(&cli.daemon, command).await,
+        Command::Mcp { command } => match command {
+            McpCommand::Serve => mcp::serve(&cli.daemon).await,
+            McpCommand::Log { limit, json } => mcp::log(&cli.daemon, limit, json).await,
+            McpCommand::Install { client, write } => mcp::install(&cli.daemon, client, write),
+        },
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,
             BackupCommand::Now => backup::now(&cli.daemon).await,

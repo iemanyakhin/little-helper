@@ -126,6 +126,28 @@ pub fn home() -> PathBuf {
     Env::from_process().home
 }
 
+/// User-level MCP configuration files of other agents (add-memory-mcp-server; formats checked
+/// against each client's docs on 2026-12-01). Same location on macOS and Linux.
+pub mod mcp_clients {
+    use std::path::{Path, PathBuf};
+
+    /// Claude Code keeps user-scoped MCP servers in `~/.claude.json` (written by
+    /// `claude mcp add --scope user`).
+    pub fn claude_code(home: &Path) -> PathBuf {
+        home.join(".claude.json")
+    }
+
+    /// Codex: `[mcp_servers.<name>]` tables in `~/.codex/config.toml`.
+    pub fn codex(home: &Path) -> PathBuf {
+        home.join(".codex/config.toml")
+    }
+
+    /// Cursor: global `mcpServers` in `~/.cursor/mcp.json`.
+    pub fn cursor(home: &Path) -> PathBuf {
+        home.join(".cursor/mcp.json")
+    }
+}
+
 /// Directories holding secrets that tools and sandboxed commands must never read
 /// (spec: file-tools "Secret deny-list", platform-sandbox "Sandbox policy"): SSH, GnuPG, cloud
 /// and tool credentials, the OS keychain, and Little Helper's own data and config.

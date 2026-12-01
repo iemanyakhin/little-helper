@@ -73,10 +73,7 @@ pub fn fact_line(f: &MemoryFact) -> String {
 }
 
 fn source_text(s: &FactSource) -> String {
-    match s {
-        FactSource::Manual => "manual".into(),
-        FactSource::Thread { thread_id, seq } => format!("thread {thread_id} event {seq}"),
-    }
+    s.label()
 }
 
 fn print_facts(facts: &[MemoryFact], json: bool) {

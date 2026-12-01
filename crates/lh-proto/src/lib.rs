@@ -451,6 +451,77 @@ pub enum FactSource {
         thread_id: String,
         seq: u64,
     },
+    /// Proposed by another agent over MCP (spec: memory-mcp-server); only candidates have it.
+    Mcp {
+        /// Client name from the MCP `initialize` request, e.g. `claude-code`.
+        client: String,
+    },
+}
+
+impl FactSource {
+    /// Short label: `manual`, `thread <id> event <seq>`, `mcp:<client>`.
+    pub fn label(&self) -> String {
+        match self {
+            FactSource::Manual => "manual".into(),
+            FactSource::Thread { thread_id, seq } => format!("thread {thread_id} event {seq}"),
+            FactSource::Mcp { client } => format!("mcp:{client}"),
+        }
+    }
+}
+
+/// One `GET /v1/memory/search` result: a fact, whether it is current, and its fused score.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactHit {
+    #[serde(flatten)]
+    pub fact: MemoryFact,
+    pub current: bool,
+    pub score: f64,
+}
+
+/// `GET /v1/memory/search?q=&limit=&history=&external=&client=` response, best first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactHits {
+    pub facts: Vec<FactHit>,
+}
+
+/// `POST /v1/memory/candidates` body: a fact proposed by an external agent (spec:
+/// memory-mcp-server, "Proposals only as candidates"). `source` must be `{"type": "mcp", ...}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProposeCandidate {
+    pub text: String,
+    /// Default `fact`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<String>,
+    pub source: FactSource,
+}
+
+/// `GET /v1/mcp` response: what the MCP server may offer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpStatus {
+    /// `mcp.allow_propose` in settings.yaml: `memory_propose` is listed and accepted.
+    pub allow_propose: bool,
+}
+
+/// One MCP tool call recorded by the daemon (spec: memory-mcp-server, "Access log").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpAccess {
+    /// RFC 3339 UTC.
+    pub time: String,
+    pub client: String,
+    /// `memory_search`, `memory_get` or `memory_propose`.
+    pub tool: String,
+    /// The query, fact id or proposed text.
+    pub query: String,
+    /// Number of results (facts returned or candidates created).
+    pub results: u64,
+}
+
+/// `GET /v1/mcp/log?limit=` response, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpLog {
+    pub entries: Vec<McpAccess>,
 }
 
 /// A remembered fact (`/v1/memory/facts`). Times are RFC 3339 UTC.
@@ -711,6 +782,20 @@ mod tests {
             ThreadStatus::parse(ThreadStatus::WaitingApproval.as_str()),
             Some(ThreadStatus::WaitingApproval)
         );
+    }
+
+    #[test]
+    fn mcp_source_wire_form() {
+        let s = FactSource::Mcp {
+            client: "claude-code".into(),
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "mcp", "client": "claude-code"})
+        );
+        assert_eq!(serde_json::from_value::<FactSource>(v).unwrap(), s);
+        assert_eq!(s.label(), "mcp:claude-code");
     }
 
     #[test]

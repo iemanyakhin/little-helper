@@ -471,7 +471,8 @@ impl Memory {
             .unwrap_or(c.text.clone());
         let source = match c.source.clone() {
             FactSource::Thread { thread_id, seq } => Source::Thread { thread_id, seq },
-            FactSource::Manual => Source::Manual,
+            // Accepted by the user: lh-memory has no external source kind (design deviation 1).
+            FactSource::Manual | FactSource::Mcp { .. } => Source::Manual,
         };
         let new = NewFact {
             text,
@@ -502,6 +503,33 @@ impl Memory {
         } else {
             Err(MemoryError::NotFound(format!("candidate {id} not found")))
         }
+    }
+
+    /// Queue a fact proposed by an external agent as a candidate (spec: memory-mcp-server,
+    /// "Proposals only as candidates"). Never touches the store of facts.
+    pub async fn propose_external(
+        &self,
+        text: &str,
+        kind: Kind,
+        entities: Vec<String>,
+        source: FactSource,
+    ) -> Result<MemoryCandidate> {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return Err(MemoryError::Invalid("`text` must not be empty".into()));
+        }
+        let c = MemoryCandidate {
+            id: lh_memory::new_id(),
+            text,
+            kind: kind.as_str().into(),
+            entities,
+            private: false,
+            source,
+            replaces: None,
+            replaces_text: None,
+            created_at: String::new(),
+        };
+        Ok(self.store.call(move |db| db.insert_candidate(&c)).await?)
     }
 
     /// Queue reviewed drafts as candidates from `source`.

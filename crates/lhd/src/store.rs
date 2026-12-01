@@ -7,7 +7,9 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use lh_proto::{EventKind, FactSource, MemoryCandidate, Thread, ThreadEvent, ThreadStatus};
+use lh_proto::{
+    EventKind, FactSource, McpAccess, MemoryCandidate, Thread, ThreadEvent, ThreadStatus,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// File name of the database in the data directory.
@@ -17,7 +19,11 @@ pub const DB_FILE: &str = "lh.db";
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_threads.sql"),
     include_str!("../migrations/0002_memory_candidates.sql"),
+    include_str!("../migrations/0003_mcp.sql"),
 ];
+
+/// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").
+pub const MCP_LOG_DAYS: i64 = 90;
 
 /// Title length taken from the first user message.
 pub const TITLE_CHARS: usize = 60;
@@ -123,20 +129,24 @@ fn row_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadEvent> {
 const THREAD_COLS: &str = "id, title, status, created_at, updated_at";
 
 const CANDIDATE_COLS: &str =
-    "id, text, kind, entities, private, thread_id, seq, replaces, created_at";
+    "id, text, kind, entities, private, thread_id, seq, replaces, created_at, mcp_client";
 
 fn row_candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryCandidate> {
     let entities: String = r.get(3)?;
     let thread_id: String = r.get(5)?;
+    let mcp_client: Option<String> = r.get(9)?;
     Ok(MemoryCandidate {
         id: r.get(0)?,
         text: r.get(1)?,
         kind: r.get(2)?,
         entities: serde_json::from_str(&entities).unwrap_or_default(),
         private: r.get(4)?,
-        source: FactSource::Thread {
-            thread_id,
-            seq: r.get::<_, i64>(6)? as u64,
+        source: match mcp_client {
+            Some(client) => FactSource::Mcp { client },
+            None => FactSource::Thread {
+                thread_id,
+                seq: r.get::<_, i64>(6)? as u64,
+            },
         },
         replaces: r.get(7)?,
         replaces_text: None,
@@ -339,16 +349,17 @@ impl Db {
     pub fn insert_candidate(&self, c: &MemoryCandidate) -> Result<MemoryCandidate> {
         let mut c = c.clone();
         c.created_at = self.now();
-        let (thread, seq) = match &c.source {
-            FactSource::Thread { thread_id, seq } => (thread_id.clone(), *seq as i64),
-            FactSource::Manual => (String::new(), 0),
+        let (thread, seq, client) = match &c.source {
+            FactSource::Thread { thread_id, seq } => (thread_id.clone(), *seq as i64, None),
+            FactSource::Manual => (String::new(), 0, None),
+            FactSource::Mcp { client } => (String::new(), 0, Some(client.clone())),
         };
         let entities =
             serde_json::to_string(&c.entities).map_err(|e| StoreError::Db(e.to_string()))?;
         self.w().execute(
-            "INSERT INTO memory_candidates (id, text, kind, entities, private, thread_id, seq, replaces, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![c.id, c.text, c.kind, entities, c.private, thread, seq, c.replaces, c.created_at],
+            "INSERT INTO memory_candidates (id, text, kind, entities, private, thread_id, seq, replaces, created_at, mcp_client) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![c.id, c.text, c.kind, entities, c.private, thread, seq, c.replaces, c.created_at, client],
         )?;
         Ok(c)
     }
@@ -388,6 +399,41 @@ impl Db {
             "DELETE FROM memory_candidates WHERE created_at < ?1",
             [before],
         )?)
+    }
+
+    /// Record one MCP tool call (`time` is set here) and delete entries older than
+    /// [`MCP_LOG_DAYS`].
+    pub fn insert_mcp_access(&self, e: &McpAccess) -> Result<McpAccess> {
+        let mut e = e.clone();
+        e.time = self.now();
+        let cutoff = format_ts((self.clock)() - MCP_LOG_DAYS * 86_400 * 1_000_000);
+        let w = self.w();
+        w.execute("DELETE FROM mcp_access WHERE time < ?1", [&cutoff])?;
+        w.execute(
+            "INSERT INTO mcp_access (time, client, tool, query, results) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![e.time, e.client, e.tool, e.query, e.results as i64],
+        )?;
+        Ok(e)
+    }
+
+    /// The newest `limit` MCP access entries within [`MCP_LOG_DAYS`], newest first.
+    pub fn list_mcp_access(&self, limit: usize) -> Result<Vec<McpAccess>> {
+        let cutoff = format_ts((self.clock)() - MCP_LOG_DAYS * 86_400 * 1_000_000);
+        let c = self.r();
+        let mut st = c.prepare(
+            "SELECT time, client, tool, query, results FROM mcp_access WHERE time >= ?1 \
+             ORDER BY time DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![cutoff, limit as i64], |r| {
+            Ok(McpAccess {
+                time: r.get(0)?,
+                client: r.get(1)?,
+                tool: r.get(2)?,
+                query: r.get(3)?,
+                results: r.get::<_, i64>(4)? as u64,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Raw SQL on the writer (tests only: proves the journal rejects changes).
@@ -468,6 +514,68 @@ mod tests {
         assert_eq!(left[0].entities, ["казань"]);
         assert!(d.delete_candidate("new").unwrap());
         assert!(!d.delete_candidate("new").unwrap());
+    }
+
+    #[test]
+    fn mcp_candidate_keeps_its_client() {
+        let (_t, d) = db();
+        let c = MemoryCandidate {
+            id: "c1".into(),
+            text: "Предпочитает TypeScript".into(),
+            kind: "preference".into(),
+            entities: vec![],
+            private: false,
+            source: FactSource::Mcp {
+                client: "claude-code".into(),
+            },
+            replaces: None,
+            replaces_text: None,
+            created_at: String::new(),
+        };
+        d.insert_candidate(&c).unwrap();
+        let got = d.get_candidate("c1").unwrap().unwrap();
+        assert_eq!(got.source, c.source);
+    }
+
+    #[test]
+    fn mcp_log_keeps_90_days() {
+        let t = tempfile::tempdir().unwrap();
+        let start = 1_780_000_000_000_000i64;
+        let now = Arc::new(std::sync::atomic::AtomicI64::new(start));
+        let n = now.clone();
+        let d = Db::open(
+            &t.path().join(DB_FILE),
+            Arc::new(move || n.load(std::sync::atomic::Ordering::SeqCst)),
+        )
+        .unwrap();
+        let e = |q: &str| McpAccess {
+            time: String::new(),
+            client: "codex".into(),
+            tool: "memory_search".into(),
+            query: q.into(),
+            results: 2,
+        };
+        d.insert_mcp_access(&e("old")).unwrap();
+        let day = 86_400_000_000i64;
+        now.store(start + 89 * day, std::sync::atomic::Ordering::SeqCst);
+        d.insert_mcp_access(&e("mid")).unwrap();
+        assert_eq!(d.list_mcp_access(10).unwrap().len(), 2);
+        now.store(start + 91 * day, std::sync::atomic::Ordering::SeqCst);
+        // listing hides it at once; the next insert deletes it
+        let l = d.list_mcp_access(10).unwrap();
+        assert_eq!(
+            l.iter().map(|e| e.query.as_str()).collect::<Vec<_>>(),
+            ["mid"]
+        );
+        d.insert_mcp_access(&e("new")).unwrap();
+        let n: i64 = d
+            .r()
+            .query_row("SELECT count(*) FROM mcp_access", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        let l = d.list_mcp_access(1).unwrap();
+        assert_eq!(l[0].query, "new");
+        assert_eq!(l[0].results, 2);
     }
 
     fn db() -> (tempfile::TempDir, Db) {

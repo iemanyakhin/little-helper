@@ -5,6 +5,10 @@
 //! - `POST /v1/memory/facts/{id}/forget|erase|pin|private`
 //! - `GET /v1/memory/candidates`, `POST /v1/memory/candidates/{id}/accept|reject`
 //! - `POST /v1/memory/reindex` (spec: memory-retrieval)
+//! - `GET /v1/memory/search?q=&limit=&history=&external=&client=`, `GET /v1/memory/facts/{id}`
+//!   with `external=true`, `POST /v1/memory/candidates`, `GET /v1/mcp`, `GET /v1/mcp/log`
+//!   (spec: memory-mcp-server). `external=true` filters private facts here, in the daemon, and
+//!   records the call in the MCP access log under `client`.
 
 use std::sync::Arc;
 
@@ -14,10 +18,12 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use lh_memory::search::SearchOptions;
 use lh_memory::{Filter, NewFact};
 use lh_proto::{
     AcceptCandidate, ApiError, CandidateList, CandidateRejected, EditFact, EraseFact, FactErased,
-    FactList, NewFactRequest, Reindexed, SetPinned, SetPrivate,
+    FactHit, FactHits, FactList, FactSource, McpAccess, McpLog, McpStatus, NewFactRequest,
+    ProposeCandidate, Reindexed, SetPinned, SetPrivate,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -34,10 +40,190 @@ pub fn routes() -> Router<Arc<Threads>> {
         .route("/v1/memory/facts/{id}/erase", post(erase))
         .route("/v1/memory/facts/{id}/pin", post(pin))
         .route("/v1/memory/facts/{id}/private", post(private))
-        .route("/v1/memory/candidates", get(candidates))
+        .route("/v1/memory/search", get(search))
+        .route("/v1/memory/candidates", get(candidates).post(propose))
         .route("/v1/memory/candidates/{id}/accept", post(accept))
         .route("/v1/memory/candidates/{id}/reject", post(reject))
         .route("/v1/memory/reindex", post(reindex))
+        .route("/v1/mcp", get(mcp_status))
+        .route("/v1/mcp/log", get(mcp_log))
+}
+
+/// Default and largest number of search results.
+const SEARCH_DEFAULT: usize = 10;
+const SEARCH_MAX: usize = 50;
+
+/// Default and largest number of MCP log entries returned.
+const LOG_DEFAULT: usize = 100;
+const LOG_MAX: usize = 10_000;
+
+/// Who asks: `external=true` for another agent over MCP, named by `client`.
+#[derive(Deserialize, Default)]
+struct Caller {
+    #[serde(default)]
+    external: bool,
+    client: Option<String>,
+}
+
+impl Caller {
+    fn client(&self) -> String {
+        self.client
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .unwrap_or("unknown")
+            .to_string()
+    }
+}
+
+/// Record an external call in the MCP access log; a failure is logged, never returned.
+async fn record(t: &Threads, caller: &Caller, tool: &str, query: &str, results: usize) {
+    if !caller.external {
+        return;
+    }
+    let e = McpAccess {
+        time: String::new(),
+        client: caller.client(),
+        tool: tool.into(),
+        query: query.into(),
+        results: results as u64,
+    };
+    if let Err(err) = t.store().call(move |db| db.insert_mcp_access(&e)).await {
+        tracing::warn!("cannot record MCP access: {err}");
+    }
+}
+
+fn bad_query(e: axum::extract::rejection::QueryRejection) -> Response {
+    error(StatusCode::BAD_REQUEST, "invalid_request", e.body_text())
+}
+
+#[derive(Deserialize, Default)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    limit: Option<usize>,
+    #[serde(default)]
+    history: bool,
+    // not `#[serde(flatten)] Caller`: flattened query fields lose their types
+    #[serde(default)]
+    external: bool,
+    client: Option<String>,
+}
+
+async fn search(
+    State(t): State<Arc<Threads>>,
+    q: Result<Query<SearchQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let q = match q {
+        Ok(Query(q)) => q,
+        Err(e) => return bad_query(e),
+    };
+    let caller = Caller {
+        external: q.external,
+        client: q.client,
+    };
+    let query = q.q.trim().to_string();
+    if query.is_empty() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "`q` must not be empty",
+        );
+    }
+    let o = SearchOptions {
+        limit: q.limit.unwrap_or(SEARCH_DEFAULT).clamp(1, SEARCH_MAX),
+        include_history: q.history,
+        include_private: !caller.external,
+    };
+    let found = match t.memory().search(&query, o).await {
+        Ok(f) => f,
+        Err(e) => return e.into_response(),
+    };
+    let facts: Vec<FactHit> = found
+        .into_iter()
+        // the store has the last word on privacy
+        .filter(|h| !(caller.external && h.fact.private))
+        .map(|h| FactHit {
+            current: h.fact.is_current(),
+            score: (h.score * 10_000.0).round() / 10_000.0,
+            fact: wire(h.fact),
+        })
+        .collect();
+    record(&t, &caller, "memory_search", &query, facts.len()).await;
+    Json(FactHits { facts }).into_response()
+}
+
+async fn propose(
+    State(t): State<Arc<Threads>>,
+    q: Result<Query<Caller>, axum::extract::rejection::QueryRejection>,
+    b: Bytes,
+) -> Response {
+    let caller = match q {
+        Ok(Query(c)) => c,
+        Err(e) => return bad_query(e),
+    };
+    let req: ProposeCandidate = match serde_json::from_slice(&b) {
+        Ok(r) => r,
+        Err(e) => {
+            return MemoryError::Invalid(format!("invalid JSON body: {e}")).into_response();
+        }
+    };
+    let FactSource::Mcp { client } = &req.source else {
+        return MemoryError::Invalid(
+            "only external proposals are accepted here: `source` must be {\"type\": \"mcp\", \"client\": ...}".into(),
+        )
+        .into_response();
+    };
+    let caller = Caller {
+        external: true,
+        client: caller.client.or(Some(client.clone())),
+    };
+    if !t.settings().current().mcp.allow_propose {
+        record(&t, &caller, "memory_propose", &req.text, 0).await;
+        return error(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "proposals over MCP are off; enable them with `mcp: {allow_propose: true}` in settings.yaml",
+        );
+    }
+    let r = async {
+        let kind = parse_kind(req.kind.as_deref())?;
+        t.memory()
+            .propose_external(&req.text, kind, req.entities.clone(), req.source.clone())
+            .await
+    }
+    .await;
+    record(&t, &caller, "memory_propose", &req.text, r.is_ok() as usize).await;
+    match r {
+        Ok(c) => (StatusCode::CREATED, Json(c)).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn mcp_status(State(t): State<Arc<Threads>>) -> Response {
+    Json(McpStatus {
+        allow_propose: t.settings().current().mcp.allow_propose,
+    })
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct LogQuery {
+    limit: Option<usize>,
+}
+
+async fn mcp_log(
+    State(t): State<Arc<Threads>>,
+    q: Result<Query<LogQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let limit = match q {
+        Ok(Query(q)) => q.limit.unwrap_or(LOG_DEFAULT).clamp(1, LOG_MAX),
+        Err(e) => return bad_query(e),
+    };
+    match t.store().call(move |db| db.list_mcp_access(limit)).await {
+        Ok(entries) => Json(McpLog { entries }).into_response(),
+        Err(e) => MemoryError::from(e).into_response(),
+    }
 }
 
 async fn reindex(State(t): State<Arc<Threads>>) -> Response {
@@ -143,8 +329,24 @@ async fn add(State(t): State<Arc<Threads>>, b: Bytes) -> Response {
     }
 }
 
-async fn get_one(State(t): State<Arc<Threads>>, Path(id): Path<String>) -> Response {
-    respond(t.memory().get(&id).await.map(wire))
+async fn get_one(
+    State(t): State<Arc<Threads>>,
+    Path(id): Path<String>,
+    q: Result<Query<Caller>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let caller = match q {
+        Ok(Query(c)) => c,
+        Err(e) => return bad_query(e),
+    };
+    let r = match t.memory().get(&id).await {
+        // A private fact does not exist for an external caller (spec: memory-mcp-server).
+        Ok(f) if caller.external && f.private => {
+            Err(MemoryError::NotFound(format!("fact {id} not found")))
+        }
+        r => r,
+    };
+    record(&t, &caller, "memory_get", &id, r.is_ok() as usize).await;
+    respond(r.map(wire))
 }
 
 async fn history(State(t): State<Arc<Threads>>, Path(id): Path<String>) -> Response {

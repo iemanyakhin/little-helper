@@ -68,6 +68,7 @@ export const S = {
   kind: { preference: "предпочтение", fact: "факт", person: "человек", rule: "правило", other: "другое" },
   memorySince: "с",
   memoryManual: "добавлено вручную",
+  memoryFromMcp: "предложено агентом",
   memorySource: "из разговора",
   memoryPinned: "закреплён",
   memoryPrivate: "приватный",

@@ -29,6 +29,18 @@ pub struct SettingsFile {
     /// Memory backup to git (spec: git-backup).
     #[serde(default)]
     pub backup: BackupSettings,
+    /// Memory over MCP for other agents (spec: memory-mcp-server).
+    #[serde(default)]
+    pub mcp: McpSettings,
+}
+
+/// `mcp:` section of `settings.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct McpSettings {
+    /// List `memory_propose` and accept proposals from MCP clients as review candidates
+    /// (default off).
+    pub allow_propose: bool,
 }
 
 /// `backup:` section of `settings.yaml`.
@@ -384,6 +396,15 @@ mod tests {
         let b = s.current().backup;
         assert!(b.enabled && b.include_private);
         assert_eq!((b.debounce_s, b.retry_s), (5, 600));
+    }
+
+    #[test]
+    fn mcp_settings_default_off() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Settings::load(d.path());
+        assert!(!s.current().mcp.allow_propose);
+        std::fs::write(d.path().join(FILE_NAME), "mcp:\n  allow_propose: true\n").unwrap();
+        assert!(Settings::load(d.path()).current().mcp.allow_propose);
     }
 
     #[test]

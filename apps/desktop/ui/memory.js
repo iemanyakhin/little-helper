@@ -26,6 +26,12 @@ export function sourceOf(item) {
   return s && s.type === "thread" ? { threadId: s.thread_id, seq: s.seq } : null;
 }
 
+/** Name of the MCP client that proposed a candidate (spec: memory-mcp-server), or null. */
+export function mcpClientOf(item) {
+  const s = item?.source;
+  return s && s.type === "mcp" ? s.client : null;
+}
+
 /** "DD.MM.YYYY" of an RFC 3339 timestamp in local time. */
 export function shortDate(ts) {
   const d = new Date(ts);
