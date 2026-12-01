@@ -5,7 +5,8 @@
 //! - `write:<text>`: asks for `note_write {"text": <text>}` (risk `write`, needs approval),
 //!   then answers `written` after the result;
 //! - anything else: streams `echo: <text>` in two deltas;
-//! - a request with a response schema (memory extraction): `{"candidates":[]}`.
+//! - a request with a response schema (memory extraction): `{"candidates":[]}`, or for a turn
+//!   `remember:<text>` one candidate `<text>` replacing the first known fact (if any).
 //!
 //! Every event comes 30 ms after the previous one, so a client that follows the thread right
 //! after posting sees the deltas.
@@ -54,6 +55,33 @@ fn has_tool_result(req: &ChatRequest) -> bool {
         .any(|p| matches!(p, Part::ToolResult { .. }))
 }
 
+/// Answer of a memory extraction call (its input is `lh_memory::extract::input`): a turn whose
+/// user message is `remember:<text>` proposes `<text>`, replacing the first known fact listed in
+/// the input if there is one; anything else proposes nothing.
+fn extraction_answer(input: &str) -> String {
+    let Some(text) = input
+        .lines()
+        .find_map(|l| l.strip_prefix("User: remember:"))
+        .map(str::trim)
+    else {
+        return r#"{"candidates":[]}"#.into();
+    };
+    let replaces = input
+        .lines()
+        .skip(1)
+        .take_while(|l| !l.is_empty() && !l.starts_with("<<<"))
+        .find_map(|l| l.split_once(": ").map(|(id, _)| id.to_string()))
+        .filter(|id| id != "(none)");
+    json!({"candidates": [{
+        "text": text,
+        "kind": "fact",
+        "entities": [],
+        "private": false,
+        "replaces_fact_id": replaces,
+    }]})
+    .to_string()
+}
+
 fn usage() -> Event {
     Event::Usage(Usage {
         input_tokens: Some(3),
@@ -69,9 +97,8 @@ impl crate::ModelClient for EchoModel {
             return head.chain(futures::stream::pending()).boxed();
         }
         let events = if req.response_schema.is_some() {
-            // memory extraction after a turn: nothing to remember
             vec![
-                Event::TextDelta(r#"{"candidates":[]}"#.into()),
+                Event::TextDelta(extraction_answer(&text)),
                 usage(),
                 Event::Done(StopReason::EndTurn),
             ]

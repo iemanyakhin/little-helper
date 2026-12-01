@@ -332,7 +332,28 @@ impl Daemon {
     pub fn follow(&self, id: &str, after: u64) -> BoxStream<'static, StreamItem> {
         follow_with(self.clone(), id.to_string(), after, Backoff::default())
     }
+
+    /// [`Daemon::follow`] that returns once the first connection is open: the daemon has
+    /// subscribed this client to the thread, so every later event and delta reaches it (a new
+    /// thread is followed before its first message is sent). Fails when that first connection
+    /// fails (daemon down, unknown thread).
+    pub async fn follow_connected(
+        &self,
+        id: &str,
+        after: u64,
+    ) -> Result<BoxStream<'static, StreamItem>, Error> {
+        let first = self.stream(id, after).await?.boxed();
+        Ok(follow_from(
+            self.clone(),
+            id.to_string(),
+            after,
+            Backoff::default(),
+            Some(first),
+        ))
+    }
 }
+
+type Connection = BoxStream<'static, Result<StreamItem, Error>>;
 
 /// Reconnect delays of [`Daemon::follow`].
 #[derive(Debug, Clone, Copy)]
@@ -357,6 +378,17 @@ pub fn follow_with(
     after: u64,
     backoff: Backoff,
 ) -> BoxStream<'static, StreamItem> {
+    follow_from(d, id, after, backoff, None)
+}
+
+/// [`follow_with`] that reads `first` (already connected after `after`) before reconnecting.
+fn follow_from(
+    d: Daemon,
+    id: String,
+    after: u64,
+    backoff: Backoff,
+    mut first: Option<Connection>,
+) -> BoxStream<'static, StreamItem> {
     let (tx, rx) = futures::channel::mpsc::channel::<StreamItem>(64);
     tokio::spawn(async move {
         use futures::SinkExt;
@@ -364,7 +396,11 @@ pub fn follow_with(
         let mut last = after;
         let mut delay = backoff.first;
         loop {
-            let err = match d.stream(&id, last).await {
+            let conn = match first.take() {
+                Some(s) => Ok(s),
+                None => d.stream(&id, last).await.map(|s| s.boxed()),
+            };
+            let err = match conn {
                 Ok(s) => {
                     let mut s = std::pin::pin!(s);
                     let mut err = None;

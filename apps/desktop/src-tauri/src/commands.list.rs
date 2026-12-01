@@ -17,4 +17,13 @@ pub const COMMANDS: &[&str] = &[
     "hide_quick",
     "open_in_main",
     "choose_model",
+    "create_thread",
+    "memory_list",
+    "memory_get",
+    "memory_update",
+    "memory_forget",
+    "memory_erase",
+    "memory_candidates",
+    "memory_accept",
+    "memory_reject",
 ];

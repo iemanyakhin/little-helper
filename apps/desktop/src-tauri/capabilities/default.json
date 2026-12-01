@@ -21,6 +21,15 @@
     "allow-set-shortcut",
     "allow-hide-quick",
     "allow-open-in-main",
-    "allow-choose-model"
+    "allow-choose-model",
+    "allow-create-thread",
+    "allow-memory-list",
+    "allow-memory-get",
+    "allow-memory-update",
+    "allow-memory-forget",
+    "allow-memory-erase",
+    "allow-memory-candidates",
+    "allow-memory-accept",
+    "allow-memory-reject"
   ]
 }

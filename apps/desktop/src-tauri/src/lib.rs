@@ -8,13 +8,16 @@ use std::str::FromStr;
 use std::sync::Mutex;
 
 use lh_client::StreamItem;
-use lh_proto::{Decision, ModelList, SettingsView, Thread, ThreadEvent};
+use lh_proto::{
+    CandidateRejected, Decision, FactErased, MemoryCandidate, MemoryFact, ModelList, SettingsView,
+    Thread, ThreadEvent,
+};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use crate::core::{CmdError, Core, DaemonStatus, Result, Sent};
+use crate::core::{CmdError, Core, DaemonStatus, FactDetail, FactUpdate, Result, Sent};
 
 /// Label of the quick ask window.
 pub const QUICK: &str = "quick";
@@ -70,6 +73,11 @@ async fn send_message(
 }
 
 #[tauri::command]
+async fn create_thread(core: State<'_, Core>, text: String) -> Result<Thread> {
+    core.create_thread(&text).await
+}
+
+#[tauri::command]
 async fn stop(core: State<'_, Core>, thread_id: String) -> Result<bool> {
     core.stop(&thread_id).await
 }
@@ -111,8 +119,56 @@ async fn follow(
 ) -> Result<()> {
     core.follow(window.label(), &thread_id, after, move |item| {
         on_event.send(item).is_ok()
-    });
-    Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn memory_list(core: State<'_, Core>) -> Result<Vec<MemoryFact>> {
+    core.memory_list().await
+}
+
+#[tauri::command]
+async fn memory_get(core: State<'_, Core>, id: String) -> Result<FactDetail> {
+    core.memory_get(&id).await
+}
+
+#[tauri::command]
+async fn memory_update(
+    core: State<'_, Core>,
+    id: String,
+    update: FactUpdate,
+) -> Result<MemoryFact> {
+    core.memory_update(&id, update).await
+}
+
+#[tauri::command]
+async fn memory_forget(core: State<'_, Core>, id: String) -> Result<MemoryFact> {
+    core.memory_forget(&id).await
+}
+
+#[tauri::command]
+async fn memory_erase(core: State<'_, Core>, id: String) -> Result<FactErased> {
+    core.memory_erase(&id).await
+}
+
+#[tauri::command]
+async fn memory_candidates(core: State<'_, Core>) -> Result<Vec<MemoryCandidate>> {
+    core.memory_candidates().await
+}
+
+#[tauri::command]
+async fn memory_accept(
+    core: State<'_, Core>,
+    id: String,
+    text: Option<String>,
+) -> Result<MemoryFact> {
+    core.memory_accept(&id, text).await
+}
+
+#[tauri::command]
+async fn memory_reject(core: State<'_, Core>, id: String) -> Result<CandidateRejected> {
+    core.memory_reject(&id).await
 }
 
 #[tauri::command]
@@ -299,6 +355,15 @@ pub fn run() {
             hide_quick,
             open_in_main,
             choose_model,
+            create_thread,
+            memory_list,
+            memory_get,
+            memory_update,
+            memory_forget,
+            memory_erase,
+            memory_candidates,
+            memory_accept,
+            memory_reject,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

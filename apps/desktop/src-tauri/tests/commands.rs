@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lh_client::StreamItem;
 use lh_client::service::Ctx;
-use lh_desktop::core::{Core, ServiceFactory};
+use lh_desktop::core::{Core, FactUpdate, ServiceFactory};
 use lh_platform::autostart::{ServiceManager, State};
 use lh_platform::paths::{self, Os, Paths};
 use lh_proto::{Decision, EventKind, ThreadEvent};
@@ -158,14 +158,16 @@ impl Env {
 struct Sink(Arc<Mutex<Vec<String>>>);
 
 impl Sink {
-    fn attach(&self, core: &Core, key: &str, thread: &str, after: u64) {
+    async fn attach(&self, core: &Core, key: &str, thread: &str, after: u64) {
         let s = self.0.clone();
         core.follow(key, thread, after, move |item: StreamItem| {
             s.lock()
                 .unwrap()
                 .push(serde_json::to_string(&item).unwrap());
             true
-        });
+        })
+        .await
+        .unwrap();
     }
 
     fn items(&self) -> Vec<StreamItem> {
@@ -226,7 +228,7 @@ async fn token_not_exposed() {
     push(serde_json::to_string(&sent).unwrap());
     let id = sent.thread.id.clone();
     let sink = Sink::default();
-    sink.attach(c, "main", &id, 0);
+    sink.attach(c, "main", &id, 0).await;
     sink.wait(|k| matches!(k, EventKind::ApprovalRequested { .. }))
         .await;
     push(
@@ -318,13 +320,13 @@ async fn streamed_answer() {
     let e = Env::running().await;
     let old = e.core.send_message(None, "старое", None).await.unwrap();
     let sink0 = Sink::default();
-    sink0.attach(&e.core, "main", &old.thread.id, 0);
+    sink0.attach(&e.core, "main", &old.thread.id, 0).await;
     sink0.wait(is_end).await;
     tokio::time::sleep(Duration::from_millis(5)).await;
     let sent = e.core.send_message(None, "Привет", None).await.unwrap();
     assert_eq!(sent.thread.title.as_deref(), Some("Привет"));
     let sink = Sink::default();
-    sink.attach(&e.core, "main", &sent.thread.id, sent.seq - 1);
+    sink.attach(&e.core, "main", &sent.thread.id, sent.seq - 1).await;
     sink.wait(is_end).await;
     let items = sink.items();
     let first_delta = items
@@ -351,7 +353,7 @@ async fn stop() {
         .await
         .unwrap();
     let sink = Sink::default();
-    sink.attach(&e.core, "main", &sent.thread.id, 0);
+    sink.attach(&e.core, "main", &sent.thread.id, 0).await;
     for _ in 0..250 {
         if sink
             .items()
@@ -384,7 +386,7 @@ async fn approve_a_write() {
         .unwrap();
     let id = sent.thread.id;
     let sink = Sink::default();
-    sink.attach(&e.core, "main", &id, 0);
+    sink.attach(&e.core, "main", &id, 0).await;
     sink.wait(|k| matches!(k, EventKind::ApprovalRequested { .. }))
         .await;
     // reopening shows the pending card
@@ -412,32 +414,245 @@ async fn approve_a_write() {
 }
 
 /// desktop-app "Quick question": a new thread with the default model; it is in the main list.
+/// The window creates the thread, follows it, then sends (add-memory-ui 1.6), so the first
+/// answer streams from its first delta even when the model is fast.
 #[tokio::test(flavor = "multi_thread")]
 async fn quick_question() {
     let e = Env::running().await;
+    let thread = e.core.create_thread("Сколько будет 2+2?").await.unwrap();
+    assert_eq!(thread.title.as_deref(), Some("Сколько будет 2+2?"));
+    let sink = Sink::default();
+    sink.attach(&e.core, "quick", &thread.id, 0).await;
     let sent = e
         .core
-        .send_message(None, "Сколько будет 2+2?", None)
+        .send_message(Some(thread.id.clone()), "Сколько будет 2+2?", None)
         .await
         .unwrap();
-    let sink = Sink::default();
-    sink.attach(&e.core, "quick", &sent.thread.id, 0);
+    assert_eq!(sent.thread.id, thread.id);
     let evs = sink.wait(is_end).await;
     assert!(evs.iter().any(|ev| matches!(&ev.kind,
         EventKind::TurnStarted { model, .. } if model == lhd::testing::MODEL)));
-    // The fake model may finish before the follower attaches (deltas are ephemeral and not
-    // replayed), so require the answer itself; live streaming for brand-new threads is tracked
-    // in add-memory-ui task "create → follow → send".
-    assert!(
-        sink.items()
-            .iter()
-            .any(|i| matches!(i, StreamItem::Delta(_)))
-            || evs
-                .iter()
-                .any(|ev| matches!(&ev.kind, EventKind::AssistantMessage { .. }))
-    );
+    let items = sink.items();
+    let first_delta = items
+        .iter()
+        .position(|i| matches!(i, StreamItem::Delta(_)))
+        .expect("the first answer streams");
+    let answer = items
+        .iter()
+        .position(|i| matches!(i, StreamItem::Event(ev) if matches!(&ev.kind, EventKind::AssistantMessage { .. })))
+        .expect("no answer");
+    assert!(first_delta < answer, "{items:#?}");
     let threads = e.core.list_threads().await.unwrap();
-    assert!(threads.iter().any(|t| t.id == sent.thread.id));
+    assert!(threads.iter().any(|t| t.id == thread.id));
+    e.core.unfollow("quick");
+}
+
+/// A follow returns only once the daemon has subscribed it: create → follow → send never misses
+/// a delta (add-memory-ui 1.6; was a CI flake on Linux), checked over many fresh threads.
+#[tokio::test(flavor = "multi_thread")]
+async fn new_thread_streams_from_the_first_delta() {
+    let e = Env::running().await;
+    for i in 0..20 {
+        let text = format!("вопрос {i}");
+        let thread = e.core.create_thread(&text).await.unwrap();
+        let sink = Sink::default();
+        sink.attach(&e.core, "main", &thread.id, 0).await;
+        e.core
+            .send_message(Some(thread.id.clone()), &text, None)
+            .await
+            .unwrap();
+        sink.wait(is_end).await;
+        let streamed: String = sink
+            .items()
+            .into_iter()
+            .filter_map(|i| match i {
+                StreamItem::Delta(d) => Some(d.text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(streamed, format!("echo: {text}"), "round {i}");
+    }
+    e.core.unfollow("main");
+}
+
+/// Following an unknown thread fails at once instead of retrying in the background.
+#[tokio::test(flavor = "multi_thread")]
+async fn follow_unknown_thread_fails() {
+    let e = Env::running().await;
+    let err = e
+        .core
+        .follow("main", "nope", 0, |_| true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "not_found");
+}
+
+async fn wait_candidates(core: &Core, n: usize) -> Vec<lh_proto::MemoryCandidate> {
+    for _ in 0..250 {
+        let c = core.memory_candidates().await.unwrap();
+        if c.len() >= n {
+            return c;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no {n} candidates");
+}
+
+async fn chat(e: &Env, text: &str) -> Vec<ThreadEvent> {
+    let thread = e.core.create_thread(text).await.unwrap();
+    let sink = Sink::default();
+    sink.attach(&e.core, "main", &thread.id, 0).await;
+    e.core
+        .send_message(Some(thread.id.clone()), text, None)
+        .await
+        .unwrap();
+    let evs = sink.wait(is_end).await;
+    e.core.unfollow("main");
+    evs
+}
+
+/// memory-ui "Edit from the screen" (command side): `memory_update` with a new text makes a
+/// new current version; the list shows it and `memory_get` has the old one in the history.
+/// Pin, private, forget and erase go through the same commands.
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_from_the_screen_commands() {
+    let e = Env::running().await;
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let f: lh_proto::MemoryFact = d
+        .post(
+            "/v1/memory/facts",
+            &lh_proto::NewFactRequest {
+                text: "Живёт в Москве".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let c = &e.core;
+    let new = c
+        .memory_update(
+            &f.id,
+            FactUpdate {
+                text: Some("Живёт в Казани".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_ne!(new.id, f.id);
+    let list = c.memory_list().await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].text, "Живёт в Казани");
+    let detail = c.memory_get(&new.id).await.unwrap();
+    let texts: Vec<_> = detail.history.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(texts, ["Живёт в Москве", "Живёт в Казани"]);
+    assert!(detail.history[0].valid_to.is_some());
+    // flags change in place
+    let flagged = c
+        .memory_update(
+            &new.id,
+            FactUpdate {
+                pinned: Some(true),
+                private: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(flagged.id, new.id);
+    assert!(flagged.pinned && flagged.private);
+    assert_eq!(
+        c.memory_update(&new.id, FactUpdate::default())
+            .await
+            .unwrap_err()
+            .code,
+        "invalid_request"
+    );
+    assert_eq!(c.memory_get("../x").await.unwrap_err().code, "invalid_request");
+    c.memory_forget(&new.id).await.unwrap();
+    assert!(c.memory_list().await.unwrap().is_empty());
+    c.memory_erase(&new.id).await.unwrap();
+    assert_eq!(c.memory_get(&new.id).await.unwrap_err().code, "not_found");
+}
+
+/// memory-ui "Accept a replacement" (command side): a candidate extracted from a conversation
+/// proposes replacing "Живёт в Москве"; accepting it (with edited text) makes the new fact
+/// current with the Moscow fact in its history, and its source is the thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn accept_a_replacement_commands() {
+    let e = Env::running().await;
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let moscow: lh_proto::MemoryFact = d
+        .post(
+            "/v1/memory/facts",
+            &lh_proto::NewFactRequest {
+                text: "Живёт в Москве".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    chat(&e, "remember:Живёт в Казани").await;
+    let cands = wait_candidates(&e.core, 1).await;
+    assert_eq!(cands[0].replaces.as_deref(), Some(moscow.id.as_str()));
+    assert_eq!(cands[0].replaces_text.as_deref(), Some("Живёт в Москве"));
+    let lh_proto::FactSource::Thread { thread_id, .. } = &cands[0].source else {
+        panic!("extracted from a thread: {:?}", cands[0].source)
+    };
+    let threads = e.core.list_threads().await.unwrap();
+    assert!(threads.iter().any(|t| &t.id == thread_id));
+    let f = e
+        .core
+        .memory_accept(&cands[0].id, Some("Живёт в Казани с 2026 года".into()))
+        .await
+        .unwrap();
+    assert_eq!(f.text, "Живёт в Казани с 2026 года");
+    let list = e.core.memory_list().await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, f.id);
+    let h = e.core.memory_get(&f.id).await.unwrap().history;
+    assert!(h.iter().any(|v| v.id == moscow.id && v.valid_to.is_some()), "{h:#?}");
+    assert!(e.core.memory_candidates().await.unwrap().is_empty());
+    // reject
+    chat(&e, "remember:Любит чай").await;
+    let cands = wait_candidates(&e.core, 1).await;
+    e.core.memory_reject(&cands[0].id).await.unwrap();
+    assert!(e.core.memory_candidates().await.unwrap().is_empty());
+}
+
+/// memory-ui "Facts shown under an answer" (command side): a turn that used two facts has a
+/// `memory_context` event with both ids, and `memory_get` resolves their texts.
+#[tokio::test(flavor = "multi_thread")]
+async fn facts_shown_under_an_answer_commands() {
+    let e = Env::running().await;
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    for text in ["Собаку зовут Шарик", "Шарик любит морковку"] {
+        let _: lh_proto::MemoryFact = d
+            .post(
+                "/v1/memory/facts",
+                &lh_proto::NewFactRequest {
+                    text: text.into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let evs = chat(&e, "Что любит Шарик?").await;
+    let ids = evs
+        .iter()
+        .find_map(|ev| match &ev.kind {
+            EventKind::MemoryContext { fact_ids, .. } => Some(fact_ids.clone()),
+            _ => None,
+        })
+        .expect("memory_context");
+    assert_eq!(ids.len(), 2, "{evs:#?}");
+    let mut texts = Vec::new();
+    for id in &ids {
+        texts.push(e.core.memory_get(id).await.unwrap().fact.text);
+    }
+    texts.sort();
+    assert_eq!(texts, ["Собаку зовут Шарик", "Шарик любит морковку"]);
 }
 
 /// The quick ask shortcut is configurable and defaults to ⌥⇧Space.

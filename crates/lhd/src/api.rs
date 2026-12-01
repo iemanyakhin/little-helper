@@ -207,15 +207,20 @@ async fn stream(
 
 /// Committed backlog after `after`, then live events, de-duplicated by seq (design §5):
 /// subscribe first, then read the journal, then skip live events with seq ≤ last sent.
+///
+/// The subscription is made before the response is returned, so a client that has the response
+/// headers sees every later delta (add-memory-ui: create → follow → send streams the first
+/// answer of a new thread).
 fn follow(
     t: Arc<Threads>,
     id: String,
     after: u64,
 ) -> impl Stream<Item = Result<SseEvent, Infallible>> {
     let (tx, rx) = mpsc::channel::<SseEvent>(64);
+    let runner = t.runner(&id);
+    let mut live = runner.subscribe();
     tokio::spawn(async move {
-        let runner = t.runner(&id);
-        let mut live = runner.subscribe();
+        let _runner = runner;
         let mut last = after;
         macro_rules! backlog {
             () => {

@@ -9,7 +9,11 @@ use std::time::Duration;
 use futures::StreamExt;
 use lh_client::service::{self, Ctx};
 use lh_client::{Daemon, StreamItem};
-use lh_proto::{Decision, ModelList, SettingsView, Thread, ThreadEvent};
+use lh_proto::{
+    AcceptCandidate, CandidateList, CandidateRejected, Decision, EditFact, EraseFact, FactErased,
+    FactList, MemoryCandidate, MemoryFact, ModelList, SetPinned, SetPrivate, SettingsView, Thread,
+    ThreadEvent,
+};
 use serde::{Deserialize, Serialize};
 
 /// Default global shortcut of the quick ask window.
@@ -64,6 +68,40 @@ pub struct Sent {
     pub thread: Thread,
     /// Seq of the user message; follow the thread after `seq - 1` to see it.
     pub seq: u64,
+}
+
+/// `memory_get` result: the fact and all its versions, oldest first.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FactDetail {
+    pub fact: MemoryFact,
+    pub history: Vec<MemoryFact>,
+}
+
+/// `memory_update` input: the fields to change (absent ones are kept).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct FactUpdate {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub private: Option<bool>,
+}
+
+/// An id from the webview used in a URL path: ids are `[A-Za-z0-9_-]`, anything else is
+/// rejected rather than escaped.
+fn path_segment(id: &str) -> Result<&str> {
+    if !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        Ok(id)
+    } else {
+        Err(CmdError::new("invalid_request", format!("invalid id `{id}`")))
+    }
 }
 
 /// `<config>/desktop.json`.
@@ -209,6 +247,16 @@ impl Core {
         })
     }
 
+    /// Create an empty thread titled after `text` (the first message), so the window can follow
+    /// it before sending: the first answer then streams from its first delta.
+    pub async fn create_thread(&self, text: &str) -> Result<Thread> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CmdError::new("invalid_request", "empty message"));
+        }
+        Ok(self.daemon().create_thread(Some(title_of(text))).await?)
+    }
+
     pub async fn stop(&self, thread_id: &str) -> Result<bool> {
         Ok(self.daemon().stop(thread_id).await?.stopped)
     }
@@ -238,16 +286,146 @@ impl Core {
         Ok(self.daemon().set_default_model(model).await?)
     }
 
+    // ---- memory (add-memory-ui; proxies `/v1/memory/*`) ----
+
+    /// Current facts, newest first (search and kind filter are applied in the window).
+    pub async fn memory_list(&self) -> Result<Vec<MemoryFact>> {
+        Ok(self
+            .daemon()
+            .get::<FactList>("/v1/memory/facts")
+            .await?
+            .facts)
+    }
+
+    /// One fact (current or past) with its history, oldest first.
+    pub async fn memory_get(&self, id: &str) -> Result<FactDetail> {
+        let d = self.daemon();
+        let id = path_segment(id)?;
+        let fact = d.get(&format!("/v1/memory/facts/{id}")).await?;
+        let history = d
+            .get::<FactList>(&format!("/v1/memory/facts/{id}/history"))
+            .await?
+            .facts;
+        Ok(FactDetail { fact, history })
+    }
+
+    /// Apply a change from the Memory screen: a new text or kind makes a new version (the old
+    /// one stays in the history); pinned and private change the flags in place. Returns the
+    /// fact as it is afterwards.
+    pub async fn memory_update(&self, id: &str, u: FactUpdate) -> Result<MemoryFact> {
+        let d = self.daemon();
+        let mut id = path_segment(id)?.to_string();
+        let mut fact: Option<MemoryFact> = None;
+        let text = u.text.map(|t| t.trim().to_string());
+        if text.as_deref() == Some("") {
+            return Err(CmdError::new("invalid_request", "empty fact text"));
+        }
+        if text.is_some() || u.kind.is_some() {
+            let f: MemoryFact = d
+                .patch(
+                    &format!("/v1/memory/facts/{id}"),
+                    &EditFact {
+                        text,
+                        kind: u.kind,
+                        entities: None,
+                    },
+                )
+                .await?;
+            id = f.id.clone();
+            fact = Some(f);
+        }
+        if let Some(pinned) = u.pinned {
+            fact = Some(
+                d.post(
+                    &format!("/v1/memory/facts/{id}/pin"),
+                    &SetPinned { pinned },
+                )
+                .await?,
+            );
+        }
+        if let Some(private) = u.private {
+            fact = Some(
+                d.post(
+                    &format!("/v1/memory/facts/{id}/private"),
+                    &SetPrivate { private },
+                )
+                .await?,
+            );
+        }
+        match fact {
+            Some(f) => Ok(f),
+            None => Err(CmdError::new("invalid_request", "nothing to change")),
+        }
+    }
+
+    /// Stop remembering a fact; it stays in the history.
+    pub async fn memory_forget(&self, id: &str) -> Result<MemoryFact> {
+        let id = path_segment(id)?;
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/memory/facts/{id}/forget"),
+                &serde_json::json!({}),
+            )
+            .await?)
+    }
+
+    /// Delete a fact and its whole history (the window asks for confirmation first).
+    pub async fn memory_erase(&self, id: &str) -> Result<FactErased> {
+        let id = path_segment(id)?;
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/memory/facts/{id}/erase"),
+                &EraseFact { confirm: true },
+            )
+            .await?)
+    }
+
+    /// Pending candidates (the review queue).
+    pub async fn memory_candidates(&self) -> Result<Vec<MemoryCandidate>> {
+        Ok(self
+            .daemon()
+            .get::<CandidateList>("/v1/memory/candidates")
+            .await?
+            .candidates)
+    }
+
+    /// Accept a candidate, optionally with edited text; returns the new current fact.
+    pub async fn memory_accept(&self, id: &str, text: Option<String>) -> Result<MemoryFact> {
+        let id = path_segment(id)?;
+        let text = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/memory/candidates/{id}/accept"),
+                &AcceptCandidate { text },
+            )
+            .await?)
+    }
+
+    pub async fn memory_reject(&self, id: &str) -> Result<CandidateRejected> {
+        let id = path_segment(id)?;
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/memory/candidates/{id}/reject"),
+                &serde_json::json!({}),
+            )
+            .await?)
+    }
+
     /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false
-    /// or the follow under the same `key` (a window) is replaced or stopped.
-    pub fn follow(
+    /// or the follow under the same `key` (a window) is replaced or stopped. Returns once the
+    /// daemon has subscribed this follow, so nothing sent afterwards is missed.
+    pub async fn follow(
         &self,
         key: &str,
         thread_id: &str,
         after: u64,
         sink: impl Fn(StreamItem) -> bool + Send + 'static,
-    ) {
-        let mut stream = self.daemon().follow(thread_id, after);
+    ) -> Result<()> {
+        let mut stream = self.daemon().follow_connected(thread_id, after).await?;
         let task = tokio::spawn(async move {
             while let Some(item) = stream.next().await {
                 if !sink(item) {
@@ -263,6 +441,7 @@ impl Core {
         {
             old.abort();
         }
+        Ok(())
     }
 
     pub fn unfollow(&self, key: &str) {
