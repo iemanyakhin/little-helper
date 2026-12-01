@@ -13,6 +13,7 @@ lh-core = { path = "crates/lh-core" }
 lh-platform = { path = "crates/lh-platform" }
 lh-proto = { path = "crates/lh-proto" }
 lhd = { path = "crates/lhd" }
+lh-models = { path = "crates/lh-models" }
 
 anyhow = "1"
 thiserror = "2"
@@ -22,7 +23,14 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 directories = "6"
-reqwest = { version = "0.13", default-features = false, features = ["json"] }  # TLS added with cloud providers (Ф1)
+# TLS: rustls with the ring provider (installed by lh-models), not aws-lc-sys (C + cmake build).
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+futures = "0.3"
+serde_norway = "0.9"
+jsonschema = { version = "0.64", default-features = false }
+keyring = "3.6"
+rpassword = "7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"

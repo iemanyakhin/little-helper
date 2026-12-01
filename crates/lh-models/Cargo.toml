@@ -1,0 +1,32 @@
+[package]
+name = "lh-models"
+description = "Little Helper model providers: one streaming chat contract over three wire protocols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Scripted HTTP mock server for tests of this crate and its users (never in release builds).
+mock = ["dep:axum"]
+
+[dependencies]
+lh-core.workspace = true
+lh-platform.workspace = true
+axum = { workspace = true, optional = true }
+futures.workspace = true
+jsonschema.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_norway.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+lh-models = { path = ".", features = ["mock"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

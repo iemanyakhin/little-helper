@@ -2,8 +2,8 @@
 
 ## 1. Secrets
 
-- [ ] 1.1 `lh-platform::secrets`: `SecretStore` trait, OS implementation via `keyring` (service `little-helper`), in-memory implementation for tests; "not found" vs "unavailable" errors with `env:` hint
-- [ ] 1.2 Tests: store/read/delete roundtrip and missing secret (in-memory); real Keychain roundtrip as `#[ignore]` test; unavailable-store error text
+- [x] 1.1 `lh-platform::secrets`: `SecretStore` trait, OS implementation via `keyring` (service `little-helper`), in-memory implementation for tests; "not found" vs "unavailable" errors with `env:` hint
+- [x] 1.2 Tests: store/read/delete roundtrip and missing secret (in-memory); real Keychain roundtrip as `#[ignore]` test; unavailable-store error text
 
 ## 2. lh-models core
 
