@@ -423,16 +423,15 @@ impl SearchIndex {
                     )),
                 ));
             }
-            let chars: Vec<char> = s.chars().collect();
-            if chars.len() >= 3 {
-                // stems are alphanumeric (similarity::normalize), so no regex escaping needed
-                let prefix: String = chars[..chars.len() - 1].iter().collect();
-                let re = RegexQuery::from_pattern(&format!("{prefix}.{{0,2}}"), f.text)
-                    .map_err(store_err("query"))?;
-                should.push((
-                    Occur::Should,
-                    Box::new(BoostQuery::new(Box::new(re), SOFT_BOOST)),
-                ));
+            if let Some(pattern) = near_stems(s) {
+                for field in [f.text, f.entities] {
+                    let re =
+                        RegexQuery::from_pattern(&pattern, field).map_err(store_err("query"))?;
+                    should.push((
+                        Occur::Should,
+                        Box::new(BoostQuery::new(Box::new(re), SOFT_BOOST)),
+                    ));
+                }
             }
         }
         let mut q: Vec<(Occur, Box<dyn Query>)> =
@@ -492,6 +491,23 @@ impl SearchIndex {
             .map(|(id, _)| id.to_string())
             .collect()
     }
+}
+
+/// Regex over index terms `t` with `similarity::same_token(q, t)` for the query stem `q` of at
+/// least 3 characters: `t` starts with `q` minus its last character (`жив` → `живет`, `жил`),
+/// or `t` is a prefix of `q` of length k (2 ≤ k ≤ |q| − 2) plus one character. Stems are
+/// alphanumeric (`similarity::normalize`), so they need no regex escaping.
+pub fn near_stems(q: &str) -> Option<String> {
+    let c: Vec<char> = q.chars().collect();
+    let n = c.len();
+    if n < 3 {
+        return None;
+    }
+    let mut alts = vec![format!("{}.*", c[..n - 1].iter().collect::<String>())];
+    for k in 2..n - 1 {
+        alts.push(format!("{}.", c[..k].iter().collect::<String>()));
+    }
+    Some(alts.join("|"))
 }
 
 fn dedup(v: Vec<String>) -> Vec<String> {
@@ -589,6 +605,26 @@ mod tests {
     }
 
     #[test]
+    fn word_forms_in_both_directions() {
+        let dir = tempfile::tempdir().unwrap();
+        let kazan = fact("Живёт в Казани с ноября 2026", &[]);
+        let all = vec![kazan.clone(), fact("Не пьёт кофе, пьёт чай", &[])];
+        let (idx, _) = SearchIndex::open(&dir.path().join("idx"), &all).unwrap();
+        // query stem shorter than the fact's (жив / живет) and longer (жил → жи + 1)
+        for q in ["где я живу", "где я жил", "Казань"] {
+            let hits = idx.search(q, &opts(3)).unwrap();
+            assert_eq!(
+                ids(&hits).first(),
+                Some(&kazan.id.as_str()),
+                "{q}: {hits:?}"
+            );
+        }
+        assert_eq!(near_stems("жив").unwrap(), "жи.*");
+        assert_eq!(near_stems("отчет").unwrap(), "отче.*|от.|отч.");
+        assert!(near_stems("чай").is_some() && near_stems("я").is_none());
+    }
+
+    #[test]
     fn entity_neighborhood() {
         let dir = tempfile::tempdir().unwrap();
         let oleg = fact("Олег — юрист компании", &["Олег"]);
@@ -600,7 +636,10 @@ mod tests {
         // only the entity links the query to the fact ("Олегу" is also a word form of the text,
         // so check the entity source alone first)
         let stems = similarity::stems("позвонить Олегу насчёт договора");
-        assert_eq!(idx.entity_ranked(&stems, &opts(5)), [oleg.id.clone()]);
+        assert_eq!(
+            idx.entity_ranked(&stems, &opts(5)),
+            std::slice::from_ref(&oleg.id)
+        );
         let hits = idx
             .search("позвонить Олегу насчёт договора", &opts(5))
             .unwrap();
@@ -641,12 +680,12 @@ mod tests {
         b.pinned = true;
         idx.put(std::slice::from_ref(&b)).unwrap();
         assert_eq!(idx.search("велосипеды", &opts(5)).unwrap().len(), 1);
-        assert_eq!(idx.pinned(&opts(5)), [a.id.clone()]);
+        assert_eq!(idx.pinned(&opts(5)), std::slice::from_ref(&a.id));
         drop(idx);
         let (idx, rebuilt) = SearchIndex::open(&path, &[b.clone()]).unwrap();
         assert!(!rebuilt, "an index in step with the store is kept");
         assert_eq!(idx.search("спорт", &opts(5)).unwrap().len(), 1);
-        idx.remove(&[a.id.clone()]).unwrap();
+        idx.remove(std::slice::from_ref(&a.id)).unwrap();
         assert!(idx.search("велосипеды", &opts(5)).unwrap().is_empty());
         assert!(idx.search("спорт", &opts(5)).unwrap().is_empty());
     }
