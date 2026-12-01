@@ -23,6 +23,50 @@ pub struct SettingsFile {
     /// Built-in tools (spec: file-tools, shell-tool).
     #[serde(default)]
     pub tools: ToolSettings,
+    /// Long-term memory (specs: memory-graph-store, memory-review).
+    #[serde(default)]
+    pub memory: MemorySettings,
+}
+
+/// Memory storage engine (read at daemon start).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryEngine {
+    /// Relate, `memory/user.rl` (ADR 0002).
+    #[default]
+    Relate,
+    /// SQLite, `memory/memory.db` (fallback).
+    Sqlite,
+}
+
+impl MemoryEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MemoryEngine::Relate => "relate",
+            MemoryEngine::Sqlite => "sqlite",
+        }
+    }
+}
+
+/// `memory:` section of `settings.yaml`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct MemorySettings {
+    pub engine: MemoryEngine,
+    /// Propose facts from finished turns into the review queue (default on).
+    pub extract: bool,
+    /// Model for extraction; default: `default_model`.
+    pub extract_model: Option<String>,
+}
+
+impl Default for MemorySettings {
+    fn default() -> Self {
+        MemorySettings {
+            engine: MemoryEngine::Relate,
+            extract: true,
+            extract_model: None,
+        }
+    }
 }
 
 /// `tools:` section of `settings.yaml`.
@@ -274,6 +318,23 @@ mod tests {
         let d = s.current().tools;
         assert_eq!(d.fs.roots, Some(vec!["~/Work".to_string()]));
         assert!(d.shell.network && d.shell.enabled);
+    }
+
+    #[test]
+    fn memory_settings_default_and_partial() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        assert_eq!(s.current().memory, MemorySettings::default());
+        assert_eq!(s.current().memory.engine, MemoryEngine::Relate);
+        std::fs::write(
+            t.path().join(FILE_NAME),
+            "memory:\n  engine: sqlite\n  extract: false\n",
+        )
+        .unwrap();
+        let m = s.current().memory;
+        assert_eq!(m.engine, MemoryEngine::Sqlite);
+        assert!(!m.extract);
+        assert_eq!(m.extract_model, None);
     }
 
     #[test]

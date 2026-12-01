@@ -122,6 +122,11 @@ impl lhd::ModelClient for FakeModel {
     fn has_provider(&self, provider: &str) -> bool {
         provider == "fake" || lh_models::Registry::presets().get(provider).is_some()
     }
+
+    /// `local/<model>` stands for a model on this machine.
+    fn is_local(&self, model: &str) -> bool {
+        model.starts_with("local/")
+    }
 }
 
 pub struct Calls(Mutex<mpsc::UnboundedReceiver<Call>>);

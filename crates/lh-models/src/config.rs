@@ -14,6 +14,7 @@
 //!   models: [qwen3]
 //!   idle_timeout_s: 60
 //!   headers: {X-Title: Little Helper}  # merged key by key into the preset's headers
+//!   local: true                       # runs on this machine: may see private memory facts
 //! ```
 
 use std::collections::BTreeMap;
@@ -136,6 +137,9 @@ pub struct ProviderConfig {
     /// "Sign in with ChatGPT" plan usage (spec: chatgpt-signin): request policy, completion
     /// check, SIWC error codes and the account-specific model catalog.
     pub siwc: bool,
+    /// The provider runs on this machine (Ollama, a local server): private memory facts may be
+    /// sent to it (spec: memory-facts, "Private facts stay local"). Default false.
+    pub local: bool,
 }
 
 impl ProviderConfig {
@@ -149,6 +153,7 @@ impl ProviderConfig {
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             headers: BTreeMap::new(),
             siwc: false,
+            local: false,
         }
     }
 
@@ -166,6 +171,7 @@ pub fn presets() -> Vec<ProviderConfig> {
         "http://127.0.0.1:11434/v1",
     );
     ollama.key = KeySource::None;
+    ollama.local = true;
     let mut openrouter = ProviderConfig::new(
         "openrouter",
         ProtocolKind::ChatCompletions,
@@ -236,6 +242,7 @@ struct Entry {
     models: Option<Vec<String>>,
     idle_timeout_s: Option<u64>,
     headers: Option<BTreeMap<String, String>>,
+    local: Option<bool>,
 }
 
 /// All configured providers, by id.
@@ -336,6 +343,9 @@ impl Registry {
             }
             if let Some(v) = entry.headers {
                 p.headers.extend(v);
+            }
+            if let Some(v) = entry.local {
+                p.local = v;
             }
             if let Some(v) = entry.idle_timeout_s {
                 p.idle_timeout = Duration::from_secs(v);
@@ -469,6 +479,8 @@ mod tests {
         )
         .unwrap();
         let l = r.get("local").unwrap();
+        assert!(!l.local, "providers are not local unless marked");
+        assert!(r.get("ollama").unwrap().local);
         assert_eq!(l.key, KeySource::Env("LOCAL_KEY".into()));
         assert_eq!(l.models, ["a", "b"]);
         assert_eq!(l.idle_timeout, Duration::from_secs(5));

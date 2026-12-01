@@ -1,0 +1,171 @@
+//! Agent memory tools (spec: memory-facts, "Agent memory tools"; design §7): `memory_remember`
+//! and `memory_forget`, both risk `write`, so the user approves each call; the approval card
+//! shows the exact fact text. Neither can erase.
+
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use lh_memory::{NewFact, Source};
+use lh_proto::Risk;
+use serde_json::{Value, json};
+
+use super::{Tool, ToolCtx};
+use crate::memory::{Memory, parse_kind};
+
+fn text_arg(args: &Value) -> Result<String, String> {
+    let t = args
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if t.is_empty() {
+        return Err("`text` must not be empty".into());
+    }
+    let n = t.chars().count();
+    if n > lh_memory::MAX_TEXT_CHARS {
+        return Err(format!(
+            "`text` has {n} characters; the limit is {}",
+            lh_memory::MAX_TEXT_CHARS
+        ));
+    }
+    Ok(t)
+}
+
+fn entities_arg(args: &Value) -> Vec<String> {
+    args.get("entities")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `memory_remember {text, kind?, entities?}`.
+pub struct Remember {
+    memory: Arc<Memory>,
+}
+
+impl Remember {
+    pub fn new(memory: Arc<Memory>) -> Remember {
+        Remember { memory }
+    }
+}
+
+impl Tool for Remember {
+    fn name(&self) -> &str {
+        "memory_remember"
+    }
+
+    fn description(&self) -> &str {
+        "Save one durable fact about the user to long-term memory (the user approves it first). Use it when the user asks you to remember something, or states a lasting preference, rule or fact about themselves. Write the fact as one short sentence in the user's language. Returns {fact_id, text}."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "The fact, one short sentence (at most 500 characters)."},
+                "kind": {"type": "string", "enum": ["preference", "fact", "person", "rule", "other"], "description": "Default: fact."},
+                "entities": {"type": "array", "items": {"type": "string"}, "description": "Short names of what the fact is about (a person, a city, a project)."}
+            },
+            "required": ["text"],
+            "additionalProperties": false
+        })
+    }
+
+    fn risk(&self) -> Risk {
+        Risk::Write
+    }
+
+    fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        let text = text_arg(args)?;
+        let kind =
+            parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
+        let ents = lh_memory::normalize_entities(&entities_arg(args));
+        let mut d = format!("Remember: {text}\nkind: {}", kind.as_str());
+        if !ents.is_empty() {
+            d.push_str(&format!("; about: {}", ents.join(", ")));
+        }
+        Ok(Some(d))
+    }
+
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let text = text_arg(&args)?;
+            let kind =
+                parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
+            let f = NewFact {
+                text,
+                kind,
+                entities: entities_arg(&args),
+                source: Source::Thread {
+                    thread_id: ctx.thread_id.clone(),
+                    seq: ctx.event_seq,
+                },
+                // The user approved this exact text.
+                confidence: 1.0,
+                private: lh_memory::extract::sensitive(args["text"].as_str().unwrap_or("")),
+                pinned: false,
+            };
+            let fact = self.memory.add(f).await.map_err(|e| e.to_string())?;
+            Ok(json!({"fact_id": fact.id, "text": fact.text}).to_string())
+        })
+    }
+}
+
+/// `memory_forget {fact_id}`: ends the fact's validity; its history stays.
+pub struct Forget {
+    memory: Arc<Memory>,
+}
+
+impl Forget {
+    pub fn new(memory: Arc<Memory>) -> Forget {
+        Forget { memory }
+    }
+}
+
+impl Tool for Forget {
+    fn name(&self) -> &str {
+        "memory_forget"
+    }
+
+    fn description(&self) -> &str {
+        "Stop remembering one fact (the user approves it first). The fact is no longer current but stays in the history. Use the fact id from a memory_remember result or from memory shown to you."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "fact_id": {"type": "string"}
+            },
+            "required": ["fact_id"],
+            "additionalProperties": false
+        })
+    }
+
+    fn risk(&self) -> Risk {
+        Risk::Write
+    }
+
+    fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        let id = args["fact_id"].as_str().unwrap_or("");
+        match self.memory.get_now(id).map_err(|e| e.to_string())? {
+            Some(f) if f.is_current() => Ok(Some(format!("Forget: {}", f.text))),
+            Some(_) => Err(format!("fact {id} is not current")),
+            None => Err(format!("fact {id} not found")),
+        }
+    }
+
+    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let id = args["fact_id"].as_str().unwrap_or("");
+            let f = self.memory.forget(id).await.map_err(|e| e.to_string())?;
+            Ok(json!({"forgotten": f.id, "text": f.text}).to_string())
+        })
+    }
+}

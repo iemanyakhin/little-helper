@@ -4,6 +4,8 @@
 pub mod api;
 pub mod auth;
 pub mod logfile;
+pub mod memory;
+pub mod memory_api;
 pub mod models;
 pub mod settings;
 pub mod store;
@@ -69,7 +71,7 @@ impl Daemon {
         lh_platform::paths::ensure_dir(&o.data_dir)?;
         let token = auth::load_or_create(&o.data_dir)?;
         let db_path = o.data_dir.join(store::DB_FILE);
-        let store = store::Store::open(&db_path, o.clock)
+        let store = store::Store::open(&db_path, o.clock.clone())
             .map_err(|e| anyhow::anyhow!("cannot open {}: {e}", db_path.display()))?;
         let n = store
             .db()
@@ -82,8 +84,24 @@ impl Daemon {
             );
         }
         let settings = settings::Settings::load(&o.config_dir);
+        // The memory store is opened once, by this process only (spec: memory-graph-store).
+        let engine = settings.current().memory.engine;
+        let graph = memory::open_graph(&o.data_dir, engine)?;
+        tracing::info!(engine = engine.as_str(), "memory store opened");
+        let memory = Arc::new(memory::Memory::new(graph, store.clone(), o.clock.clone()));
+        // Memory tools need the opened store, so they join the registry here.
+        let tools = match Arc::try_unwrap(o.tools) {
+            Ok(r) => Arc::new(
+                r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
+                    .with(Arc::new(tools::memory::Forget::new(memory.clone()))),
+            ),
+            Err(shared) => {
+                tracing::warn!("tool registry is shared; memory tools not registered");
+                shared
+            }
+        };
         Ok(Daemon {
-            threads: Threads::new(store, o.models, o.tools, settings),
+            threads: Threads::new(store, o.models, tools, settings, memory),
             token: Arc::from(token),
             started: Instant::now(),
         })
@@ -105,6 +123,7 @@ impl Daemon {
             .with_state(self.started);
         api::routes()
             .merge(models::routes())
+            .merge(memory_api::routes())
             .with_state(self.threads.clone())
             .merge(health)
             .fallback(not_found)

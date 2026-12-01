@@ -154,6 +154,14 @@ pub fn similarity(a: &str, b: &str) -> f64 {
     soft_jaccard(&sa, &sb).max(trigram_dice(&sa.join(" "), &sb.join(" ")))
 }
 
+/// Whether `text` mentions `entity` (every stem of the entity matches a stem of the text, so
+/// inflected forms count: "Москва" is mentioned in "живу в Москве").
+pub fn mentions(text: &str, entity: &str) -> bool {
+    let t = stems(text);
+    let e = stems(entity);
+    !e.is_empty() && e.iter().all(|x| t.iter().any(|y| same_token(x, y)))
+}
+
 pub fn is_duplicate(a: &str, b: &str) -> bool {
     similarity(a, b) >= DUPLICATE
 }
@@ -180,6 +188,12 @@ mod tests {
     fn conflicting_versions_are_related() {
         let s = similarity("Живёт в Москве", "Живёт в Казани");
         assert!((CONFLICT_MIN..DUPLICATE).contains(&s), "{s}");
+    }
+
+    #[test]
+    fn inflected_mentions() {
+        assert!(mentions("Я живу в Москве", "Москва"));
+        assert!(!mentions("Я живу в Казани", "Москва"));
     }
 
     #[test]

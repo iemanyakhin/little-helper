@@ -432,6 +432,137 @@ impl DoctorReport {
     }
 }
 
+/// Where a memory fact or candidate came from (spec: memory-facts).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FactSource {
+    Manual,
+    /// A thread event (the user message of the turn, or the tool call that stored it).
+    Thread {
+        thread_id: String,
+        seq: u64,
+    },
+}
+
+/// A remembered fact (`/v1/memory/facts`). Times are RFC 3339 UTC.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryFact {
+    pub id: String,
+    pub text: String,
+    /// `preference`, `fact`, `person`, `rule` or `other`.
+    pub kind: String,
+    pub entities: Vec<String>,
+    pub scope: String,
+    pub valid_from: String,
+    /// Empty while the fact is current.
+    pub valid_to: Option<String>,
+    pub recorded_at: String,
+    pub source: FactSource,
+    pub confidence: f64,
+    pub private: bool,
+    pub pinned: bool,
+    /// The fact this one replaced.
+    #[serde(default)]
+    pub supersedes: Option<String>,
+    /// The fact that replaced this one.
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+}
+
+/// `GET /v1/memory/facts` and `GET /v1/memory/facts/{id}/history` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactList {
+    pub facts: Vec<MemoryFact>,
+}
+
+/// `POST /v1/memory/facts` body: a manual fact.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NewFactRequest {
+    pub text: String,
+    /// Default `fact`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<String>,
+    #[serde(default)]
+    pub private: bool,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// `PATCH /v1/memory/facts/{id}` body: a new version of the fact (absent fields are kept).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditFact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entities: Option<Vec<String>>,
+}
+
+/// `POST /v1/memory/facts/{id}/erase` body; `confirm` must be `true`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EraseFact {
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Response of erase.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactErased {
+    pub erased: String,
+}
+
+/// `POST /v1/memory/facts/{id}/pin` body.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SetPinned {
+    pub pinned: bool,
+}
+
+/// `POST /v1/memory/facts/{id}/private` body.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SetPrivate {
+    pub private: bool,
+}
+
+/// An extracted fact waiting for the user's decision (spec: memory-review).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryCandidate {
+    pub id: String,
+    pub text: String,
+    pub kind: String,
+    pub entities: Vec<String>,
+    pub private: bool,
+    pub source: FactSource,
+    /// The current fact this candidate would replace when accepted.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// Text of that fact, for display.
+    #[serde(default)]
+    pub replaces_text: Option<String>,
+    pub created_at: String,
+}
+
+/// `GET /v1/memory/candidates` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CandidateList {
+    pub candidates: Vec<MemoryCandidate>,
+}
+
+/// `POST /v1/memory/candidates/{id}/accept` body: optionally edited text.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AcceptCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// Response of reject.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CandidateRejected {
+    pub rejected: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

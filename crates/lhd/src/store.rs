@@ -7,14 +7,17 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use lh_proto::{EventKind, Thread, ThreadEvent, ThreadStatus};
+use lh_proto::{EventKind, FactSource, MemoryCandidate, Thread, ThreadEvent, ThreadStatus};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// File name of the database in the data directory.
 pub const DB_FILE: &str = "lh.db";
 
 /// Ordered migrations; migration `i` brings the schema to `user_version = i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_threads.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_threads.sql"),
+    include_str!("../migrations/0002_memory_candidates.sql"),
+];
 
 /// Title length taken from the first user message.
 pub const TITLE_CHARS: usize = 60;
@@ -118,6 +121,28 @@ fn row_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadEvent> {
 }
 
 const THREAD_COLS: &str = "id, title, status, created_at, updated_at";
+
+const CANDIDATE_COLS: &str =
+    "id, text, kind, entities, private, thread_id, seq, replaces, created_at";
+
+fn row_candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryCandidate> {
+    let entities: String = r.get(3)?;
+    let thread_id: String = r.get(5)?;
+    Ok(MemoryCandidate {
+        id: r.get(0)?,
+        text: r.get(1)?,
+        kind: r.get(2)?,
+        entities: serde_json::from_str(&entities).unwrap_or_default(),
+        private: r.get(4)?,
+        source: FactSource::Thread {
+            thread_id,
+            seq: r.get::<_, i64>(6)? as u64,
+        },
+        replaces: r.get(7)?,
+        replaces_text: None,
+        created_at: r.get(8)?,
+    })
+}
 
 impl Db {
     /// Open (creating if needed) the database file and run pending migrations.
@@ -308,6 +333,61 @@ impl Db {
             [],
         )?;
         Ok(open.len())
+    }
+
+    /// Add a memory candidate (spec: memory-review). `created_at` is set here.
+    pub fn insert_candidate(&self, c: &MemoryCandidate) -> Result<MemoryCandidate> {
+        let mut c = c.clone();
+        c.created_at = self.now();
+        let (thread, seq) = match &c.source {
+            FactSource::Thread { thread_id, seq } => (thread_id.clone(), *seq as i64),
+            FactSource::Manual => (String::new(), 0),
+        };
+        let entities =
+            serde_json::to_string(&c.entities).map_err(|e| StoreError::Db(e.to_string()))?;
+        self.w().execute(
+            "INSERT INTO memory_candidates (id, text, kind, entities, private, thread_id, seq, replaces, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![c.id, c.text, c.kind, entities, c.private, thread, seq, c.replaces, c.created_at],
+        )?;
+        Ok(c)
+    }
+
+    /// Pending candidates, oldest first.
+    pub fn list_candidates(&self) -> Result<Vec<MemoryCandidate>> {
+        let c = self.r();
+        let mut st = c.prepare(&format!(
+            "SELECT {CANDIDATE_COLS} FROM memory_candidates ORDER BY created_at, id"
+        ))?;
+        let rows = st.query_map([], row_candidate)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn get_candidate(&self, id: &str) -> Result<Option<MemoryCandidate>> {
+        Ok(self
+            .r()
+            .query_row(
+                &format!("SELECT {CANDIDATE_COLS} FROM memory_candidates WHERE id = ?1"),
+                [id],
+                row_candidate,
+            )
+            .optional()?)
+    }
+
+    /// Remove a candidate; whether it existed.
+    pub fn delete_candidate(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .w()
+            .execute("DELETE FROM memory_candidates WHERE id = ?1", [id])?
+            > 0)
+    }
+
+    /// Remove candidates created before `before` (RFC 3339, stored format); how many.
+    pub fn expire_candidates(&self, before: &str) -> Result<usize> {
+        Ok(self.w().execute(
+            "DELETE FROM memory_candidates WHERE created_at < ?1",
+            [before],
+        )?)
     }
 
     /// Raw SQL on the writer (tests only: proves the journal rejects changes).

@@ -16,6 +16,7 @@ use lh_proto::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::memory::{self, Memory};
 use crate::settings::{AgentLimits, Settings};
 use crate::store::{Store, StoreError};
 use crate::tools::{self, Outcome, Registry, ToolCtx};
@@ -36,6 +37,13 @@ pub trait ModelClient: Send + Sync {
         let _ = provider;
         false
     }
+
+    /// Whether the model address runs on a provider marked `local` (may see private memory
+    /// facts; spec: memory-facts). Unknown providers are not local.
+    fn is_local(&self, model: &str) -> bool {
+        let _ = model;
+        false
+    }
 }
 
 impl ModelClient for lh_models::Client {
@@ -49,6 +57,10 @@ impl ModelClient for lh_models::Client {
 
     fn has_provider(&self, provider: &str) -> bool {
         self.registry().get(provider).is_some()
+    }
+
+    fn is_local(&self, model: &str) -> bool {
+        self.registry().resolve(model).is_ok_and(|(p, _)| p.local)
     }
 }
 
@@ -141,6 +153,7 @@ pub struct Threads {
     models: Arc<dyn ModelClient>,
     tools: Arc<Registry>,
     settings: Settings,
+    memory: Arc<Memory>,
     runners: Mutex<HashMap<String, Arc<Runner>>>,
 }
 
@@ -150,12 +163,14 @@ impl Threads {
         models: Arc<dyn ModelClient>,
         tools: Arc<Registry>,
         settings: Settings,
+        memory: Arc<Memory>,
     ) -> Arc<Threads> {
         Arc::new(Threads {
             store,
             models,
             tools,
             settings,
+            memory,
             runners: Mutex::new(HashMap::new()),
         })
     }
@@ -170,6 +185,10 @@ impl Threads {
 
     pub fn models(&self) -> &Arc<dyn ModelClient> {
         &self.models
+    }
+
+    pub fn memory(&self) -> &Arc<Memory> {
+        &self.memory
     }
 
     /// The runner of a thread, started on first use (the thread must exist).
@@ -330,6 +349,7 @@ async fn run_loop(
             turn_id: uuid::Uuid::now_v7().to_string(),
             clock: ActiveClock::start(),
             untrusted_seen: false,
+            call_seqs: HashMap::new(),
         };
         if let Err(e) = turn.run(&post, &mut rx).await {
             tracing::error!(thread = %thread_id, "turn failed internally: {e}");
@@ -430,6 +450,8 @@ struct Turn<'a> {
     clock: ActiveClock,
     /// An untrusted tool result was added in this turn (design §6).
     untrusted_seen: bool,
+    /// Journal seq of each `tool_call` event of this turn, by call id.
+    call_seqs: HashMap<String, u64>,
 }
 
 impl Turn<'_> {
@@ -528,13 +550,15 @@ impl Turn<'_> {
                 .await?;
             }
             for c in &step.calls {
-                self.append(EventKind::ToolCall {
-                    turn_id: self.turn_id.clone(),
-                    call_id: c.id.clone(),
-                    tool: c.name.clone(),
-                    args: c.args.clone(),
-                })
-                .await?;
+                let ev = self
+                    .append(EventKind::ToolCall {
+                        turn_id: self.turn_id.clone(),
+                        call_id: c.id.clone(),
+                        tool: c.name.clone(),
+                        args: c.args.clone(),
+                    })
+                    .await?;
+                self.call_seqs.insert(c.id.clone(), ev.seq);
             }
             match self.run_tools(&step.calls, &limits).await {
                 Ok(()) => {}
@@ -543,6 +567,7 @@ impl Turn<'_> {
             }
         };
         let turn_id = self.turn_id.clone();
+        let finished = matches!(end, End::Done(_));
         let (kind, status) = match end {
             End::Done(stop_reason) => (
                 EventKind::TurnFinished {
@@ -572,6 +597,19 @@ impl Turn<'_> {
             .store
             .call(move |db| db.finish_turn(&turn_id, status))
             .await?;
+        // Memory extraction runs in the background and never affects the turn (spec:
+        // memory-review); it is not started when no extraction model applies.
+        if finished && memory::extraction_model(self.threads).is_some() {
+            tokio::spawn(memory::extract_after_turn(
+                self.threads.clone(),
+                memory::FinishedTurn {
+                    thread_id: self.thread_id.to_string(),
+                    turn_id: self.turn_id.clone(),
+                    user_seq: post.user_seq,
+                    model: post.model.clone(),
+                },
+            ));
+        }
         Ok(())
     }
 
@@ -663,6 +701,7 @@ impl Turn<'_> {
             thread_id: self.thread_id.to_string(),
             turn_id: self.turn_id.clone(),
             call_id: call.id.clone(),
+            event_seq: self.call_seqs.get(&call.id).copied().unwrap_or(0),
         }
     }
 

@@ -7,6 +7,7 @@
 
 pub mod fs;
 pub mod fs_policy;
+pub mod memory;
 pub mod shell;
 pub mod web;
 
@@ -71,6 +72,8 @@ pub struct ToolCtx {
     pub thread_id: String,
     pub turn_id: String,
     pub call_id: String,
+    /// Journal seq of the call's `tool_call` event (the source of facts it stores).
+    pub event_seq: u64,
 }
 
 /// One tool. `call` returns the text for the model, or an error message.
