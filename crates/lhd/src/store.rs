@@ -431,6 +431,45 @@ impl Store {
 mod tests {
     use super::*;
 
+    #[test]
+    fn candidates_expire() {
+        let t = tempfile::tempdir().unwrap();
+        let start = 1_780_000_000_000_000i64; // µs
+        let now = Arc::new(std::sync::atomic::AtomicI64::new(start));
+        let n = now.clone();
+        let d = Db::open(
+            &t.path().join(DB_FILE),
+            Arc::new(move || n.load(std::sync::atomic::Ordering::SeqCst)),
+        )
+        .unwrap();
+        let c = |id: &str| MemoryCandidate {
+            id: id.into(),
+            text: "Живёт в Казани".into(),
+            kind: "fact".into(),
+            entities: vec!["казань".into()],
+            private: false,
+            source: FactSource::Thread {
+                thread_id: "th".into(),
+                seq: 1,
+            },
+            replaces: None,
+            replaces_text: None,
+            created_at: String::new(),
+        };
+        d.insert_candidate(&c("old")).unwrap();
+        let day = 86_400_000_000i64;
+        now.store(start + 31 * day, std::sync::atomic::Ordering::SeqCst);
+        d.insert_candidate(&c("new")).unwrap();
+        let cutoff = format_ts(start + day); // 30 days before "now"
+        assert_eq!(d.expire_candidates(&cutoff).unwrap(), 1);
+        let left = d.list_candidates().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "new");
+        assert_eq!(left[0].entities, ["казань"]);
+        assert!(d.delete_candidate("new").unwrap());
+        assert!(!d.delete_candidate("new").unwrap());
+    }
+
     fn db() -> (tempfile::TempDir, Db) {
         let t = tempfile::tempdir().unwrap();
         let d = Db::open(&t.path().join(DB_FILE), system_clock()).unwrap();

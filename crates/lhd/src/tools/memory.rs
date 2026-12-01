@@ -61,7 +61,7 @@ impl Tool for Remember {
     }
 
     fn description(&self) -> &str {
-        "Save one durable fact about the user to long-term memory (the user approves it first). Use it when the user asks you to remember something, or states a lasting preference, rule or fact about themselves. Write the fact as one short sentence in the user's language. Returns {fact_id, text}."
+        "Save one durable fact about the user to long-term memory (the user approves it first). Use it when the user asks you to remember something, or states a lasting preference, rule or fact about themselves. Write the fact as one short sentence in the user's language, without a subject (\"Не пьёт кофе\", \"Prefers dark mode\"). Returns {fact_id, text}."
     }
 
     fn parameters(&self) -> Value {
