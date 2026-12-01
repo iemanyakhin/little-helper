@@ -1,5 +1,20 @@
 ## MODIFIED Requirements
 
+### Requirement: Threads
+The daemon SHALL create threads with a time-ordered unique id, an optional title (default: the first 60 characters of the first user message), creation and update timestamps, and a status (`idle`, `running` or `waiting_approval`). `GET /v1/threads` SHALL list threads by last update, newest first; `GET /v1/threads/{id}` SHALL return one thread or 404.
+
+#### Scenario: Create and list
+- **WHEN** a client creates two threads and posts a message to the first
+- **THEN** listing returns the first thread before the second
+
+#### Scenario: Unknown thread
+- **WHEN** a client requests a thread id that does not exist
+- **THEN** the response is 404 with error code `not_found`
+
+#### Scenario: Waiting for approval
+- **WHEN** a turn waits for the user's approval of a `write` tool call
+- **THEN** `GET /v1/threads/{id}` shows status `waiting_approval`
+
 ### Requirement: One active turn per thread
 Only one turn SHALL run per thread at a time. A message posted while a turn runs SHALL be appended as `user_message` and delivered into the running turn (steering) before its next model call, recorded by a `steer_applied` event; if the running turn ends before that point, the message SHALL start the next turn.
 
