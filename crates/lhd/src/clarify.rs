@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::inbox::{Inbox, InboxError, suggestion};
 use crate::store::tasks::{AcceptPlan, Example};
 use crate::store::{Store, StoreError};
+use crate::tasks::TaskEvents;
 use crate::temporal::{TimeCtx, collect};
 
 /// Longest wait for one clarify answer.
@@ -556,11 +557,18 @@ pub struct Clarify {
     inbox: Arc<Inbox>,
     store: Store,
     time: Arc<TimeCtx>,
+    /// `tasks_changed` (spec: tasks-lists): accept creates items and projects.
+    events: TaskEvents,
 }
 
 impl Clarify {
-    pub fn new(inbox: Arc<Inbox>, store: Store, time: Arc<TimeCtx>) -> Clarify {
-        Clarify { inbox, store, time }
+    pub fn new(inbox: Arc<Inbox>, store: Store, time: Arc<TimeCtx>, events: TaskEvents) -> Clarify {
+        Clarify {
+            inbox,
+            store,
+            time,
+            events,
+        }
     }
 
     pub fn inbox(&self) -> &Arc<Inbox> {
@@ -906,6 +914,7 @@ impl Clarify {
                         .into(),
                         created_at: stamp.clone(),
                         updated_at: stamp.clone(),
+                        completed_at: None,
                     };
                     new_project = Some(p.clone());
                     project = Some(p);
@@ -935,6 +944,7 @@ impl Clarify {
                 energy: fields.energy.clone(),
                 estimate_min: fields.estimate_min,
                 due: fields.due.clone(),
+                defer_until: None,
                 waiting_on: fields.waiting_on.clone(),
                 inbox_id: Some(item.id.clone()),
                 created_at: stamp.clone(),
@@ -962,6 +972,7 @@ impl Clarify {
             item: task.clone(),
             example,
         };
+        let created_project = plan.new_project.clone();
         if !self.store.call(move |db| db.apply_accept(&plan)).await? {
             return Err(ClarifyError::Conflict(format!(
                 "inbox item {id} is no longer in the Inbox"
@@ -969,6 +980,12 @@ impl Clarify {
         }
         let inbox = self.inbox.get(id).await?;
         self.inbox.publish("updated", id, Some(inbox.clone()));
+        if let Some(p) = &created_project {
+            self.events.project("created", p);
+        }
+        if let Some(it) = &task {
+            self.events.item("created", it);
+        }
         let mut rule_fact_id = None;
         if let Some(o) = rule {
             let phrase = fields

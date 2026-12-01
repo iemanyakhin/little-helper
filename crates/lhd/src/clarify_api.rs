@@ -2,21 +2,20 @@
 //!
 //! - `POST /v1/inbox/{id}/clarify|accept|reject`
 //! - `POST /v1/inbox/clarify`, `POST /v1/inbox/accept` (batches), `GET /v1/inbox/suggestions`
-//! - `GET /v1/tasks?status=`, `GET /v1/projects?status=`
+//!
+//! `GET /v1/tasks` and `GET /v1/projects` live in `tasks_api.rs` (spec: tasks-lists).
 
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lh_proto::{
-    AcceptRequest, ApiError, BatchAcceptRequest, BatchClarifyRequest, CardList, ProjectList,
-    Rejected, TaskList,
+    AcceptRequest, ApiError, BatchAcceptRequest, BatchClarifyRequest, CardList, Rejected,
 };
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::clarify::{Clarify, ClarifyError};
@@ -29,8 +28,6 @@ pub fn routes() -> Router<Arc<Clarify>> {
         .route("/v1/inbox/{id}/clarify", post(clarify_one))
         .route("/v1/inbox/{id}/accept", post(accept_one))
         .route("/v1/inbox/{id}/reject", post(reject_one))
-        .route("/v1/tasks", get(tasks))
-        .route("/v1/projects", get(projects))
 }
 
 impl IntoResponse for ClarifyError {
@@ -100,45 +97,4 @@ async fn accept_batch(State(c): State<Arc<Clarify>>, b: Bytes) -> Response {
 
 async fn cards(State(c): State<Arc<Clarify>>) -> Response {
     reply(c.cards().await.map(|cards| CardList { cards }))
-}
-
-#[derive(Deserialize, Default)]
-struct StatusQuery {
-    status: Option<String>,
-}
-
-fn status_query(
-    q: Result<Query<StatusQuery>, axum::extract::rejection::QueryRejection>,
-    default: &str,
-) -> Result<String, ClarifyError> {
-    match q {
-        Ok(Query(q)) => Ok(q.status.unwrap_or_else(|| default.to_string())),
-        Err(e) => Err(ClarifyError::Invalid(e.body_text())),
-    }
-}
-
-async fn tasks(
-    State(c): State<Arc<Clarify>>,
-    q: Result<Query<StatusQuery>, axum::extract::rejection::QueryRejection>,
-) -> Response {
-    let status = match status_query(q, "next") {
-        Ok(s) => s,
-        Err(e) => return e.into_response(),
-    };
-    reply(c.tasks(&status).await.map(|items| TaskList { items }))
-}
-
-async fn projects(
-    State(c): State<Arc<Clarify>>,
-    q: Result<Query<StatusQuery>, axum::extract::rejection::QueryRejection>,
-) -> Response {
-    let status = match status_query(q, "active") {
-        Ok(s) => s,
-        Err(e) => return e.into_response(),
-    };
-    reply(
-        c.projects(&status)
-            .await
-            .map(|projects| ProjectList { projects }),
-    )
 }

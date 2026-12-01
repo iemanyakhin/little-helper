@@ -9,8 +9,8 @@ use super::{Db, Result, StoreError};
 /// Correction examples kept (oldest removed first).
 pub const MAX_EXAMPLES: usize = 200;
 
-const ITEM_COLS: &str = "id, title, notes, status, contexts, project_id, energy, estimate_min, due, waiting_on, inbox_id, created_at, updated_at, completed_at";
-const PROJECT_COLS: &str = "id, outcome, status, created_at, updated_at";
+const ITEM_COLS: &str = "id, title, notes, status, contexts, project_id, energy, estimate_min, due, waiting_on, inbox_id, created_at, updated_at, completed_at, defer_until";
+const PROJECT_COLS: &str = "id, outcome, status, created_at, updated_at, completed_at";
 
 fn json_err(i: usize, e: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
@@ -20,9 +20,15 @@ fn to_json<T: serde::Serialize>(v: &T) -> Result<String> {
     serde_json::to_string(v).map_err(|e| StoreError::Db(e.to_string()))
 }
 
+fn date_col(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<Option<SuggestedDate>> {
+    match r.get::<_, Option<String>>(i)? {
+        Some(d) => Ok(Some(serde_json::from_str(&d).map_err(|e| json_err(i, e))?)),
+        None => Ok(None),
+    }
+}
+
 fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
     let contexts: String = r.get(4)?;
-    let due: Option<String> = r.get(8)?;
     Ok(TaskItem {
         id: r.get(0)?,
         title: r.get(1)?,
@@ -34,10 +40,8 @@ fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
         estimate_min: r
             .get::<_, Option<i64>>(7)?
             .map(|n| n.clamp(0, u32::MAX as i64) as u32),
-        due: match due {
-            Some(d) => Some(serde_json::from_str::<SuggestedDate>(&d).map_err(|e| json_err(8, e))?),
-            None => None,
-        },
+        due: date_col(r, 8)?,
+        defer_until: date_col(r, 14)?,
         waiting_on: r.get(9)?,
         inbox_id: r.get(10)?,
         created_at: r.get(11)?,
@@ -53,6 +57,7 @@ fn project_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
         status: r.get(2)?,
         created_at: r.get(3)?,
         updated_at: r.get(4)?,
+        completed_at: r.get(5)?,
     })
 }
 
@@ -81,7 +86,123 @@ pub struct AcceptPlan {
     pub example: Option<Example>,
 }
 
+/// Insert or replace a project row.
+fn put_project(c: &rusqlite::Connection, p: &Project) -> Result<()> {
+    c.execute(
+        &format!(
+            "INSERT INTO task_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (id) DO UPDATE SET outcome = excluded.outcome, status = excluded.status,
+             updated_at = excluded.updated_at, completed_at = excluded.completed_at"
+        ),
+        params![
+            p.id,
+            p.outcome,
+            p.status,
+            p.created_at,
+            p.updated_at,
+            p.completed_at
+        ],
+    )?;
+    Ok(())
+}
+
+/// Insert or replace a task item row.
+fn put_item(c: &rusqlite::Connection, it: &TaskItem) -> Result<()> {
+    let due = it.due.as_ref().map(to_json).transpose()?;
+    let defer = it.defer_until.as_ref().map(to_json).transpose()?;
+    c.execute(
+        &format!(
+            "INSERT INTO task_items ({ITEM_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes,
+             status = excluded.status, contexts = excluded.contexts, project_id = excluded.project_id,
+             energy = excluded.energy, estimate_min = excluded.estimate_min, due = excluded.due,
+             waiting_on = excluded.waiting_on, updated_at = excluded.updated_at,
+             completed_at = excluded.completed_at, defer_until = excluded.defer_until"
+        ),
+        params![
+            it.id,
+            it.title,
+            it.notes,
+            it.status,
+            to_json(&it.contexts)?,
+            it.project_id,
+            it.energy,
+            it.estimate_min,
+            due,
+            it.waiting_on,
+            it.inbox_id,
+            it.created_at,
+            it.updated_at,
+            it.completed_at,
+            defer
+        ],
+    )?;
+    Ok(())
+}
+
 impl Db {
+    pub fn get_task(&self, id: &str) -> Result<Option<TaskItem>> {
+        Ok(self
+            .r()
+            .query_row(
+                &format!("SELECT {ITEM_COLS} FROM task_items WHERE id = ?1"),
+                [id],
+                item_row,
+            )
+            .optional()?)
+    }
+
+    pub fn get_project(&self, id: &str) -> Result<Option<Project>> {
+        Ok(self
+            .r()
+            .query_row(
+                &format!("SELECT {PROJECT_COLS} FROM task_projects WHERE id = ?1"),
+                [id],
+                project_row,
+            )
+            .optional()?)
+    }
+
+    /// Items of a project, oldest first.
+    pub fn project_tasks(&self, project_id: &str) -> Result<Vec<TaskItem>> {
+        let c = self.r();
+        let mut st = c.prepare(&format!(
+            "SELECT {ITEM_COLS} FROM task_items WHERE project_id = ?1 ORDER BY created_at, id"
+        ))?;
+        let rows = st.query_map([project_id], item_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Write these projects, then these items (insert or replace), in one transaction.
+    pub fn save_tasks(&self, projects: &[Project], items: &[TaskItem]) -> Result<()> {
+        let mut c = self.w();
+        let tx = c.transaction()?;
+        for p in projects {
+            put_project(&tx, p)?;
+        }
+        for it in items {
+            put_item(&tx, it)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Delete a task item; whether it existed.
+    pub fn delete_task(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .w()
+            .execute("DELETE FROM task_items WHERE id = ?1", [id])?
+            > 0)
+    }
+
+    /// Delete a project (its items stay, without a project); whether it existed.
+    pub fn delete_project(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .w()
+            .execute("DELETE FROM task_projects WHERE id = ?1", [id])?
+            > 0)
+    }
+
     pub fn put_suggestion(&self, s: &ClarifySuggestion) -> Result<()> {
         self.w().execute(
             "INSERT INTO clarify_suggestions (inbox_id, suggestion, created_at) VALUES (?1, ?2, ?3)
@@ -201,34 +322,10 @@ impl Db {
             return Ok(false);
         }
         if let Some(pr) = &p.new_project {
-            tx.execute(
-                &format!("INSERT INTO task_projects ({PROJECT_COLS}) VALUES (?1, ?2, ?3, ?4, ?5)"),
-                params![pr.id, pr.outcome, pr.status, pr.created_at, pr.updated_at],
-            )?;
+            put_project(&tx, pr)?;
         }
         if let Some(it) = &p.item {
-            let due = it.due.as_ref().map(to_json).transpose()?;
-            tx.execute(
-                &format!(
-                    "INSERT INTO task_items ({ITEM_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
-                ),
-                params![
-                    it.id,
-                    it.title,
-                    it.notes,
-                    it.status,
-                    to_json(&it.contexts)?,
-                    it.project_id,
-                    it.energy,
-                    it.estimate_min,
-                    due,
-                    it.waiting_on,
-                    it.inbox_id,
-                    it.created_at,
-                    it.updated_at,
-                    it.completed_at
-                ],
-            )?;
+            put_item(&tx, it)?;
         }
         if let Some(ex) = &p.example {
             tx.execute(
@@ -315,6 +412,7 @@ mod tests {
             status: "active".into(),
             created_at: now.clone(),
             updated_at: now.clone(),
+            completed_at: None,
         };
         let item = TaskItem {
             id: "x".into(),
@@ -326,6 +424,7 @@ mod tests {
             energy: Some("low".into()),
             estimate_min: Some(10),
             due: None,
+            defer_until: None,
             waiting_on: None,
             inbox_id: Some("a".into()),
             created_at: now.clone(),
@@ -389,5 +488,55 @@ mod tests {
         .unwrap();
         assert!(d.delete_inbox("a").unwrap());
         assert_eq!(d.get_suggestion("a").unwrap(), None);
+    }
+
+    /// tasks-lists "Items from an earlier version": schema 5 → 6 keeps items and projects.
+    #[test]
+    fn items_from_an_earlier_version() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(DB_FILE);
+        {
+            let c = rusqlite::Connection::open(&p).unwrap();
+            for sql in [
+                include_str!("../../migrations/0001_threads.sql"),
+                include_str!("../../migrations/0002_memory_candidates.sql"),
+                include_str!("../../migrations/0003_mcp.sql"),
+                include_str!("../../migrations/0004_inbox.sql"),
+                include_str!("../../migrations/0005_tasks_clarify.sql"),
+            ] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 5).unwrap();
+            c.execute_batch(
+                "INSERT INTO task_projects (id, outcome, status, created_at, updated_at)
+                 VALUES ('p', 'Ремонт', 'active', '2026-12-01T00:00:00.000000Z', '2026-12-01T00:00:00.000000Z');
+                 INSERT INTO task_items (id, title, status, contexts, project_id, due, created_at, updated_at)
+                 VALUES ('x', 'Позвонить', 'next', '[\"@телефон\"]', 'p',
+                         '{\"text\":\"в пятницу\",\"value\":\"2026-12-04\"}',
+                         '2026-12-01T00:00:00.000000Z', '2026-12-01T00:00:00.000000Z');",
+            )
+            .unwrap();
+        }
+        let d = Db::open(&p, system_clock()).unwrap();
+        let items = d.list_tasks(None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Позвонить");
+        assert_eq!(items[0].contexts, ["@телефон"]);
+        assert_eq!(
+            items[0].due.as_ref().unwrap().value.as_deref(),
+            Some("2026-12-04")
+        );
+        assert_eq!(items[0].defer_until, None);
+        let projects = d.list_projects(None).unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].outcome, "Ремонт");
+        assert_eq!(projects[0].completed_at, None);
+        // and the new columns are written
+        let mut it = items[0].clone();
+        it.defer_until = it.due.clone();
+        d.save_tasks(&[], &[it.clone()]).unwrap();
+        assert_eq!(d.get_task("x").unwrap(), Some(it));
+        assert!(d.delete_project("p").unwrap());
+        assert_eq!(d.get_task("x").unwrap().unwrap().project_id, None);
     }
 }

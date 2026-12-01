@@ -9,6 +9,7 @@ pub mod clarify;
 pub mod clarify_api;
 pub mod inbox;
 pub mod inbox_api;
+pub mod lists;
 pub mod logfile;
 pub mod memory;
 pub mod memory_api;
@@ -17,6 +18,8 @@ pub mod modules;
 pub mod settings;
 pub mod settings_api;
 pub mod store;
+pub mod tasks;
+pub mod tasks_api;
 pub mod temporal;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -82,6 +85,7 @@ pub struct Daemon {
     backup: Arc<backup::Backup>,
     inbox: Arc<inbox::Inbox>,
     clarify: Arc<clarify::Clarify>,
+    tasks: Arc<tasks::Tasks>,
     token: Arc<str>,
     started: Instant,
 }
@@ -131,10 +135,18 @@ impl Daemon {
             modules.clone(),
             o.data_dir.clone(),
         ));
+        let task_events = tasks::TaskEvents::default();
         let clarify = Arc::new(clarify::Clarify::new(
             inbox.clone(),
             store.clone(),
             time.clone(),
+            task_events.clone(),
+        ));
+        let tasks = Arc::new(tasks::Tasks::new(
+            store.clone(),
+            time.clone(),
+            inbox.clone(),
+            task_events,
         ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
@@ -179,6 +191,26 @@ impl Daemon {
                             inbox::MODULE,
                             None,
                             Arc::new(tools::clarify::InboxProcess(clarify.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TasksNow(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TasksList(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TaskAdd(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TaskUpdate(tasks.clone())),
                         ),
                     time.clone(),
                 ))
@@ -200,6 +232,7 @@ impl Daemon {
             backup,
             inbox,
             clarify,
+            tasks,
             token: Arc::from(token),
             started: Instant::now(),
         })
@@ -226,6 +259,10 @@ impl Daemon {
         &self.clarify
     }
 
+    pub fn tasks(&self) -> &Arc<tasks::Tasks> {
+        &self.tasks
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
@@ -244,6 +281,7 @@ impl Daemon {
             .merge(backup_api::routes().with_state(self.backup.clone()))
             .merge(inbox_api::routes().with_state(self.inbox.clone()))
             .merge(clarify_api::routes().with_state(self.clarify.clone()))
+            .merge(tasks_api::routes().with_state(self.tasks.clone()))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(

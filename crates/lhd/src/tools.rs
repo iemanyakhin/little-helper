@@ -12,6 +12,7 @@ pub mod inbox;
 pub mod memory;
 pub mod settings;
 pub mod shell;
+pub mod tasks;
 pub mod time;
 pub mod web;
 

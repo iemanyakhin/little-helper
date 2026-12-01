@@ -13,6 +13,7 @@ mod memory;
 mod models;
 mod service;
 mod settings;
+mod tasks;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -158,6 +159,59 @@ enum Command {
     Inbox {
         #[command(subcommand)]
         command: InboxCommand,
+    },
+    /// Next actions by context; with --context/--time/--energy/--now: what to do now, ranked.
+    Actions {
+        /// Only actions for this context, e.g. @телефон (repeatable); actions without a
+        /// context always fit.
+        #[arg(long = "context", short = 'c')]
+        contexts: Vec<String>,
+        /// Available time, e.g. 15m, 1h, 1h30m.
+        #[arg(long, short = 't')]
+        time: Option<String>,
+        /// Energy you have: low, medium or high.
+        #[arg(long, short = 'e')]
+        energy: Option<String>,
+        /// Rank all next actions (what now) without filters.
+        #[arg(long)]
+        now: bool,
+        /// Include deferred actions (grouped list).
+        #[arg(long)]
+        deferred: bool,
+        /// At most this many ranked actions (default 5).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Projects (desired outcomes) with their next actions; marks projects without one.
+    Projects {
+        /// Projects of every status (default: active).
+        #[arg(long)]
+        all: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// What you are waiting for from other people, by follow-up date.
+    Waiting {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Someday/maybe items and projects.
+    Someday {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mark a task item done.
+    Done {
+        id: String,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Backup of your memory to git: status, commit now, remote.
     Backup {
@@ -652,6 +706,33 @@ async fn main() -> ExitCode {
             }
             InboxCommand::Reject { id } => clarify::reject(&cli.daemon, &id).await,
         },
+        Command::Actions {
+            contexts,
+            time,
+            energy,
+            now,
+            deferred,
+            limit,
+            json,
+        } => {
+            tasks::actions(
+                &cli.daemon,
+                tasks::ActionsArgs {
+                    contexts,
+                    time,
+                    energy,
+                    now,
+                    deferred,
+                    limit,
+                    json,
+                },
+            )
+            .await
+        }
+        Command::Projects { all, json } => tasks::projects(&cli.daemon, all, json).await,
+        Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
+        Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
+        Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,
             BackupCommand::Now => backup::now(&cli.daemon).await,
