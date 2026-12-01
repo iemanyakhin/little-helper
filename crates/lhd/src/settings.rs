@@ -1,0 +1,115 @@
+//! `settings.yaml` in the config directory (spec: threads, "Default model setting").
+//!
+//! The file is read at start and re-read when its modification time or size changes. The check
+//! is a `stat` on every read of a setting, instead of a background poll (see design.md).
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use serde::Deserialize;
+
+/// File name inside the config directory.
+pub const FILE_NAME: &str = "settings.yaml";
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SettingsFile {
+    /// Model address used when a message names no model, e.g. `chatgpt/gpt-6-luna`.
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+type Stamp = Option<(SystemTime, u64)>;
+
+pub struct Settings {
+    path: PathBuf,
+    state: Mutex<(Stamp, SettingsFile)>,
+}
+
+fn stamp(path: &Path) -> Stamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+fn parse(path: &Path) -> SettingsFile {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SettingsFile::default(),
+        Err(e) => {
+            tracing::warn!(file = %path.display(), "cannot read settings: {e}");
+            return SettingsFile::default();
+        }
+    };
+    if text.trim().is_empty() {
+        return SettingsFile::default();
+    }
+    match serde_norway::from_str::<SettingsFile>(&text) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(file = %path.display(), "invalid settings, ignored: {e}");
+            SettingsFile::default()
+        }
+    }
+}
+
+impl Settings {
+    /// Read `<config_dir>/settings.yaml` now (missing file = defaults).
+    pub fn load(config_dir: &Path) -> Settings {
+        let path = config_dir.join(FILE_NAME);
+        let state = (stamp(&path), parse(&path));
+        Settings {
+            path,
+            state: Mutex::new(state),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Current settings, re-read when the file changed since the last read.
+    pub fn current(&self) -> SettingsFile {
+        let now = stamp(&self.path);
+        let mut s = self.state.lock().expect("settings");
+        if s.0 != now {
+            *s = (now, parse(&self.path));
+            tracing::info!(file = %self.path.display(), "settings reloaded");
+        }
+        s.1.clone()
+    }
+
+    pub fn default_model(&self) -> Option<String> {
+        self.current()
+            .default_model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_file_means_no_default() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(Settings::load(t.path()).default_model(), None);
+    }
+
+    #[test]
+    fn reload_on_change() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        std::fs::write(t.path().join(FILE_NAME), "default_model: a/b\n").unwrap();
+        assert_eq!(s.default_model().as_deref(), Some("a/b"));
+        std::fs::write(t.path().join(FILE_NAME), "default_model: c/longer\n").unwrap();
+        assert_eq!(s.default_model().as_deref(), Some("c/longer"));
+    }
+
+    #[test]
+    fn invalid_yaml_is_ignored() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join(FILE_NAME), "default_model: [").unwrap();
+        assert_eq!(Settings::load(t.path()).default_model(), None);
+    }
+}

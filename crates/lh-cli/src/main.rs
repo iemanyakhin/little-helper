@@ -1,5 +1,6 @@
-//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin).
+//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat).
 
+mod chat;
 mod chatgpt;
 mod doctor;
 mod models;
@@ -89,6 +90,29 @@ enum Command {
     },
     /// List ChatGPT accounts, their plan-usage state and the active one.
     Accounts,
+    /// Send a message through the daemon and stream the answer (new thread unless -t).
+    Chat {
+        /// Continue this thread.
+        #[arg(short, long)]
+        thread: Option<String>,
+        /// Model address `<provider>/<model>` (default: `default_model` in settings.yaml).
+        #[arg(short, long)]
+        model: Option<String>,
+        text: String,
+    },
+    /// List conversation threads, newest first.
+    Threads,
+    /// Work with one thread.
+    Thread {
+        #[command(subcommand)]
+        command: ThreadCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ThreadCommand {
+    /// Print the thread as a transcript.
+    Show { id: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -141,6 +165,15 @@ async fn main() -> ExitCode {
             account,
         } => chatgpt::logout(account).await,
         Command::Accounts => chatgpt::accounts().await,
+        Command::Chat {
+            thread,
+            model,
+            text,
+        } => chat::chat(&cli.daemon, thread, model, &text).await,
+        Command::Threads => chat::threads(&cli.daemon).await,
+        Command::Thread {
+            command: ThreadCommand::Show { id },
+        } => chat::show(&cli.daemon, &id).await,
     }
 }
 

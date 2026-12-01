@@ -1,6 +1,15 @@
-//! Little Helper daemon library: HTTP API router and server startup (spec: daemon-health).
+//! Little Helper daemon library: HTTP API router and server startup
+//! (specs: daemon-health, daemon-auth, threads).
+
+pub mod api;
+pub mod auth;
+pub mod settings;
+pub mod store;
+pub mod threads;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use axum::extract::State;
@@ -11,28 +20,93 @@ use axum::{Json, Router};
 use lh_proto::{API_VERSION, ApiError, Health};
 use tokio::net::TcpListener;
 
-#[derive(Clone)]
-struct AppState {
+pub use threads::{Live, ModelClient, Threads};
+
+/// What the daemon is built from; tests inject temp dirs and a fake model client.
+pub struct Options {
+    pub data_dir: PathBuf,
+    pub config_dir: PathBuf,
+    pub models: Arc<dyn ModelClient>,
+    pub clock: store::Clock,
+}
+
+impl Options {
+    pub fn new(data_dir: PathBuf, config_dir: PathBuf, models: Arc<dyn ModelClient>) -> Options {
+        Options {
+            data_dir,
+            config_dir,
+            models,
+            clock: store::system_clock(),
+        }
+    }
+}
+
+/// An opened daemon: database recovered, API token ready.
+pub struct Daemon {
+    threads: Arc<Threads>,
+    token: Arc<str>,
     started: Instant,
 }
 
-/// Build the HTTP router.
-pub fn router() -> Router {
-    Router::new()
-        .route("/v1/health", get(health))
-        .fallback(not_found)
-        .with_state(AppState {
+impl Daemon {
+    /// Open the data directory: create it, load or create the API token, open `lh.db`, close
+    /// turns interrupted by a previous stop, read `settings.yaml`.
+    pub fn open(o: Options) -> anyhow::Result<Daemon> {
+        lh_platform::paths::ensure_dir(&o.data_dir)?;
+        let token = auth::load_or_create(&o.data_dir)?;
+        let db_path = o.data_dir.join(store::DB_FILE);
+        let store = store::Store::open(&db_path, o.clock)
+            .map_err(|e| anyhow::anyhow!("cannot open {}: {e}", db_path.display()))?;
+        let n = store
+            .db()
+            .recover()
+            .map_err(|e| anyhow::anyhow!("cannot recover interrupted turns: {e}"))?;
+        if n > 0 {
+            tracing::warn!(
+                turns = n,
+                "closed turns interrupted by the previous daemon stop"
+            );
+        }
+        let settings = settings::Settings::load(&o.config_dir);
+        Ok(Daemon {
+            threads: Threads::new(store, o.models, settings),
+            token: Arc::from(token),
             started: Instant::now(),
         })
+    }
+
+    /// The local API token (for in-process clients and tests).
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn threads(&self) -> &Arc<Threads> {
+        &self.threads
+    }
+
+    /// The HTTP router with authentication.
+    pub fn router(&self) -> Router {
+        let health = Router::new()
+            .route("/v1/health", get(health))
+            .with_state(self.started);
+        api::routes()
+            .with_state(self.threads.clone())
+            .merge(health)
+            .fallback(not_found)
+            .layer(axum::middleware::from_fn_with_state(
+                self.token.clone(),
+                auth::middleware,
+            ))
+    }
 }
 
-async fn health(State(s): State<AppState>) -> Json<Health> {
+async fn health(State(started): State<Instant>) -> Json<Health> {
     Json(Health {
         status: "ok".into(),
         version: lh_core::VERSION.into(),
         api: API_VERSION,
         os: lh_core::os_name().into(),
-        uptime_s: s.started.elapsed().as_secs(),
+        uptime_s: started.elapsed().as_secs(),
     })
 }
 
@@ -65,12 +139,14 @@ pub async fn bind(addr: SocketAddr) -> anyhow::Result<TcpListener> {
         .map_err(|e| anyhow::anyhow!("cannot listen on {addr}: {e}"))
 }
 
-/// Serve the API on an already bound listener until `shutdown` resolves.
+/// Serve `app` (usually [`Daemon::router`]) on an already bound listener until `shutdown`
+/// resolves.
 pub async fn serve(
     listener: TcpListener,
+    app: Router,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    axum::serve(listener, router())
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await?;
     Ok(())

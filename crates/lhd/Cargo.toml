@@ -9,16 +9,27 @@ publish.workspace = true
 [dependencies]
 lh-core.workspace = true
 lh-proto.workspace = true
+lh-platform.workspace = true
+lh-models.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+futures.workspace = true
+jiff.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+serde_norway.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-lh-models.workspace = true
+lh-models = { workspace = true, features = ["mock"] }
+tempfile.workspace = true
 reqwest.workspace = true
 assert_cmd.workspace = true
 predicates.workspace = true

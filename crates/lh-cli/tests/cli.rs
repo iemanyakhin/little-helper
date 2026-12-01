@@ -84,13 +84,23 @@ fn status_without_daemon_exits_2() {
 #[test]
 fn status_with_daemon() {
     let rt = tokio::runtime::Runtime::new().unwrap();
+    let home = tempfile::tempdir().unwrap();
     let addr = rt.block_on(async {
+        let models = lh_models::Client::new(
+            lh_models::Registry::presets(),
+            std::sync::Arc::new(lh_platform::secrets::MemoryStore::new()),
+        );
+        let d = lhd::Daemon::open(lhd::Options::new(
+            home.path().join("data"),
+            home.path().join("config"),
+            std::sync::Arc::new(models),
+        ))
+        .unwrap();
         let l = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
         let a = l.local_addr().unwrap();
-        tokio::spawn(lhd::serve(l, std::future::pending()));
+        tokio::spawn(lhd::serve(l, d.router(), std::future::pending()));
         a
     });
-    let home = tempfile::tempdir().unwrap();
     lh(&home)
         .env("LH_DAEMON", format!("http://{addr}"))
         .arg("status")

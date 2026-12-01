@@ -1,0 +1,492 @@
+//! SQLite thread journal (spec: threads; design §1–§3).
+//!
+//! `lh.db` in the data directory, WAL mode, migrations embedded and tracked by `user_version`.
+//! One writer connection and one reader connection, each behind a mutex and used only on the
+//! blocking pool ([`Store`] methods are async wrappers around [`Db`]).
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use lh_proto::{EventKind, Thread, ThreadEvent, ThreadStatus};
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// File name of the database in the data directory.
+pub const DB_FILE: &str = "lh.db";
+
+/// Ordered migrations; migration `i` brings the schema to `user_version = i + 1`.
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_threads.sql")];
+
+/// Title length taken from the first user message.
+pub const TITLE_CHARS: usize = 60;
+
+/// Time source in microseconds since the Unix epoch (injected in tests).
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+pub fn system_clock() -> Clock {
+    Arc::new(|| jiff::Timestamp::now().as_microsecond())
+}
+
+#[derive(Debug)]
+pub enum StoreError {
+    NotFound(String),
+    Db(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::NotFound(id) => write!(f, "thread {id} not found"),
+            StoreError::Db(m) => write!(f, "database error: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Db(e.to_string())
+    }
+}
+
+pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+/// A turn row that was running when the daemon stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenTurn {
+    pub id: String,
+    pub thread_id: String,
+}
+
+/// Synchronous database access. Not shared across threads by itself; see [`Store`].
+pub struct Db {
+    writer: Mutex<Connection>,
+    reader: Mutex<Connection>,
+    clock: Clock,
+    last_us: Mutex<i64>,
+}
+
+fn open_conn(path: &Path) -> Result<Connection> {
+    let c = Connection::open(path)?;
+    c.busy_timeout(std::time::Duration::from_secs(5))?;
+    c.pragma_update(None, "journal_mode", "WAL")?;
+    c.pragma_update(None, "synchronous", "NORMAL")?;
+    c.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(c)
+}
+
+fn migrate(c: &mut Connection) -> Result<()> {
+    let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+        let tx = c.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// RFC 3339 UTC with fixed microsecond precision, so strings sort like instants.
+pub fn format_ts(us: i64) -> String {
+    match jiff::Timestamp::from_microsecond(us) {
+        Ok(t) => t.strftime("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
+        Err(_) => String::from("1970-01-01T00:00:00.000000Z"),
+    }
+}
+
+fn row_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
+    let status: String = r.get(2)?;
+    Ok(Thread {
+        id: r.get(0)?,
+        title: r.get(1)?,
+        status: if status == "running" {
+            ThreadStatus::Running
+        } else {
+            ThreadStatus::Idle
+        },
+        created_at: r.get(3)?,
+        updated_at: r.get(4)?,
+    })
+}
+
+fn row_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadEvent> {
+    let payload: String = r.get(2)?;
+    let kind: EventKind = serde_json::from_str(&payload).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok(ThreadEvent {
+        seq: r.get::<_, i64>(0)? as u64,
+        ts: r.get(1)?,
+        kind,
+    })
+}
+
+const THREAD_COLS: &str = "id, title, status, created_at, updated_at";
+
+impl Db {
+    /// Open (creating if needed) the database file and run pending migrations.
+    pub fn open(path: &Path, clock: Clock) -> Result<Db> {
+        let mut writer = open_conn(path)?;
+        migrate(&mut writer)?;
+        let reader = open_conn(path)?;
+        Ok(Db {
+            writer: Mutex::new(writer),
+            reader: Mutex::new(reader),
+            clock,
+            last_us: Mutex::new(i64::MIN),
+        })
+    }
+
+    /// Strictly increasing timestamps, so ordering by time never ties within this process.
+    fn now(&self) -> String {
+        let mut last = self.last_us.lock().expect("clock");
+        let us = (self.clock)().max(last.saturating_add(1));
+        *last = us;
+        format_ts(us)
+    }
+
+    fn w(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.writer.lock().expect("db writer")
+    }
+
+    fn r(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.reader.lock().expect("db reader")
+    }
+
+    pub fn create_thread(&self, title: Option<&str>) -> Result<Thread> {
+        let id = uuid::Uuid::now_v7().to_string();
+        let now = self.now();
+        let title = title.map(str::trim).filter(|t| !t.is_empty());
+        self.w().execute(
+            "INSERT INTO threads (id, title, status, created_at, updated_at) VALUES (?1, ?2, 'idle', ?3, ?3)",
+            params![id, title, now],
+        )?;
+        Ok(Thread {
+            id,
+            title: title.map(String::from),
+            status: ThreadStatus::Idle,
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn get_thread(&self, id: &str) -> Result<Thread> {
+        self.r()
+            .query_row(
+                &format!("SELECT {THREAD_COLS} FROM threads WHERE id = ?1"),
+                [id],
+                row_thread,
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::NotFound(id.to_string()))
+    }
+
+    /// Threads by last update, newest first.
+    pub fn list_threads(&self) -> Result<Vec<Thread>> {
+        let c = self.r();
+        let mut st = c.prepare(&format!(
+            "SELECT {THREAD_COLS} FROM threads ORDER BY updated_at DESC, id DESC"
+        ))?;
+        let rows = st.query_map([], row_thread)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Append an event with the next per-thread seq; bumps `updated_at` and sets the default
+    /// title from the first user message.
+    pub fn append(&self, thread_id: &str, kind: &EventKind) -> Result<ThreadEvent> {
+        let ts = self.now();
+        let payload = serde_json::to_string(kind).map_err(|e| StoreError::Db(e.to_string()))?;
+        let mut c = self.w();
+        let tx = c.transaction()?;
+        let exists: Option<String> = tx
+            .query_row("SELECT id FROM threads WHERE id = ?1", [thread_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(StoreError::NotFound(thread_id.to_string()));
+        }
+        let seq: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE thread_id = ?1",
+            [thread_id],
+            |r| r.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO events (thread_id, seq, ts, type, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![thread_id, seq, ts, kind.type_name(), payload],
+        )?;
+        tx.execute(
+            "UPDATE threads SET updated_at = ?2 WHERE id = ?1",
+            params![thread_id, ts],
+        )?;
+        if let EventKind::UserMessage { text } = kind {
+            let title: String = text.trim().chars().take(TITLE_CHARS).collect();
+            tx.execute(
+                "UPDATE threads SET title = ?2 WHERE id = ?1 AND title IS NULL",
+                params![thread_id, title],
+            )?;
+        }
+        tx.commit()?;
+        Ok(ThreadEvent {
+            seq: seq as u64,
+            ts,
+            kind: kind.clone(),
+        })
+    }
+
+    /// Committed events with seq > `after`, in order.
+    pub fn events_after(&self, thread_id: &str, after: u64) -> Result<Vec<ThreadEvent>> {
+        let c = self.r();
+        let exists: Option<String> = c
+            .query_row("SELECT id FROM threads WHERE id = ?1", [thread_id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(StoreError::NotFound(thread_id.to_string()));
+        }
+        let mut st = c.prepare(
+            "SELECT seq, ts, payload FROM events WHERE thread_id = ?1 AND seq > ?2 ORDER BY seq",
+        )?;
+        let rows = st.query_map(params![thread_id, after as i64], row_event)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_status(&self, thread_id: &str, status: ThreadStatus) -> Result<()> {
+        self.w().execute(
+            "UPDATE threads SET status = ?2 WHERE id = ?1",
+            params![thread_id, status.as_str()],
+        )?;
+        Ok(())
+    }
+
+    pub fn insert_turn(&self, id: &str, thread_id: &str, model: &str, user_seq: u64) -> Result<()> {
+        let now = self.now();
+        self.w().execute(
+            "INSERT INTO turns (id, thread_id, status, model, user_seq, started_at) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
+            params![id, thread_id, model, user_seq as i64, now],
+        )?;
+        Ok(())
+    }
+
+    /// Close a turn row with `status` (`finished`, `failed`, `stopped`).
+    pub fn finish_turn(&self, id: &str, status: &str) -> Result<()> {
+        let now = self.now();
+        self.w().execute(
+            "UPDATE turns SET status = ?2, finished_at = ?3 WHERE id = ?1",
+            params![id, status, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn running_turns(&self) -> Result<Vec<OpenTurn>> {
+        let c = self.r();
+        let mut st =
+            c.prepare("SELECT id, thread_id FROM turns WHERE status = 'running' ORDER BY id")?;
+        let rows = st.query_map([], |r| {
+            Ok(OpenTurn {
+                id: r.get(0)?,
+                thread_id: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Close turns left running by a previous daemon process with `turn_failed` (class
+    /// `interrupted`) and mark every thread idle. Returns the number of turns closed.
+    pub fn recover(&self) -> Result<usize> {
+        let open = self.running_turns()?;
+        for t in &open {
+            self.append(
+                &t.thread_id,
+                &EventKind::TurnFailed {
+                    turn_id: t.id.clone(),
+                    class: "interrupted".into(),
+                    message: "the daemon stopped while this turn was running".into(),
+                },
+            )?;
+            self.finish_turn(&t.id, "failed")?;
+        }
+        self.w().execute(
+            "UPDATE threads SET status = 'idle' WHERE status != 'idle'",
+            [],
+        )?;
+        Ok(open.len())
+    }
+
+    /// Raw SQL on the writer (tests only: proves the journal rejects changes).
+    #[doc(hidden)]
+    pub fn execute_raw(&self, sql: &str) -> Result<usize> {
+        Ok(self.w().execute(sql, [])?)
+    }
+}
+
+/// Async handle: every call runs on the blocking pool.
+#[derive(Clone)]
+pub struct Store {
+    db: Arc<Db>,
+}
+
+impl Store {
+    pub fn open(path: &Path, clock: Clock) -> Result<Store> {
+        Ok(Store {
+            db: Arc::new(Db::open(path, clock)?),
+        })
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    /// Run `f` with the database on the blocking pool.
+    pub async fn call<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Db) -> Result<T> + Send + 'static,
+    {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .map_err(|e| StoreError::Db(format!("blocking task failed: {e}")))?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> (tempfile::TempDir, Db) {
+        let t = tempfile::tempdir().unwrap();
+        let d = Db::open(&t.path().join(DB_FILE), system_clock()).unwrap();
+        (t, d)
+    }
+
+    fn user(text: &str) -> EventKind {
+        EventKind::UserMessage { text: text.into() }
+    }
+
+    #[test]
+    fn migrations_are_idempotent() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(DB_FILE);
+        let a = Db::open(&p, system_clock()).unwrap();
+        let th = a.create_thread(Some("x")).unwrap();
+        drop(a);
+        let b = Db::open(&p, system_clock()).unwrap();
+        assert_eq!(b.get_thread(&th.id).unwrap().title.as_deref(), Some("x"));
+        let v: i64 = b
+            .r()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len() as i64);
+        let mode: String = b
+            .r()
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn list_order_by_last_update() {
+        let (_t, d) = db();
+        let a = d.create_thread(None).unwrap();
+        let b = d.create_thread(None).unwrap();
+        assert_eq!(d.list_threads().unwrap()[0].id, b.id);
+        d.append(&a.id, &user("hi")).unwrap();
+        let ids: Vec<_> = d
+            .list_threads()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, [a.id, b.id]);
+    }
+
+    #[test]
+    fn unknown_thread_is_not_found() {
+        let (_t, d) = db();
+        assert!(matches!(d.get_thread("nope"), Err(StoreError::NotFound(_))));
+        assert!(matches!(
+            d.append("nope", &user("x")),
+            Err(StoreError::NotFound(_))
+        ));
+        assert!(matches!(
+            d.events_after("nope", 0),
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn seq_monotonic_per_thread() {
+        let (_t, d) = db();
+        let a = d.create_thread(None).unwrap();
+        let b = d.create_thread(None).unwrap();
+        let s: Vec<u64> = (0..3)
+            .map(|i| d.append(&a.id, &user(&i.to_string())).unwrap().seq)
+            .collect();
+        assert_eq!(s, [1, 2, 3]);
+        assert_eq!(d.append(&b.id, &user("b")).unwrap().seq, 1);
+        let after: Vec<u64> = d
+            .events_after(&a.id, 1)
+            .unwrap()
+            .iter()
+            .map(|e| e.seq)
+            .collect();
+        assert_eq!(after, [2, 3]);
+    }
+
+    #[test]
+    fn events_immutable() {
+        let (_t, d) = db();
+        let a = d.create_thread(None).unwrap();
+        d.append(&a.id, &user("keep")).unwrap();
+        assert!(d.execute_raw("UPDATE events SET payload = '{}'").is_err());
+        assert!(d.execute_raw("DELETE FROM events").is_err());
+        assert_eq!(d.events_after(&a.id, 0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn title_defaults_to_first_message() {
+        let (_t, d) = db();
+        let a = d.create_thread(None).unwrap();
+        let long = "я".repeat(100);
+        d.append(&a.id, &user(&long)).unwrap();
+        d.append(&a.id, &user("second")).unwrap();
+        let title = d.get_thread(&a.id).unwrap().title.unwrap();
+        assert_eq!(title.chars().count(), TITLE_CHARS);
+        let named = d.create_thread(Some("Named")).unwrap();
+        d.append(&named.id, &user("x")).unwrap();
+        assert_eq!(
+            d.get_thread(&named.id).unwrap().title.as_deref(),
+            Some("Named")
+        );
+    }
+
+    #[test]
+    fn timestamps_sort_and_are_rfc3339() {
+        let fixed: Clock = Arc::new(|| 1_764_547_200_000_000);
+        let t = tempfile::tempdir().unwrap();
+        let d = Db::open(&t.path().join(DB_FILE), fixed).unwrap();
+        let a = d.create_thread(None).unwrap();
+        let b = d.create_thread(None).unwrap();
+        assert_eq!(a.created_at, "2025-12-01T00:00:00.000000Z");
+        assert!(b.created_at > a.created_at, "strictly increasing");
+        assert!(a.created_at.parse::<jiff::Timestamp>().is_ok());
+    }
+
+    #[test]
+    fn recover_closes_running_turns() {
+        let (_t, d) = db();
+        let a = d.create_thread(None).unwrap();
+        d.append(&a.id, &user("q")).unwrap();
+        d.insert_turn("t1", &a.id, "m/x", 1).unwrap();
+        d.set_status(&a.id, ThreadStatus::Running).unwrap();
+        assert_eq!(d.recover().unwrap(), 1);
+        assert_eq!(d.get_thread(&a.id).unwrap().status, ThreadStatus::Idle);
+        let last = d.events_after(&a.id, 0).unwrap().pop().unwrap();
+        assert!(
+            matches!(last.kind, EventKind::TurnFailed { ref class, .. } if class == "interrupted")
+        );
+        assert_eq!(d.recover().unwrap(), 0);
+    }
+}

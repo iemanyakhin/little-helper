@@ -27,6 +27,20 @@
 - [broadcast lag drops events for slow consumers] → on `Lagged`, the subscriber re-reads committed events from SQLite and continues; deltas may be skipped (they are ephemeral).
 - [bundled SQLite build time on 8 GB] → one-time C compile, small.
 
+## Deviations from the plan (recorded during implementation)
+
+- **Settings reload (§9):** instead of a 2 s mtime poll, the daemon `stat`s `settings.yaml` on every read of a setting and re-parses it when mtime or size changed. Same observable behavior (edits apply without restart), picked up immediately, no background task. An invalid file is logged and treated as empty.
+- **Dependencies:** `tokio-stream` is not used; the SSE body is a `futures::stream::unfold` over an `mpsc` receiver fed by a per-subscriber task. Added instead: `tokio-util` (`CancellationToken` for stop, §4) and `jiff` (timestamps). The token's randomness comes from `ring` (already in the tree).
+- **History (§8):** a follow-up queued during a turn is committed before that turn's answer, so raw seq order would give `user, user, assistant`. History is therefore built per user message: each `user_message` up to the turn's own is followed by the `assistant_message` of the turn that answered it (`turn_started.user_seq` links them). Unanswered messages (stopped before start, failed) stay as consecutive user messages. Turn rows carry `user_seq` for the same reason.
+- **Queue and stop:** each queued run records the thread's stop epoch; `stop` bumps the epoch, so runs queued before it are dropped while their `user_message` events stay in the journal (and in later history). After a restart, messages that were queued but not started are not resumed either; the user posts again.
+- **Partial text on failure:** text already streamed is kept as a partial `assistant_message` on failure as well as on stop. A model stream that ends without `Done`/`Error` is journaled as `turn_failed` class `server`.
+- **Timestamps:** RFC 3339 UTC with fixed microsecond precision (so strings sort like instants), strictly increasing within a daemon process; the clock is an injected `Fn() -> i64` (µs).
+- **Append-only:** besides having no update/delete in the API, SQLite triggers reject `UPDATE`/`DELETE` on `events`.
+- **Origin check** runs before routing on every route, `/v1/health` included; health is only exempt from the token.
+- **Ordering of live events:** appends and their broadcast happen under one per-thread async lock, so subscribers never see seq N+1 before N (the posting handler and the runner append concurrently).
+- **CLI:** `lh chat` exits 1 (with a message) when its turn is stopped by another client; 130 only after its own Ctrl-C. It prints the committed answer if it missed the deltas (subscribed late).
+- Runner tasks and broadcast channels live for the daemon's lifetime once a thread is used (no eviction yet).
+
 ## Open Questions
 
 None blocking.
