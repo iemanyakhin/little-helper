@@ -45,8 +45,23 @@ async fn run(args: Args) -> anyhow::Result<()> {
     ))?;
     let listener = lhd::bind(addr).await?;
     tracing::info!(%addr, version = lh_core::VERSION, data = %paths.data.display(), "lhd listening");
-    lhd::serve(listener, daemon.router(), async {
+    lhd::serve(listener, daemon.router(), shutdown_signal()).await
+}
+
+/// Ctrl-C, or SIGTERM on Unix (sent by launchd/systemd when stopping the service).
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
         let _ = tokio::signal::ctrl_c().await;
-    })
-    .await
+    }
+    tracing::info!("lhd shutting down");
 }
