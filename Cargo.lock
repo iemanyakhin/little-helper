@@ -3198,6 +3198,7 @@ dependencies = [
  "rpassword",
  "serde",
  "serde_json",
+ "serde_norway",
  "tempfile",
  "tokio",
 ]

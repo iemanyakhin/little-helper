@@ -13,8 +13,8 @@ use futures::{Stream, StreamExt};
 use lh_proto::sse::SseParser;
 use lh_proto::{
     ApiError, ApprovalResolved, CreateThread, Decision, EventList, Health, MessagePosted,
-    ModelList, PostMessage, ResolveApproval, SettingsPatch, SettingsView, Stopped, TEXT_DELTA,
-    TextDelta, Thread, ThreadEvent, ThreadList,
+    ModelList, ModuleList, PostMessage, ResolveApproval, SettingsPatch, SettingsView, Stopped,
+    TEXT_DELTA, TextDelta, Thread, ThreadEvent, ThreadList,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -286,6 +286,16 @@ impl Daemon {
             },
         )
         .await
+    }
+
+    /// `PATCH /v1/settings` with a JSON merge patch of the settings document.
+    pub async fn patch_settings(&self, patch: &serde_json::Value) -> Result<SettingsView, Error> {
+        self.patch("/v1/settings", patch).await
+    }
+
+    /// `GET /v1/modules`.
+    pub async fn modules(&self) -> Result<ModuleList, Error> {
+        self.get("/v1/modules").await
     }
 
     /// One connection to `/v1/threads/{id}/stream?after=`: committed events after `after`, then

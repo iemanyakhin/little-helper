@@ -408,17 +408,87 @@ pub struct ModelList {
     pub providers: Vec<ProviderInfo>,
 }
 
-/// `GET /v1/settings` response (the subset of `settings.yaml` clients may read).
+/// `GET`/`PATCH /v1/settings` response (spec: settings, "Typed settings document").
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SettingsView {
     pub default_model: Option<String>,
+    /// The effective settings document: `settings.yaml` with every default filled in.
+    #[serde(default)]
+    pub values: serde_json::Value,
+    /// After a PATCH: changed keys that apply only after the daemon restarts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restart_required: Vec<String>,
 }
 
-/// `PATCH /v1/settings` body; absent fields are left unchanged.
+/// The simplest `PATCH /v1/settings` body. The endpoint takes any JSON merge patch
+/// (RFC 7396) of the settings document; this struct is the `default_model` case.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
+}
+
+/// SSE event name on `GET /v1/settings/events`.
+pub const SETTINGS_CHANGED: &str = "settings_changed";
+
+/// Where a settings change came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsSource {
+    /// `PATCH /v1/settings`, the CLI or an approved `settings_change`.
+    Api,
+    /// The user edited `settings.yaml`.
+    File,
+}
+
+/// `settings_changed` event data (spec: settings, "Settings change events").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingsChanged {
+    /// Dotted keys whose effective value changed, e.g. `modules.productivity.enabled`.
+    pub keys: Vec<String>,
+    pub source: SettingsSource,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restart_required: Vec<String>,
+}
+
+/// A screen, tool or scheduler job of a module and whether it is active now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// The part it belongs to, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    pub active: bool,
+}
+
+/// A switchable part of a module, e.g. `goals` in `productivity`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModulePart {
+    pub id: String,
+    pub title: String,
+    /// The part's own flag (`modules.<id>.<part>`), regardless of the module flag.
+    pub enabled: bool,
+}
+
+/// One module in `GET /v1/modules` (spec: module-registry).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleInfo {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub enabled: bool,
+    pub parts: Vec<ModulePart>,
+    pub screens: Vec<ModuleItem>,
+    pub tools: Vec<ModuleItem>,
+    pub jobs: Vec<ModuleItem>,
+}
+
+/// `GET /v1/modules` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleList {
+    pub modules: Vec<ModuleInfo>,
 }
 
 /// Result of one environment check (`lh doctor`).

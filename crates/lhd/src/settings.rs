@@ -1,18 +1,38 @@
-//! `settings.yaml` in the config directory (spec: threads, "Default model setting").
+//! `settings.yaml` in the config directory (specs: threads "Default model setting", settings,
+//! module-registry).
 //!
 //! The file is read at start and re-read when its modification time or size changes. The check
-//! is a `stat` on every read of a setting, instead of a background poll (see design.md).
+//! is a `stat` on every read of a setting, instead of a background poll (see design.md). One
+//! [`Settings`] handle is shared (cheap clone) so every reader sees the same state and the same
+//! change events.
+//!
+//! Changes go through [`Settings::patch`]: a JSON merge patch (RFC 7396) whose keys must exist
+//! in the schema (the serialized defaults), whose result must parse into [`SettingsFile`] and
+//! pass [`validate`]; only the changed keys of the file are rewritten ([`edit`]).
+
+mod edit;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use serde::Deserialize;
+use lh_proto::{SettingsChanged, SettingsSource};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tokio::sync::broadcast;
 
 /// File name inside the config directory.
 pub const FILE_NAME: &str = "settings.yaml";
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+/// Keys the daemon reads only at start (design §7).
+pub const RESTART_REQUIRED: &[&str] = &[
+    "memory.engine",
+    "tools.fs.enabled",
+    "tools.web.enabled",
+    "tools.shell.enabled",
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SettingsFile {
     /// Model address used when a message names no model, e.g. `chatgpt/gpt-6-luna`.
     #[serde(default)]
@@ -35,10 +55,193 @@ pub struct SettingsFile {
     /// Dates and times (spec: temporal).
     #[serde(default)]
     pub time: TimeSettings,
+    /// Optional modules (spec: module-registry).
+    #[serde(default)]
+    pub modules: ModulesSettings,
+    /// Goal reminders (spec: settings, "Nudge settings schema"; behavior comes later).
+    #[serde(default)]
+    pub nudges: NudgeSettings,
+}
+
+/// `modules:` section. Each module is `{enabled, <part>: bool...}` (read generically by
+/// `crate::modules`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModulesSettings {
+    pub productivity: ProductivitySettings,
+}
+
+/// `modules.productivity`: "Productivity and goals" (concept §5.13), off by default.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProductivitySettings {
+    pub enabled: bool,
+    /// Part `goals` (goals, goal reminders).
+    pub goals: bool,
+    /// Part `weekly_review`.
+    pub weekly_review: bool,
+}
+
+impl Default for ProductivitySettings {
+    fn default() -> Self {
+        ProductivitySettings {
+            enabled: false,
+            goals: true,
+            weekly_review: true,
+        }
+    }
+}
+
+/// Tone of goal reminders (concept §5.15).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Neutral,
+    Supportive,
+    Business,
+    Coach,
+}
+
+/// How often to remind about a goal without movement.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StalledFrequency {
+    #[default]
+    ReviewOnly,
+    Weekly,
+    Every3Days,
+    Daily,
+}
+
+/// Reminders of dated actions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionReminders {
+    Off,
+    #[default]
+    AtTime,
+    /// `action_lead_min` minutes before.
+    Before,
+}
+
+/// Where reminders go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    App,
+    Push,
+    Telegram,
+    Brief,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+/// What to do when reminders are ignored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenIgnored {
+    #[default]
+    Nothing,
+    /// After 2 skipped reminders suggest pausing or revising the goal.
+    SuggestPause,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReflectionFormat {
+    /// 3 questions.
+    #[default]
+    Short,
+    Full,
+}
+
+/// `nudges.quiet_hours`: no reminders between `from` and `to` (local time, may cross midnight).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuietHours {
+    pub from: String,
+    pub to: String,
+}
+
+impl Default for QuietHours {
+    fn default() -> Self {
+        QuietHours {
+            from: "21:00".into(),
+            to: "09:00".into(),
+        }
+    }
+}
+
+/// `nudges.reflection`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reflection {
+    /// `framework` (the goal's framework decides) or an RRULE such as `FREQ=WEEKLY;BYDAY=FR`.
+    pub cadence: String,
+    pub format: ReflectionFormat,
+}
+
+impl Default for Reflection {
+    fn default() -> Self {
+        Reflection {
+            cadence: "framework".into(),
+            format: ReflectionFormat::Short,
+        }
+    }
+}
+
+/// `nudges:` section (concept §5.15 table).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NudgeSettings {
+    pub tone: Tone,
+    /// A goal is "without movement" after this many days without closed actions or KR updates.
+    pub stalled_after_days: u32,
+    pub stalled_frequency: StalledFrequency,
+    pub action_reminders: ActionReminders,
+    /// Lead time for `action_reminders: before`.
+    pub action_lead_min: u32,
+    pub channels: Vec<Channel>,
+    pub quiet_hours: QuietHours,
+    /// Days with only the morning brief.
+    pub quiet_days: Vec<Weekday>,
+    /// Most reminders per day over all goals.
+    pub daily_limit: u32,
+    pub when_ignored: WhenIgnored,
+    pub reflection: Reflection,
+}
+
+impl Default for NudgeSettings {
+    fn default() -> Self {
+        NudgeSettings {
+            tone: Tone::Neutral,
+            stalled_after_days: 7,
+            stalled_frequency: StalledFrequency::ReviewOnly,
+            action_reminders: ActionReminders::AtTime,
+            action_lead_min: 15,
+            channels: vec![Channel::App, Channel::Brief],
+            quiet_hours: QuietHours::default(),
+            quiet_days: vec![Weekday::Sat, Weekday::Sun],
+            daily_limit: 3,
+            when_ignored: WhenIgnored::Nothing,
+            reflection: Reflection::default(),
+        }
+    }
 }
 
 /// `time:` section of `settings.yaml`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimeSettings {
     /// The user's IANA time zone (default: the system zone).
@@ -49,7 +252,7 @@ pub struct TimeSettings {
 }
 
 /// `mcp:` section of `settings.yaml`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpSettings {
     /// List `memory_propose` and accept proposals from MCP clients as review candidates
@@ -58,7 +261,7 @@ pub struct McpSettings {
 }
 
 /// `backup:` section of `settings.yaml`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackupSettings {
     /// Commit memory changes automatically (default on; the repository stays local until a
@@ -84,7 +287,7 @@ impl Default for BackupSettings {
 }
 
 /// Memory storage engine (read at daemon start).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MemoryEngine {
     /// Relate, `memory/user.rl` (ADR 0002).
@@ -104,7 +307,7 @@ impl MemoryEngine {
 }
 
 /// `memory:` section of `settings.yaml`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MemorySettings {
     pub engine: MemoryEngine,
@@ -128,7 +331,7 @@ impl Default for MemorySettings {
 }
 
 /// `tools:` section of `settings.yaml`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolSettings {
     pub fs: FsSettings,
@@ -137,7 +340,7 @@ pub struct ToolSettings {
 }
 
 /// `tools.fs`: file tools and the folders they may touch.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FsSettings {
     /// Register `fs_*` tools (read at daemon start).
@@ -156,7 +359,7 @@ impl Default for FsSettings {
 }
 
 /// An `enabled` flag (read at daemon start).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Toggle {
     pub enabled: bool,
@@ -169,7 +372,7 @@ impl Default for Toggle {
 }
 
 /// `tools.shell`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShellSettings {
     /// Register `shell_run` (read at daemon start).
@@ -188,7 +391,7 @@ impl Default for ShellSettings {
 }
 
 /// `agent:` section of `settings.yaml`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentLimits {
     /// Model calls per turn.
@@ -211,9 +414,59 @@ impl Default for AgentLimits {
 
 type Stamp = Option<(SystemTime, u64)>;
 
-pub struct Settings {
+struct State {
+    stamp: Stamp,
+    file: SettingsFile,
+}
+
+struct Inner {
     path: PathBuf,
-    state: Mutex<(Stamp, SettingsFile)>,
+    state: Mutex<State>,
+    events: broadcast::Sender<SettingsChanged>,
+}
+
+/// The live settings of one config directory (cheap to clone; clones share state and events).
+#[derive(Clone)]
+pub struct Settings(Arc<Inner>);
+
+/// One changed key with its effective values before and after.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub key: String,
+    pub old: Value,
+    pub new: Value,
+}
+
+/// A validated change not yet written.
+#[derive(Debug, Clone)]
+pub struct Preview {
+    pub changes: Vec<Change>,
+    pub file: SettingsFile,
+    text: String,
+    old_text: String,
+}
+
+/// An applied change.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Applied {
+    pub keys: Vec<String>,
+    pub restart_required: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatchError {
+    /// The patch is wrong (unknown key, wrong type, value out of range): 400.
+    Invalid(String),
+    /// The file cannot be read, parsed or written: 500.
+    Write(String),
+}
+
+impl std::fmt::Display for PatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PatchError::Invalid(m) | PatchError::Write(m) => f.write_str(m),
+        }
+    }
 }
 
 fn stamp(path: &Path) -> Stamp {
@@ -242,30 +495,253 @@ fn parse(path: &Path) -> SettingsFile {
     }
 }
 
+/// The settings as a JSON document (every key present; unset options are `null`).
+pub fn to_doc(s: &SettingsFile) -> Value {
+    serde_json::to_value(s).expect("settings serialize")
+}
+
+/// The value at a dotted key, e.g. `modules.productivity.enabled`.
+pub fn get_path<'a>(doc: &'a Value, key: &str) -> Option<&'a Value> {
+    key.split('.').try_fold(doc, |v, k| v.as_object()?.get(k))
+}
+
+/// Dotted keys whose values differ between two documents (leaf-wise; arrays compared whole).
+pub fn diff_keys(a: &Value, b: &Value) -> Vec<String> {
+    fn walk(a: &Value, b: &Value, path: &str, out: &mut Vec<String>) {
+        match (a, b) {
+            (Value::Object(x), Value::Object(y)) => {
+                let mut keys: Vec<&String> = x.keys().chain(y.keys()).collect();
+                keys.sort();
+                keys.dedup();
+                for k in keys {
+                    let p = if path.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{path}.{k}")
+                    };
+                    walk(
+                        x.get(k).unwrap_or(&Value::Null),
+                        y.get(k).unwrap_or(&Value::Null),
+                        &p,
+                        out,
+                    );
+                }
+            }
+            _ if a != b => out.push(path.to_string()),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(a, b, "", &mut out);
+    out
+}
+
+/// The leaves of a merge patch, checked against the schema (`defaults`): every key must exist;
+/// below a `null` default (optional or free-form value) the typed parse decides.
+fn leaves(patch: &Value, defaults: &Value) -> Result<Vec<(Vec<String>, Value)>, String> {
+    fn walk(
+        p: &Map<String, Value>,
+        d: &Value,
+        path: &[String],
+        out: &mut Vec<(Vec<String>, Value)>,
+    ) -> Result<(), String> {
+        for (k, v) in p {
+            let mut full = path.to_vec();
+            full.push(k.clone());
+            let Some(dk) = d.as_object().and_then(|o| o.get(k)) else {
+                return Err(format!("unknown settings key `{}`", full.join(".")));
+            };
+            match (v, dk) {
+                (Value::Object(sub), Value::Object(_)) => walk(sub, dk, &full, out)?,
+                _ => out.push((full, v.clone())),
+            }
+        }
+        Ok(())
+    }
+    let Value::Object(p) = patch else {
+        return Err(
+            "the body must be a JSON object: a merge patch of the settings document".to_string(),
+        );
+    };
+    let mut out = Vec::new();
+    walk(p, defaults, &[], &mut out)?;
+    Ok(out)
+}
+
+/// Set (or, for `null`, remove) a leaf in a raw document; parents left empty are removed.
+fn apply_leaf(doc: &mut Value, path: &[String], value: &Value) {
+    if !doc.is_object() {
+        *doc = Value::Object(Map::new());
+    }
+    let obj = doc.as_object_mut().expect("object");
+    let (first, rest) = path.split_first().expect("non-empty path");
+    if rest.is_empty() {
+        if value.is_null() {
+            obj.remove(first);
+        } else {
+            obj.insert(first.clone(), value.clone());
+        }
+        return;
+    }
+    if value.is_null() && !obj.contains_key(first) {
+        return;
+    }
+    let child = obj.entry(first.clone()).or_insert(Value::Null);
+    apply_leaf(child, rest, value);
+    if child.as_object().is_some_and(Map::is_empty) {
+        obj.remove(first);
+    }
+}
+
+fn hhmm(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && s[..2].parse::<u8>().is_ok_and(|h| h < 24)
+        && s[3..].parse::<u8>().is_ok_and(|m| m < 60)
+        && b[..2].iter().chain(&b[3..]).all(u8::is_ascii_digit)
+}
+
+/// Value checks the types cannot express: `(key, message)` for each problem.
+pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
+    let mut e = Vec::new();
+    let mut bad = |k: &str, m: String| e.push((k.to_string(), m));
+    if let Some(m) = &s.default_model {
+        let ok = m
+            .split_once('/')
+            .is_some_and(|(p, n)| !p.trim().is_empty() && !n.trim().is_empty());
+        if !ok {
+            bad(
+                "default_model",
+                format!("invalid model address `{m}`; expected <provider>/<model>"),
+            );
+        }
+    }
+    let range = |v: u64, lo: u64, hi: u64| v >= lo && v <= hi;
+    let a = &s.agent;
+    if !range(a.max_steps.into(), 1, 1000) {
+        bad("agent.max_steps", "must be between 1 and 1000".into());
+    }
+    if !range(a.max_turn_seconds, 1, 86_400) {
+        bad(
+            "agent.max_turn_seconds",
+            "must be between 1 and 86400".into(),
+        );
+    }
+    if a.max_turn_tokens < 1000 {
+        bad("agent.max_turn_tokens", "must be at least 1000".into());
+    }
+    if s.memory.context_tokens > 100_000 {
+        bad("memory.context_tokens", "must be at most 100000".into());
+    }
+    if s.backup.debounce_s == 0 {
+        bad("backup.debounce_s", "must be at least 1".into());
+    }
+    if s.backup.retry_s == 0 {
+        bad("backup.retry_s", "must be at least 1".into());
+    }
+    if let Some(tz) = &s.time.tz
+        && jiff::tz::TimeZone::get(tz).is_err()
+    {
+        bad(
+            "time.tz",
+            format!("unknown time zone `{tz}`; expected an IANA name such as Europe/Moscow"),
+        );
+    }
+    if let Some(p) = &s.time.prefs
+        && let Err(m) = lh_time::Prefs::default().apply_json(p)
+    {
+        bad("time.prefs", m);
+    }
+    let n = &s.nudges;
+    if !range(n.stalled_after_days.into(), 1, 365) {
+        bad(
+            "nudges.stalled_after_days",
+            "must be between 1 and 365".into(),
+        );
+    }
+    if !range(n.action_lead_min.into(), 1, 1440) {
+        bad(
+            "nudges.action_lead_min",
+            "must be between 1 and 1440".into(),
+        );
+    }
+    if n.daily_limit > 50 {
+        bad("nudges.daily_limit", "must be between 0 and 50".into());
+    }
+    for (k, v) in [
+        ("nudges.quiet_hours.from", &n.quiet_hours.from),
+        ("nudges.quiet_hours.to", &n.quiet_hours.to),
+    ] {
+        if !hhmm(v) {
+            bad(k, format!("bad time `{v}`, expected HH:MM (00:00-23:59)"));
+        }
+    }
+    let c = n.reflection.cadence.trim();
+    if c != "framework" && !c.starts_with("FREQ=") {
+        bad(
+            "nudges.reflection.cadence",
+            format!("`{c}` must be `framework` or an RRULE such as FREQ=WEEKLY;BYDAY=FR"),
+        );
+    }
+    e
+}
+
+fn related(a: &str, b: &str) -> bool {
+    a == b || a.starts_with(&format!("{b}.")) || b.starts_with(&format!("{a}."))
+}
+
 impl Settings {
     /// Read `<config_dir>/settings.yaml` now (missing file = defaults).
     pub fn load(config_dir: &Path) -> Settings {
         let path = config_dir.join(FILE_NAME);
-        let state = (stamp(&path), parse(&path));
-        Settings {
+        let state = State {
+            stamp: stamp(&path),
+            file: parse(&path),
+        };
+        Settings(Arc::new(Inner {
             path,
             state: Mutex::new(state),
-        }
+            events: broadcast::channel(64).0,
+        }))
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.0.path
+    }
+
+    /// Change events (API writes, and file edits noticed by [`Settings::current`]).
+    pub fn subscribe(&self) -> broadcast::Receiver<SettingsChanged> {
+        self.0.events.subscribe()
     }
 
     /// Current settings, re-read when the file changed since the last read.
     pub fn current(&self) -> SettingsFile {
-        let now = stamp(&self.path);
-        let mut s = self.state.lock().expect("settings");
-        if s.0 != now {
-            *s = (now, parse(&self.path));
-            tracing::info!(file = %self.path.display(), "settings reloaded");
+        let now = stamp(&self.0.path);
+        let mut s = self.0.state.lock().expect("settings");
+        if s.stamp != now {
+            let new = parse(&self.0.path);
+            let keys = diff_keys(&to_doc(&s.file), &to_doc(&new));
+            *s = State {
+                stamp: now,
+                file: new,
+            };
+            tracing::info!(file = %self.0.path.display(), "settings reloaded");
+            if !keys.is_empty() {
+                let restart_required = restart_keys(&keys);
+                let _ = self.0.events.send(SettingsChanged {
+                    keys,
+                    source: SettingsSource::File,
+                    restart_required,
+                });
+            }
         }
-        s.1.clone()
+        s.file.clone()
+    }
+
+    /// The effective settings document.
+    pub fn effective(&self) -> Value {
+        to_doc(&self.current())
     }
 
     pub fn default_model(&self) -> Option<String> {
@@ -275,73 +751,195 @@ impl Settings {
             .filter(|m| !m.is_empty())
     }
 
-    /// Write `default_model` into `settings.yaml`, keeping the rest of the file (comments
-    /// included) as it is: the top-level `default_model:` line is replaced, or added first.
-    /// The write is atomic (temp file + rename). An existing file that is not valid settings
-    /// YAML is not touched.
+    /// Write `default_model` into `settings.yaml`, keeping the rest of the file as it is.
     pub fn set_default_model(&self, model: &str) -> Result<(), String> {
-        let mut s = self.state.lock().expect("settings");
-        let old = match std::fs::read_to_string(&self.path) {
+        self.patch(&serde_json::json!({ "default_model": model }), &|_| Ok(()))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Validate a merge patch and compute the new file text without writing it.
+    /// `extra` adds checks that need the daemon (e.g. the model provider exists).
+    pub fn preview(
+        &self,
+        patch: &Value,
+        extra: &dyn Fn(&SettingsFile) -> Result<(), String>,
+    ) -> Result<Preview, PatchError> {
+        let _guard = self.0.state.lock().expect("settings");
+        self.preview_locked(patch, extra)
+    }
+
+    fn preview_locked(
+        &self,
+        patch: &Value,
+        extra: &dyn Fn(&SettingsFile) -> Result<(), String>,
+    ) -> Result<Preview, PatchError> {
+        let path = &self.0.path;
+        let old_text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(format!("cannot read {}: {e}", self.path.display())),
+            Err(e) => {
+                return Err(PatchError::Write(format!(
+                    "cannot read {}: {e}",
+                    path.display()
+                )));
+            }
         };
-        if !old.trim().is_empty()
-            && let Err(e) = serde_norway::from_str::<SettingsFile>(&old)
-        {
-            return Err(format!(
+        let not_valid = |e: String| {
+            PatchError::Write(format!(
                 "{} is not valid settings YAML ({e}); fix it first",
-                self.path.display()
-            ));
+                path.display()
+            ))
+        };
+        let (raw_old, old) = if old_text.trim().is_empty() {
+            (Value::Object(Map::new()), SettingsFile::default())
+        } else {
+            let raw: Value =
+                serde_norway::from_str(&old_text).map_err(|e| not_valid(e.to_string()))?;
+            let raw = match raw {
+                Value::Null => Value::Object(Map::new()),
+                Value::Object(_) => raw,
+                _ => return Err(not_valid("not a mapping".into())),
+            };
+            let typed: SettingsFile =
+                serde_norway::from_str(&old_text).map_err(|e| not_valid(e.to_string()))?;
+            (raw, typed)
+        };
+        let leaves =
+            leaves(patch, &to_doc(&SettingsFile::default())).map_err(PatchError::Invalid)?;
+        let mut raw_new = raw_old.clone();
+        for (p, v) in &leaves {
+            apply_leaf(&mut raw_new, p, v);
         }
-        let text = with_default_model(&old, model);
-        let parsed: SettingsFile = serde_norway::from_str(&text)
-            .map_err(|e| format!("cannot update {}: {e}", self.path.display()))?;
-        if parsed.default_model.as_deref() != Some(model) {
-            return Err(format!(
-                "cannot update {}: default_model did not round-trip",
-                self.path.display()
-            ));
+        let new: SettingsFile = match serde_json::from_value(raw_new.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                // name the key: the first leaf that fails on its own
+                for (p, v) in &leaves {
+                    let mut one = raw_old.clone();
+                    apply_leaf(&mut one, p, v);
+                    if let Err(e1) = serde_json::from_value::<SettingsFile>(one) {
+                        return Err(PatchError::Invalid(format!("`{}`: {e1}", p.join("."))));
+                    }
+                }
+                return Err(PatchError::Invalid(e.to_string()));
+            }
+        };
+        let keys: Vec<String> = leaves.iter().map(|(p, _)| p.join(".")).collect();
+        if let Some((k, m)) = validate(&new)
+            .into_iter()
+            .find(|(k, _)| keys.iter().any(|l| related(k, l)))
+        {
+            return Err(PatchError::Invalid(format!("`{k}`: {m}")));
         }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        extra(&new).map_err(PatchError::Invalid)?;
+        let text = edited_text(&old_text, &leaves, &raw_new, path);
+        let (a, b) = (to_doc(&old), to_doc(&new));
+        let changes = diff_keys(&a, &b)
+            .into_iter()
+            .map(|key| Change {
+                old: get_path(&a, &key).cloned().unwrap_or(Value::Null),
+                new: get_path(&b, &key).cloned().unwrap_or(Value::Null),
+                key,
+            })
+            .collect();
+        Ok(Preview {
+            changes,
+            file: new,
+            text,
+            old_text,
+        })
+    }
+
+    /// Validate, write the changed keys and publish a `settings_changed` event (source `api`).
+    pub fn patch(
+        &self,
+        patch: &Value,
+        extra: &dyn Fn(&SettingsFile) -> Result<(), String>,
+    ) -> Result<Applied, PatchError> {
+        let mut s = self.0.state.lock().expect("settings");
+        let p = self.preview_locked(patch, extra)?;
+        let path = &self.0.path;
+        if p.text != p.old_text {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| {
+                    PatchError::Write(format!("cannot create {}: {e}", dir.display()))
+                })?;
+            }
+            lh_platform::fs::write_private(path, p.text.as_bytes())
+                .map_err(|e| PatchError::Write(format!("cannot write {}: {e}", path.display())))?;
         }
-        lh_platform::fs::write_private(&self.path, text.as_bytes())
-            .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
-        *s = (stamp(&self.path), parsed);
-        tracing::info!(file = %self.path.display(), default_model = model, "default model changed");
-        Ok(())
+        let keys: Vec<String> = p.changes.into_iter().map(|c| c.key).collect();
+        // Changes the file made since the last read are reported with this event.
+        let mut all = diff_keys(&to_doc(&s.file), &to_doc(&p.file));
+        all.retain(|k| !keys.contains(k));
+        all.splice(0..0, keys.iter().cloned());
+        *s = State {
+            stamp: stamp(path),
+            file: p.file,
+        };
+        let restart_required = restart_keys(&keys);
+        if !all.is_empty() {
+            tracing::info!(file = %path.display(), keys = ?all, "settings changed");
+            let _ = self.0.events.send(SettingsChanged {
+                keys: all,
+                source: SettingsSource::Api,
+                restart_required: restart_required.clone(),
+            });
+        }
+        Ok(Applied {
+            keys,
+            restart_required,
+        })
     }
 }
 
-/// `text` with its top-level `default_model:` line set to `model` (added first when absent).
-fn with_default_model(text: &str, model: &str) -> String {
-    let line = format!(
-        "default_model: {}",
-        serde_json::to_string(model).expect("json string")
-    );
-    let mut found = false;
-    let mut out: Vec<String> = text
-        .lines()
-        .map(|l| {
-            if !found
-                && l.strip_prefix("default_model")
-                    .is_some_and(|r| r.trim_start().starts_with(':'))
-            {
-                found = true;
-                line.clone()
+fn restart_keys(keys: &[String]) -> Vec<String> {
+    keys.iter()
+        .filter(|k| RESTART_REQUIRED.iter().any(|r| related(k, r)))
+        .cloned()
+        .collect()
+}
+
+/// The new file text: line edits of `old` per leaf, verified against `expected`; a rewrite
+/// from the data when the layout cannot be edited in place.
+fn edited_text(
+    old: &str,
+    leaves: &[(Vec<String>, Value)],
+    expected: &Value,
+    path: &Path,
+) -> String {
+    let normalize = |v: Value| match v {
+        Value::Null => Value::Object(Map::new()),
+        v => v,
+    };
+    let mut text = Some(old.to_string());
+    for (p, v) in leaves {
+        let keys: Vec<&str> = p.iter().map(String::as_str).collect();
+        text = text.and_then(|t| {
+            if v.is_null() {
+                edit::remove(&t, &keys)
             } else {
-                l.to_string()
+                edit::set(&t, &keys, v)
             }
-        })
-        .collect();
-    if !found {
-        out.insert(0, line);
+        });
     }
-    let mut s = out.join("\n");
-    s.push('\n');
-    s
+    if let Some(t) = text {
+        let ok = if t.trim().is_empty() {
+            expected.as_object().is_some_and(Map::is_empty)
+        } else {
+            serde_norway::from_str::<Value>(&t).is_ok_and(|v| normalize(v) == *expected)
+        };
+        if ok {
+            return t;
+        }
+    }
+    tracing::warn!(file = %path.display(), "settings layout not editable in place; rewriting it without comments");
+    if expected.as_object().is_some_and(Map::is_empty) {
+        String::new()
+    } else {
+        serde_norway::to_string(expected).expect("yaml")
+    }
 }
 
 #[cfg(test)]
@@ -467,5 +1065,246 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join(FILE_NAME), "default_model: [").unwrap();
         assert_eq!(Settings::load(t.path()).default_model(), None);
+    }
+
+    fn ok(_: &SettingsFile) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn invalid(s: &Settings, patch: serde_json::Value) -> String {
+        match s.patch(&patch, &ok) {
+            Err(PatchError::Invalid(m)) => m,
+            other => panic!("expected invalid, got {other:?}"),
+        }
+    }
+
+    /// settings "Defaults filled in".
+    #[test]
+    fn defaults_filled_in() {
+        let t = tempfile::tempdir().unwrap();
+        let v = Settings::load(t.path()).effective();
+        assert_eq!(
+            get_path(&v, "modules.productivity.enabled"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
+            get_path(&v, "modules.productivity.goals"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(
+            get_path(&v, "nudges.tone"),
+            Some(&serde_json::json!("neutral"))
+        );
+        assert_eq!(
+            get_path(&v, "agent.max_steps"),
+            Some(&serde_json::json!(25))
+        );
+        assert_eq!(
+            get_path(&v, "default_model"),
+            Some(&serde_json::Value::Null)
+        );
+    }
+
+    /// settings "Nudge defaults".
+    #[test]
+    fn nudge_defaults() {
+        let t = tempfile::tempdir().unwrap();
+        let v = Settings::load(t.path()).effective();
+        assert_eq!(
+            v["nudges"],
+            serde_json::json!({
+                "tone": "neutral",
+                "stalled_after_days": 7,
+                "stalled_frequency": "review_only",
+                "action_reminders": "at_time",
+                "action_lead_min": 15,
+                "channels": ["app", "brief"],
+                "quiet_hours": {"from": "21:00", "to": "09:00"},
+                "quiet_days": ["sat", "sun"],
+                "daily_limit": 3,
+                "when_ignored": "nothing",
+                "reflection": {"cadence": "framework", "format": "short"}
+            })
+        );
+        std::fs::write(t.path().join(FILE_NAME), "nudges:\n  tone: coach\n").unwrap();
+        let n = Settings::load(t.path()).current().nudges;
+        assert_eq!(n.tone, Tone::Coach);
+        assert_eq!(n.daily_limit, 3);
+    }
+
+    /// settings "Enable a module over the API" (unit level) and "Unknown key rejected".
+    #[test]
+    fn unknown_key_rejected() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        let m = invalid(
+            &s,
+            serde_json::json!({"modules": {"productivity": {"enabeld": true}}}),
+        );
+        assert!(m.contains("modules.productivity.enabeld"), "{m}");
+        let m = invalid(&s, serde_json::json!({"nope": 1}));
+        assert!(m.contains("`nope`"), "{m}");
+        assert!(invalid(&s, serde_json::json!([1])).contains("JSON object"));
+        assert!(!t.path().join(FILE_NAME).exists());
+        let a = s
+            .patch(
+                &serde_json::json!({"modules": {"productivity": {"enabled": true}}}),
+                &ok,
+            )
+            .unwrap();
+        assert_eq!(a.keys, ["modules.productivity.enabled"]);
+        assert!(s.current().modules.productivity.enabled);
+        assert_eq!(
+            std::fs::read_to_string(t.path().join(FILE_NAME)).unwrap(),
+            "modules:\n  productivity:\n    enabled: true\n"
+        );
+    }
+
+    /// settings "Invalid value rejected".
+    #[test]
+    fn invalid_value_rejected() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "# mine\nnudges:\n  tone: coach\n").unwrap();
+        let s = Settings::load(t.path());
+        let m = invalid(&s, serde_json::json!({"nudges": {"tone": "angry"}}));
+        assert!(m.contains("nudges.tone") && m.contains("angry"), "{m}");
+        let m = invalid(&s, serde_json::json!({"agent": {"max_steps": 0}}));
+        assert!(m.contains("agent.max_steps"), "{m}");
+        let m = invalid(&s, serde_json::json!({"nudges": {"daily_limit": "lots"}}));
+        assert!(m.contains("nudges.daily_limit"), "{m}");
+        let m = invalid(&s, serde_json::json!({"time": {"tz": "Mars/Olympus"}}));
+        assert!(m.contains("time.tz"), "{m}");
+        let m = invalid(&s, serde_json::json!({"modules": {"productivity": true}}));
+        assert!(m.contains("modules.productivity"), "{m}");
+        let m = invalid(
+            &s,
+            serde_json::json!({"nudges": {"reflection": {"cadence": "often"}}}),
+        );
+        assert!(m.contains("nudges.reflection.cadence"), "{m}");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "# mine\nnudges:\n  tone: coach\n"
+        );
+        // the daemon's own checks
+        let r = s.patch(&serde_json::json!({"default_model": "x/y"}), &|_| {
+            Err("no".into())
+        });
+        assert_eq!(r, Err(PatchError::Invalid("no".into())));
+    }
+
+    /// settings "Invalid quiet hours rejected".
+    #[test]
+    fn invalid_quiet_hours_rejected() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        for bad in ["25:00", "9:00", "21:60", "xx:yy"] {
+            let m = invalid(
+                &s,
+                serde_json::json!({"nudges": {"quiet_hours": {"from": bad}}}),
+            );
+            assert!(m.contains("nudges.quiet_hours.from"), "{m}");
+        }
+        s.patch(
+            &serde_json::json!({"nudges": {"quiet_hours": {"to": "07:30"}}}),
+            &ok,
+        )
+        .unwrap();
+        let q = s.current().nudges.quiet_hours;
+        assert_eq!((q.from.as_str(), q.to.as_str()), ("21:00", "07:30"));
+    }
+
+    /// settings "Reset to default".
+    #[test]
+    fn reset_to_default() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "agent:\n  max_steps: 3\nnudges:\n  daily_limit: 5\n").unwrap();
+        let s = Settings::load(t.path());
+        assert_eq!(s.current().nudges.daily_limit, 5);
+        let a = s
+            .patch(&serde_json::json!({"nudges": {"daily_limit": null}}), &ok)
+            .unwrap();
+        assert_eq!(a.keys, ["nudges.daily_limit"]);
+        assert_eq!(s.current().nudges.daily_limit, 3);
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "agent:\n  max_steps: 3\n"
+        );
+    }
+
+    /// settings "Comments kept".
+    #[test]
+    fn comments_kept() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        let before = "# My settings\nagent:\n  max_steps: 3 # fewer steps\n\n# memory\nmemory:\n  extract: false\n";
+        std::fs::write(&p, before).unwrap();
+        let s = Settings::load(t.path());
+        s.patch(
+            &serde_json::json!({"modules": {"productivity": {"enabled": true}}}),
+            &ok,
+        )
+        .unwrap();
+        let after = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(
+            after,
+            format!("{before}modules:\n  productivity:\n    enabled: true\n")
+        );
+        s.patch(&serde_json::json!({"agent": {"max_turn_seconds": 60}}), &ok)
+            .unwrap();
+        let after = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            after.contains("  max_steps: 3 # fewer steps\n  max_turn_seconds: 60\n"),
+            "{after}"
+        );
+        assert!(after.starts_with("# My settings\n"), "{after}");
+    }
+
+    /// Layouts the line editor does not handle are rewritten from the data.
+    #[test]
+    fn editor_fallback_rewrites_data() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "mcp: {allow_propose: true} # flow\n").unwrap();
+        let s = Settings::load(t.path());
+        s.patch(&serde_json::json!({"mcp": {"allow_propose": false}}), &ok)
+            .unwrap();
+        let after = std::fs::read_to_string(&p).unwrap();
+        assert!(!after.contains("# flow"), "{after}");
+        assert!(!s.current().mcp.allow_propose);
+        // an invalid file is never overwritten
+        std::fs::write(&p, "agent: [").unwrap();
+        let r = s.patch(&serde_json::json!({"nudges": {"tone": "coach"}}), &ok);
+        assert!(matches!(r, Err(PatchError::Write(_))), "{r:?}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "agent: [");
+    }
+
+    /// settings "Event after a file edit" and "Restart-required key reported" (unit level).
+    #[test]
+    fn events_for_file_edits_and_api() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        let mut rx = s.subscribe();
+        std::fs::write(
+            t.path().join(FILE_NAME),
+            "modules:\n  productivity:\n    enabled: true\n",
+        )
+        .unwrap();
+        assert!(s.current().modules.productivity.enabled);
+        let ev = rx.try_recv().unwrap();
+        assert_eq!(ev.keys, ["modules.productivity.enabled"]);
+        assert_eq!(ev.source, SettingsSource::File);
+        let a = s
+            .patch(&serde_json::json!({"memory": {"engine": "sqlite"}}), &ok)
+            .unwrap();
+        assert_eq!(a.restart_required, ["memory.engine"]);
+        let ev = rx.try_recv().unwrap();
+        assert_eq!(ev.source, SettingsSource::Api);
+        assert_eq!(ev.restart_required, ["memory.engine"]);
+        // no change, no event
+        s.patch(&serde_json::json!({"memory": {"engine": "sqlite"}}), &ok)
+            .unwrap();
+        assert!(rx.try_recv().is_err());
     }
 }

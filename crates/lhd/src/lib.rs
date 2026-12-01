@@ -9,7 +9,9 @@ pub mod logfile;
 pub mod memory;
 pub mod memory_api;
 pub mod models;
+pub mod modules;
 pub mod settings;
+pub mod settings_api;
 pub mod store;
 pub mod temporal;
 #[cfg(feature = "testing")]
@@ -112,23 +114,44 @@ impl Daemon {
         // The temporal engine reads the clock, settings, memory rules and the model client.
         let time = Arc::new(temporal::TimeCtx {
             clock: o.clock.clone(),
-            settings: settings::Settings::load(&o.config_dir),
+            settings: settings.clone(),
             memory: memory.clone(),
             models: o.models.clone(),
         });
+        let modules = Arc::new(modules::ModuleRegistry::builtin());
         let tools = match Arc::try_unwrap(o.tools) {
-            Ok(r) => Arc::new(tools::time::register(
-                r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
-                    .with(Arc::new(tools::memory::Forget::new(memory.clone())))
-                    .with(Arc::new(tools::memory::Search::new(memory.clone()))),
-                time.clone(),
-            )),
+            Ok(r) => {
+                for (name, module, part) in r.scoped() {
+                    let known = modules.get(&module).is_some_and(|m| {
+                        part.as_deref()
+                            .is_none_or(|p| m.parts.iter().any(|x| x.id == p))
+                    });
+                    if !known {
+                        tracing::warn!(tool = %name, module = %module, "tool scoped to an unknown module or part; it is never offered");
+                    }
+                }
+                // Settings tools describe module toggles with the module tools registered so far.
+                let st = Arc::new(tools::settings::SettingsTools {
+                    settings: settings.clone(),
+                    modules: modules.clone(),
+                    scoped: r.scoped(),
+                    extra: Arc::new(settings_api::daemon_checks(o.models.clone())),
+                });
+                Arc::new(tools::time::register(
+                    r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
+                        .with(Arc::new(tools::memory::Forget::new(memory.clone())))
+                        .with(Arc::new(tools::memory::Search::new(memory.clone())))
+                        .with(Arc::new(tools::settings::SettingsGet(st.clone())))
+                        .with(Arc::new(tools::settings::SettingsChange(st))),
+                    time.clone(),
+                ))
+            }
             Err(shared) => {
                 tracing::warn!("tool registry is shared; memory tools not registered");
                 shared
             }
         };
-        let threads = Threads::new(store, o.models, tools, settings, memory, time);
+        let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
         let backup = backup::Backup::new(threads.clone(), o.data_dir.clone(), o.config_dir.clone());
         if tokio::runtime::Handle::try_current().is_ok() {
             backup.spawn();
@@ -168,6 +191,7 @@ impl Daemon {
             .with_state(self.started);
         api::routes()
             .merge(models::routes())
+            .merge(settings_api::routes())
             .merge(memory_api::routes())
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))

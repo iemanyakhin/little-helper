@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::memory::{self, Memory};
+use crate::modules::{Active, ModuleRegistry};
 use crate::settings::{AgentLimits, Settings};
 use crate::store::{Store, StoreError};
 use crate::temporal::TimeCtx;
@@ -156,6 +157,7 @@ pub struct Threads {
     settings: Settings,
     memory: Arc<Memory>,
     time: Arc<TimeCtx>,
+    modules: Arc<ModuleRegistry>,
     runners: Mutex<HashMap<String, Arc<Runner>>>,
 }
 
@@ -167,6 +169,7 @@ impl Threads {
         settings: Settings,
         memory: Arc<Memory>,
         time: Arc<TimeCtx>,
+        modules: Arc<ModuleRegistry>,
     ) -> Arc<Threads> {
         Arc::new(Threads {
             store,
@@ -175,6 +178,7 @@ impl Threads {
             settings,
             memory,
             time,
+            modules,
             runners: Mutex::new(HashMap::new()),
         })
     }
@@ -190,6 +194,21 @@ impl Threads {
 
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// The module registry (spec: module-registry).
+    pub fn modules(&self) -> &Arc<ModuleRegistry> {
+        &self.modules
+    }
+
+    /// The tools offered to the model.
+    pub fn tools(&self) -> &Arc<Registry> {
+        &self.tools
+    }
+
+    /// Modules and parts that are on now (read from the settings at every call).
+    pub fn active_modules(&self) -> Active {
+        self.modules.active(&self.settings.current())
     }
 
     pub fn models(&self) -> &Arc<dyn ModelClient> {
@@ -737,7 +756,8 @@ impl Turn<'_> {
             model: model.to_string(),
             system: Some(system),
             messages,
-            tools: self.threads.tools.specs(),
+            // module state is read at every model call (spec: module-registry)
+            tools: self.threads.tools.specs_for(&self.threads.active_modules()),
             ..ChatRequest::default()
         };
         let mut stream = self.threads.models.stream(req);
@@ -823,13 +843,14 @@ impl Turn<'_> {
         limits: &AgentLimits,
     ) -> std::result::Result<(), Abort> {
         let reg = self.threads.tools.clone();
+        let active = self.threads.active_modules();
         if calls.iter().all(|c| reg.risk(&c.name) == Risk::Read) {
             let ctxs: Vec<ToolCtx> = calls.iter().map(|c| self.ctx(c)).collect();
             let all = futures::future::join_all(
                 calls
                     .iter()
                     .zip(&ctxs)
-                    .map(|(c, ctx)| reg.execute(&c.name, c.args.clone(), ctx)),
+                    .map(|(c, ctx)| reg.execute_in(&c.name, c.args.clone(), ctx, &active)),
             );
             let outcomes = tokio::select! {
                 biased;
@@ -847,7 +868,7 @@ impl Turn<'_> {
         for c in calls {
             let risk = reg.risk(&c.name);
             // Unknown tools and invalid arguments never reach the user: they fail at once.
-            let valid = reg.check(&c.name, &c.args).is_ok();
+            let valid = reg.check_in(&c.name, &c.args, &active).is_ok();
             // Risky calls are checked and described (diff, command) before anyone is asked;
             // a call that cannot run fails at once instead of asking the user (design §3).
             let mut details = None;
@@ -897,7 +918,7 @@ impl Turn<'_> {
                 _ = tokio::time::sleep(self.remaining(limits)) => {
                     return Err(Abort::End(self.time_limit(limits)));
                 }
-                o = reg.execute(&c.name, c.args.clone(), &ctx) => o,
+                o = reg.execute_in(&c.name, c.args.clone(), &ctx, &active) => o,
             };
             self.record(c, o).await?;
         }
@@ -907,7 +928,7 @@ impl Turn<'_> {
     /// `write`/`external` calls ask unless `allow_thread` was given for the tool; `external`
     /// calls after untrusted content in this turn always ask (design §5, §6).
     async fn needs_approval(&self, tool: &str, risk: Risk) -> Result<bool> {
-        if risk == Risk::External && self.untrusted_seen {
+        if risk == Risk::External && self.untrusted_seen || self.threads.tools.always_ask(tool) {
             return Ok(true);
         }
         let events = self.threads.events_after(self.thread_id, 0).await?;

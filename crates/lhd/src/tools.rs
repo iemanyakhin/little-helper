@@ -8,6 +8,7 @@
 pub mod fs;
 pub mod fs_policy;
 pub mod memory;
+pub mod settings;
 pub mod shell;
 pub mod time;
 pub mod web;
@@ -20,6 +21,8 @@ use futures::future::BoxFuture;
 use lh_models::ToolSpec;
 use lh_proto::Risk;
 use serde_json::{Value, json};
+
+use crate::modules::Active;
 
 /// Largest tool output passed to the model and stored in the journal (32 KiB).
 pub const MAX_OUTPUT: usize = 32 * 1024;
@@ -98,6 +101,12 @@ pub trait Tool: Send + Sync {
         Ok(None)
     }
 
+    /// Ask for approval on every call, even after `allow_thread` (spec: settings,
+    /// "Settings change by a phrase").
+    fn always_ask(&self) -> bool {
+        false
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.name().to_string(),
@@ -110,6 +119,8 @@ pub trait Tool: Send + Sync {
 struct Entry {
     tool: Arc<dyn Tool>,
     validator: jsonschema::Validator,
+    /// `(module, part)` when the tool belongs to a module (spec: module-registry).
+    scope: Option<(String, Option<String>)>,
 }
 
 /// The daemon's tools, by name.
@@ -161,11 +172,27 @@ impl Registry {
 
     /// Add a tool (replacing one with the same name). Panics on an invalid schema: tool
     /// schemas are code, not input.
-    pub fn with(mut self, tool: Arc<dyn Tool>) -> Registry {
+    pub fn with(self, tool: Arc<dyn Tool>) -> Registry {
+        self.insert(tool, None)
+    }
+
+    /// Add a tool that belongs to a module (and optionally one of its parts): it is offered
+    /// and runs only while that module and part are on.
+    pub fn with_in(self, module: &str, part: Option<&str>, tool: Arc<dyn Tool>) -> Registry {
+        self.insert(tool, Some((module.to_string(), part.map(str::to_string))))
+    }
+
+    fn insert(mut self, tool: Arc<dyn Tool>, scope: Option<(String, Option<String>)>) -> Registry {
         let validator = jsonschema::validator_for(&tool.parameters())
             .unwrap_or_else(|e| panic!("tool {}: invalid parameter schema: {e}", tool.name()));
-        self.tools
-            .insert(tool.name().to_string(), Entry { tool, validator });
+        self.tools.insert(
+            tool.name().to_string(),
+            Entry {
+                tool,
+                validator,
+                scope,
+            },
+        );
         self
     }
 
@@ -173,21 +200,76 @@ impl Registry {
         self.tools.get(name).map(|e| &e.tool)
     }
 
+    /// `(name, module, part)` of every module tool.
+    pub fn scoped(&self) -> Vec<(String, String, Option<String>)> {
+        self.tools
+            .iter()
+            .filter_map(|(n, e)| {
+                e.scope
+                    .as_ref()
+                    .map(|(m, p)| (n.clone(), m.clone(), p.clone()))
+            })
+            .collect()
+    }
+
+    fn active_in(&self, e: &Entry, active: &Active) -> bool {
+        e.scope
+            .as_ref()
+            .is_none_or(|(m, p)| active.allows(m, p.as_deref()))
+    }
+
+    /// Whether the tool asks on every call regardless of thread grants.
+    pub fn always_ask(&self, name: &str) -> bool {
+        self.get(name).is_some_and(|t| t.always_ask())
+    }
+
     /// Risk of a tool; unknown tools count as `read` (they only produce an error result).
     pub fn risk(&self, name: &str) -> Risk {
         self.get(name).map_or(Risk::Read, |t| t.risk())
     }
 
-    /// Specs offered to the model, sorted by name.
+    /// Specs of every tool, sorted by name.
     pub fn specs(&self) -> Vec<ToolSpec> {
-        self.tools.values().map(|e| e.tool.spec()).collect()
+        self.specs_for(&Active::all())
+    }
+
+    /// Specs offered to the model while `active` modules are on, sorted by name.
+    pub fn specs_for(&self, active: &Active) -> Vec<ToolSpec> {
+        self.tools
+            .values()
+            .filter(|e| self.active_in(e, active))
+            .map(|e| e.tool.spec())
+            .collect()
     }
 
     /// Check arguments: `Err` with a message for the model when the tool is unknown or the
     /// arguments do not match its schema.
     pub fn check(&self, name: &str, args: &Value) -> Result<(), String> {
+        self.check_in(name, args, &Active::all())
+    }
+
+    /// [`Registry::check`] that also fails calls to tools of modules that are off.
+    pub fn check_in(&self, name: &str, args: &Value, active: &Active) -> Result<(), String> {
+        if let Some(e) = self.tools.get(name)
+            && !self.active_in(e, active)
+        {
+            let (m, p) = e.scope.as_ref().expect("scoped");
+            return Err(match p {
+                Some(p) => format!(
+                    "tool `{name}` belongs to the part `{p}` of the module `{m}`, which is turned off; it can be turned on in settings"
+                ),
+                None => format!(
+                    "tool `{name}` belongs to the module `{m}`, which is turned off; it can be turned on in settings"
+                ),
+            });
+        }
         let Some(e) = self.tools.get(name) else {
-            let names: Vec<&str> = self.tools.keys().map(String::as_str).collect();
+            let names: Vec<&str> = self
+                .tools
+                .iter()
+                .filter(|(_, e)| self.active_in(e, active))
+                .map(|(n, _)| n.as_str())
+                .collect();
             return Err(format!(
                 "unknown tool `{name}`; available tools: {}",
                 if names.is_empty() {
@@ -230,9 +312,20 @@ impl Registry {
 
     /// Validate and run one call. Never fails: problems become error outcomes.
     pub async fn execute(&self, name: &str, args: Value, ctx: &ToolCtx) -> Outcome {
+        self.execute_in(name, args, ctx, &Active::all()).await
+    }
+
+    /// [`Registry::execute`] with module state: tools of modules that are off do not run.
+    pub async fn execute_in(
+        &self,
+        name: &str,
+        args: Value,
+        ctx: &ToolCtx,
+        active: &Active,
+    ) -> Outcome {
         let start = Instant::now();
         let untrusted = self.get(name).is_some_and(|t| t.untrusted_output());
-        let res = match self.check(name, &args) {
+        let res = match self.check_in(name, &args, active) {
             Err(e) => Err(e),
             Ok(()) => self.tools[name].tool.call(args, ctx).await,
         };

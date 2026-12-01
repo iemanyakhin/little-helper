@@ -1,5 +1,5 @@
 //! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart,
-//! memory-facts, memory-review, git-backup, memory-mcp-server, temporal).
+//! memory-facts, memory-review, git-backup, memory-mcp-server, temporal, cli-settings).
 
 mod backup;
 mod chat;
@@ -10,6 +10,7 @@ mod mcp;
 mod memory;
 mod models;
 mod service;
+mod settings;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -128,6 +129,16 @@ enum Command {
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
+    },
+    /// Read and change settings (settings.yaml) through the daemon.
+    Settings {
+        #[command(subcommand)]
+        command: SettingsCommand,
+    },
+    /// Optional modules such as "Productivity and goals": list, enable, disable.
+    Module {
+        #[command(subcommand)]
+        command: ModuleCommand,
     },
     /// Backup of your memory to git: status, commit now, remote.
     Backup {
@@ -326,6 +337,43 @@ enum MemoryCommand {
 }
 
 #[derive(Subcommand)]
+enum SettingsCommand {
+    /// Print the effective settings, or one value (dotted key, e.g. nudges.tone).
+    Get {
+        key: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change one key, e.g. `lh settings set nudges.tone coach` (value read as YAML).
+    Set { key: String, value: String },
+    /// Restore a key's default.
+    Reset { key: String },
+}
+
+#[derive(Subcommand)]
+enum ModuleCommand {
+    /// Modules with their state, parts, screens, jobs and tools.
+    List {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn a module (or one of its parts) on.
+    Enable {
+        id: String,
+        #[arg(long)]
+        part: Option<String>,
+    },
+    /// Turn a module (or one of its parts) off; its data is kept.
+    Disable {
+        id: String,
+        #[arg(long)]
+        part: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum ThreadCommand {
     /// Print the thread as a transcript.
     Show { id: String },
@@ -440,6 +488,22 @@ async fn main() -> ExitCode {
             McpCommand::Serve => mcp::serve(&cli.daemon).await,
             McpCommand::Log { limit, json } => mcp::log(&cli.daemon, limit, json).await,
             McpCommand::Install { client, write } => mcp::install(&cli.daemon, client, write),
+        },
+        Command::Settings { command } => match command {
+            SettingsCommand::Get { key, json } => {
+                settings::get(&cli.daemon, key.as_deref(), json).await
+            }
+            SettingsCommand::Set { key, value } => settings::set(&cli.daemon, &key, &value).await,
+            SettingsCommand::Reset { key } => settings::reset(&cli.daemon, &key).await,
+        },
+        Command::Module { command } => match command {
+            ModuleCommand::List { json } => settings::module_list(&cli.daemon, json).await,
+            ModuleCommand::Enable { id, part } => {
+                settings::module_switch(&cli.daemon, &id, part.as_deref(), true).await
+            }
+            ModuleCommand::Disable { id, part } => {
+                settings::module_switch(&cli.daemon, &id, part.as_deref(), false).await
+            }
         },
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,

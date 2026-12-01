@@ -1,32 +1,22 @@
-//! `GET /v1/models`, `GET`/`PATCH /v1/settings` (spec: daemon-models).
+//! `GET /v1/models` and model address checks (spec: daemon-models; settings routes live in
+//! `settings_api`).
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use lh_models::{KeySource, KeyStatus};
-use lh_proto::{
-    ApiError, CatalogEntry, KeyState, ModelList, ProviderInfo, SettingsPatch, SettingsView,
-};
+use lh_proto::{CatalogEntry, KeyState, ModelList, ProviderInfo};
 
-use crate::threads::Threads;
+use crate::threads::{ModelClient, Threads};
 
 /// How long `GET /v1/models` waits for an account catalog before reporting it unavailable.
 pub const CATALOG_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn routes() -> Router<Arc<Threads>> {
-    Router::new()
-        .route("/v1/models", get(list))
-        .route("/v1/settings", get(settings).patch(patch_settings))
-}
-
-fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
-    (status, Json(ApiError::new(code, message))).into_response()
+    Router::new().route("/v1/models", get(list))
 }
 
 /// Key state as clients see it: OAuth providers are signed in or out, others have a key or not.
@@ -89,14 +79,13 @@ async fn list(State(t): State<Arc<Threads>>) -> Json<ModelList> {
     })
 }
 
-async fn settings(State(t): State<Arc<Threads>>) -> Json<SettingsView> {
-    Json(SettingsView {
-        default_model: t.settings().default_model(),
-    })
-}
-
 /// Check a model address against the configured providers.
 pub fn validate_model(t: &Threads, address: &str) -> Result<(), String> {
+    check_model_address(t.models().as_ref(), address)
+}
+
+/// Check a model address `<provider>/<model>` against the providers of a model client.
+pub fn check_model_address(models: &dyn ModelClient, address: &str) -> Result<(), String> {
     let (provider, model) = address
         .split_once('/')
         .filter(|(p, m)| !p.trim().is_empty() && !m.trim().is_empty())
@@ -104,40 +93,12 @@ pub fn validate_model(t: &Threads, address: &str) -> Result<(), String> {
     if model.trim() != model || provider.trim() != provider {
         return Err(format!("invalid model address `{address}`"));
     }
-    if !t.models().has_provider(provider) {
+    if !models.has_provider(provider) {
         return Err(format!(
             "unknown provider `{provider}`; see GET /v1/models for configured providers"
         ));
     }
     Ok(())
-}
-
-async fn patch_settings(State(t): State<Arc<Threads>>, b: Bytes) -> Response {
-    let patch: SettingsPatch = match serde_json::from_slice(&b) {
-        Ok(p) => p,
-        Err(e) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "invalid_request",
-                format!(
-                    "invalid body: {e}; expected {{\"default_model\": \"<provider>/<model>\"}}"
-                ),
-            );
-        }
-    };
-    if let Some(m) = patch.default_model {
-        if let Err(e) = validate_model(&t, &m) {
-            return error(StatusCode::BAD_REQUEST, "invalid_request", e);
-        }
-        if let Err(e) = t.settings().set_default_model(&m) {
-            tracing::error!("settings write: {e}");
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "settings_write", e);
-        }
-    }
-    Json(SettingsView {
-        default_model: t.settings().default_model(),
-    })
-    .into_response()
 }
 
 #[cfg(test)]
