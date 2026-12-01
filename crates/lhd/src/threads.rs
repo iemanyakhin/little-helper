@@ -983,6 +983,10 @@ impl Turn<'_> {
             .lock()
             .expect("approvals")
             .insert(c.id.clone(), tx);
+        // status first: whoever sees the request already sees the thread waiting
+        self.threads
+            .set_status(self.thread_id, ThreadStatus::WaitingApproval)
+            .await?;
         self.append(EventKind::ApprovalRequested {
             turn_id: self.turn_id.clone(),
             call_id: c.id.clone(),
@@ -992,9 +996,6 @@ impl Turn<'_> {
             details,
         })
         .await?;
-        self.threads
-            .set_status(self.thread_id, ThreadStatus::WaitingApproval)
-            .await?;
         self.clock.pause();
         let got = tokio::select! {
             biased;
