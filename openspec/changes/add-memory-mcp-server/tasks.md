@@ -13,5 +13,12 @@
 
 ## 3. Verification
 
-- [ ] 3.1 fmt, clippy, tests, `openspec validate --all --strict`
+- [x] 3.1 fmt, clippy, tests, `openspec validate --all --strict` (2026-12-01: 439 Rust tests pass, 3 ignored; 24 node UI tests; 27 specs/changes valid)
 - [ ] 3.2 Live with the user: add the server to Claude Code or Codex, ask it about a stored preference, check `lh mcp log`
+  - Done by the agent (2026-12-01): `scripts/build-dev.sh`, `lh service restart`; against the real daemon a raw stdio handshake (`initialize` + `tools/list`, no tool call) returned server `little-helper` with `memory_search`, `memory_get` (`memory_propose` hidden, setting off); `lh mcp log` empty; `lh mcp install claude-code` (dry run) printed the command and changed no file. The user's Claude/Codex/Cursor configs were not touched.
+  - Steps for the user:
+    1. Make sure a preference is stored: `lh memory list` (or `lh memory add "Пишу отчёты по ГОСТ" --kind rule`).
+    2. Claude Code: `lh mcp install claude-code` shows the command; run it, or `lh mcp install claude-code --write` (backs up `~/.claude.json`, then runs `claude mcp add ... --scope user`). Check: `claude mcp list` shows `little-helper` connected. Codex instead: `lh mcp install codex --write` (appends `[mcp_servers.little-helper]` to `~/.codex/config.toml`, backup kept), restart Codex, `/mcp` lists it.
+    3. In a new Claude Code / Codex session ask: "What do you know about how I write reports? Use the little-helper memory." Expect a `memory_search` call and the stored fact in the answer.
+    4. `lh mcp log` shows one line with the client name (e.g. `claude-code`), `memory_search` and the query.
+    5. Optional: mark a fact private (`lh memory private <id>`) and ask again — it must not appear. Optional: `mcp: {allow_propose: true}` in settings.yaml, ask the agent to remember a preference, then `lh memory review` shows it `from mcp:<client>`.
