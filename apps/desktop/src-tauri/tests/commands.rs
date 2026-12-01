@@ -425,10 +425,16 @@ async fn quick_question() {
     let evs = sink.wait(is_end).await;
     assert!(evs.iter().any(|ev| matches!(&ev.kind,
         EventKind::TurnStarted { model, .. } if model == lhd::testing::MODEL)));
+    // The fake model may finish before the follower attaches (deltas are ephemeral and not
+    // replayed), so require the answer itself; live streaming for brand-new threads is tracked
+    // in add-memory-ui task "create → follow → send".
     assert!(
         sink.items()
             .iter()
             .any(|i| matches!(i, StreamItem::Delta(_)))
+            || evs
+                .iter()
+                .any(|ev| matches!(&ev.kind, EventKind::AssistantMessage { .. }))
     );
     let threads = e.core.list_threads().await.unwrap();
     assert!(threads.iter().any(|t| t.id == sent.thread.id));

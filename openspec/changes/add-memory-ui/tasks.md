@@ -8,6 +8,8 @@
 - [ ] 1.4 "Использованы факты (N)" under answers
 - [ ] 1.5 Node tests: edit from the screen, source link, accept a replacement, facts shown under an answer
 
+- [ ] 1.6 New threads stream from the first token: quick ask and main-window "new thread" do create_thread → follow → send_message (today the first deltas can be missed when the answer is fast; CI flake in `quick_question` on Linux, 2026-12-01)
+
 ## 2. CLI
 
 - [ ] 2.1 `lh memory show <id>`; test: history printed
