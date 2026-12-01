@@ -31,5 +31,7 @@
 
 ## 6. Verification
 
-- [ ] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 6.2 Live: `lh chat -m chatgpt/gpt-6-luna "Который час в Москве и в Токио?"` uses `time_now` twice (parallel), answers correctly; same with an OpenRouter model
+- [x] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 6.2 Live: `lh chat -m chatgpt/gpt-6-luna "Который час в Москве и в Токио?"` uses `time_now` twice (parallel), answers correctly; same with an OpenRouter model
+  - 6.1 (2026-12-01): fmt and clippy clean; `cargo test --workspace` 234 passed, 0 failed (1 pre-existing ignored); `openspec validate --all --strict` 11/11.
+  - 6.2 (2026-12-01, real data dirs, debug `lhd`, 2 `lh chat` runs = 4 model calls): `chatgpt/gpt-6-luna` called `time_now` for Europe/Moscow and Asia/Tokyo in one step (run in parallel, 0–1 ms) and answered "В Москве сейчас 13:22, а в Токио — 19:22." (correct for 10:22 UTC). `openrouter/mistralai/mistral-nemo` made the same two calls in one step and answered correctly (in English). `lh threads` lists both; `lh thread show` shows the tool calls and results. `lhd` stopped afterwards.
