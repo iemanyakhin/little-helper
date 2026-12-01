@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded into the lhd binary on macOS by build.rs (add-calendar-read design §4): macOS needs a
+     usage description before it shows the calendar permission dialog to a command-line binary. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.littlehelper.lhd</string>
+	<key>CFBundleName</key>
+	<string>Little Helper</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Little Helper reads your calendar events (read-only) for the morning brief, reviews and the "what now" filter.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Little Helper reads your calendar events (read-only) for the morning brief, reviews and the "what now" filter.</string>
+</dict>
+</plist>

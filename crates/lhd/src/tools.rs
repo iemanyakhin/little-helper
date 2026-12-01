@@ -5,6 +5,7 @@
 //! runs; invalid arguments, unknown tools and tool errors become error results for the model.
 //! Output is truncated to [`MAX_OUTPUT`] bytes; untrusted output is wrapped in a data block.
 
+pub mod calendar;
 pub mod clarify;
 pub mod fs;
 pub mod fs_policy;
@@ -12,6 +13,7 @@ pub mod inbox;
 pub mod memory;
 pub mod settings;
 pub mod shell;
+pub mod tasks;
 pub mod time;
 pub mod web;
 

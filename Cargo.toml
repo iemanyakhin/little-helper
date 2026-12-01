@@ -20,6 +20,7 @@ lh-client = { path = "crates/lh-client" }
 lh-memory = { path = "crates/lh-memory" }
 lh-memory-relate = { path = "crates/lh-memory-relate" }
 lh-time = { path = "crates/lh-time" }
+lh-calendar = { path = "crates/lh-calendar" }
 
 anyhow = "1"
 thiserror = "2"
@@ -62,6 +63,12 @@ tokio-util = "0.7"
 tantivy = { version = "0.27", default-features = false, features = ["mmap", "lz4-compression"] }
 # add-memory-mcp-server: official Rust MCP SDK (stdio server in `lh mcp serve`).
 rmcp = { version = "3.12", default-features = false, features = ["server", "transport-io"] }
+# add-calendar-read: iCalendar parsing and recurrence expansion (calcard works on chrono/chrono-tz,
+# already in the tree through Tauri), WebDAV XML.
+calcard = { version = "0.3", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+quick-xml = "0.42"
 assert_cmd = "2"
 predicates = "3"
 

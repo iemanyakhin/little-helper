@@ -2,6 +2,8 @@
 //! (add-desktop-shell design §2): token discovery, typed requests, the thread event stream with
 //! resume, and service installation.
 
+mod brief;
+mod calendar;
 pub mod service;
 
 use std::fmt;
@@ -387,6 +389,74 @@ impl Daemon {
         self.get(&format!("/v1/projects?status={status}")).await
     }
 
+    /// `GET /v1/now` (spec: tasks-lists): ranked next actions for the filters.
+    pub async fn what_now(
+        &self,
+        contexts: &[String],
+        time: Option<&str>,
+        energy: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<lh_proto::NowAnswer, Error> {
+        let mut q: Vec<(&str, String)> = contexts.iter().map(|c| ("context", c.clone())).collect();
+        if let Some(t) = time {
+            q.push(("time", t.to_string()));
+        }
+        if let Some(e) = energy {
+            q.push(("energy", e.to_string()));
+        }
+        if let Some(l) = limit {
+            q.push(("limit", l.to_string()));
+        }
+        self.get(&format!("/v1/now{}", query(&q))).await
+    }
+
+    /// `GET /v1/lists/next`.
+    pub async fn next_actions(&self, deferred: bool) -> Result<lh_proto::NextList, Error> {
+        self.get(&format!("/v1/lists/next?deferred={deferred}"))
+            .await
+    }
+
+    /// `GET /v1/lists/projects?status=`.
+    pub async fn project_rows(&self, status: &str) -> Result<lh_proto::ProjectRows, Error> {
+        self.get(&format!(
+            "/v1/lists/projects{}",
+            query(&[("status", status.to_string())])
+        ))
+        .await
+    }
+
+    /// `GET /v1/lists/waiting`.
+    pub async fn waiting(&self) -> Result<lh_proto::WaitingList, Error> {
+        self.get("/v1/lists/waiting").await
+    }
+
+    /// `GET /v1/lists/someday`.
+    pub async fn someday(&self) -> Result<lh_proto::SomedayList, Error> {
+        self.get("/v1/lists/someday").await
+    }
+
+    /// `POST /v1/tasks/{id}/complete`.
+    pub async fn complete_task(&self, id: &str) -> Result<lh_proto::Completed, Error> {
+        self.post(
+            &format!("/v1/tasks/{}/complete", encode(id)),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// `POST /v1/tasks`.
+    pub async fn create_task(&self, req: &lh_proto::NewTask) -> Result<lh_proto::TaskItem, Error> {
+        self.post("/v1/tasks", req).await
+    }
+
+    /// `POST /v1/projects`.
+    pub async fn create_project(
+        &self,
+        req: &lh_proto::NewProject,
+    ) -> Result<lh_proto::ProjectDetail, Error> {
+        self.post("/v1/projects", req).await
+    }
+
     /// One connection to `/v1/threads/{id}/stream?after=`: committed events after `after`, then
     /// live events and deltas. Ends with an error item when the connection breaks.
     pub async fn stream(
@@ -568,6 +638,31 @@ pub fn parse_item(name: &str, data: &str) -> Option<StreamItem> {
             .ok()
             .map(StreamItem::Event)
     }
+}
+
+/// Percent-encode a query or path value (RFC 3986 unreserved characters kept).
+pub fn encode(v: &str) -> String {
+    let mut out = String::new();
+    for b in v.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `?k=v&…` (empty for no pairs).
+fn query(pairs: &[(&str, String)]) -> String {
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", encode(v)))
+        .collect();
+    format!("?{}", parts.join("&"))
 }
 
 #[cfg(test)]

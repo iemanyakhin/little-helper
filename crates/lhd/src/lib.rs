@@ -5,20 +5,28 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod backup_api;
+pub mod brief;
+pub mod brief_api;
+pub mod calendar;
+pub mod calendar_api;
 pub mod clarify;
 pub mod clarify_api;
 pub mod inbox;
 pub mod inbox_api;
 pub mod insights;
 pub mod insights_api;
+pub mod lists;
 pub mod logfile;
 pub mod memory;
 pub mod memory_api;
 pub mod models;
 pub mod modules;
+pub mod scheduler;
 pub mod settings;
 pub mod settings_api;
 pub mod store;
+pub mod tasks;
+pub mod tasks_api;
 pub mod temporal;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -50,6 +58,13 @@ pub struct Options {
     /// Tools offered to the model (the built-in ones unless a test injects others).
     pub tools: Arc<tools::Registry>,
     pub clock: store::Clock,
+    /// Calendar sources and the secret store for CalDAV passwords (offline by default).
+    pub calendar: calendar::Backends,
+    /// Where briefs go besides the app when `nudges.channels` has `telegram` (a stub until
+    /// the bot exists).
+    pub telegram: Arc<dyn brief::BriefChannel>,
+    /// Run scheduled jobs in the background (`lhd` sets it; tests tick by hand).
+    pub run_scheduler: bool,
 }
 
 impl Options {
@@ -62,12 +77,27 @@ impl Options {
             models,
             tools: Arc::new(tools::Registry::builtin()),
             clock: store::system_clock(),
+            calendar: calendar::Backends::offline(),
+            telegram: Arc::new(brief::TelegramStub),
+            run_scheduler: false,
         }
+    }
+
+    /// Run scheduled jobs (the morning brief) in the background.
+    pub fn with_scheduler(mut self) -> Options {
+        self.run_scheduler = true;
+        self
     }
 
     /// Use this cache directory.
     pub fn with_cache(mut self, dir: PathBuf) -> Options {
         self.cache_dir = dir;
+        self
+    }
+
+    /// Use these calendar sources (the real EventKit store and secret store in `main`).
+    pub fn with_calendar(mut self, backends: calendar::Backends) -> Options {
+        self.calendar = backends;
         self
     }
 
@@ -84,8 +114,12 @@ pub struct Daemon {
     backup: Arc<backup::Backup>,
     inbox: Arc<inbox::Inbox>,
     clarify: Arc<clarify::Clarify>,
+    tasks: Arc<tasks::Tasks>,
     token: Arc<str>,
     started: Instant,
+    calendar: Arc<calendar::Calendar>,
+    briefs: Arc<brief::Briefs>,
+    scheduler: Arc<scheduler::Scheduler>,
 }
 
 impl Daemon {
@@ -127,16 +161,42 @@ impl Daemon {
             models: o.models.clone(),
         });
         let modules = Arc::new(modules::ModuleRegistry::builtin());
+        let calendar = Arc::new(calendar::Calendar::new(
+            store.clone(),
+            time.clone(),
+            o.calendar.clone(),
+        ));
         let inbox = Arc::new(inbox::Inbox::new(
             store.clone(),
             time.clone(),
             modules.clone(),
             o.data_dir.clone(),
         ));
+        let task_events = tasks::TaskEvents::default();
         let clarify = Arc::new(clarify::Clarify::new(
             inbox.clone(),
             store.clone(),
             time.clone(),
+            task_events.clone(),
+        ));
+        let tasks = Arc::new(tasks::Tasks::new(
+            store.clone(),
+            time.clone(),
+            inbox.clone(),
+            task_events,
+        ));
+        let briefs = Arc::new(brief::Briefs::new(
+            store.clone(),
+            time.clone(),
+            inbox.clone(),
+            calendar.clone(),
+            o.telegram.clone(),
+        ));
+        let scheduler = Arc::new(scheduler::Scheduler::new(
+            store.clone(),
+            time.clone(),
+            modules.clone(),
+            briefs.clone(),
         ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
@@ -163,6 +223,11 @@ impl Daemon {
                         .with(Arc::new(tools::settings::SettingsGet(st.clone())))
                         .with(Arc::new(tools::settings::SettingsChange(st)))
                         .with_in(
+                            calendar::MODULE,
+                            None,
+                            Arc::new(tools::calendar::CalendarEvents(calendar.clone())),
+                        )
+                        .with_in(
                             inbox::MODULE,
                             None,
                             Arc::new(tools::inbox::InboxAdd(inbox.clone())),
@@ -181,6 +246,26 @@ impl Daemon {
                             inbox::MODULE,
                             None,
                             Arc::new(tools::clarify::InboxProcess(clarify.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TasksNow(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TasksList(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TaskAdd(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::tasks::TaskUpdate(tasks.clone())),
                         ),
                     time.clone(),
                 ))
@@ -197,13 +282,24 @@ impl Daemon {
         } else {
             tracing::warn!("no async runtime: automatic memory backup is off");
         }
+        if o.run_scheduler {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                scheduler.spawn();
+            } else {
+                tracing::warn!("no async runtime: the scheduler is off");
+            }
+        }
         Ok(Daemon {
+            briefs,
+            scheduler,
             threads,
             backup,
             inbox,
             clarify,
+            tasks,
             token: Arc::from(token),
             started: Instant::now(),
+            calendar,
         })
     }
 
@@ -220,12 +316,28 @@ impl Daemon {
         &self.backup
     }
 
+    pub fn calendar(&self) -> &Arc<calendar::Calendar> {
+        &self.calendar
+    }
+
     pub fn inbox(&self) -> &Arc<inbox::Inbox> {
         &self.inbox
     }
 
     pub fn clarify(&self) -> &Arc<clarify::Clarify> {
         &self.clarify
+    }
+
+    pub fn tasks(&self) -> &Arc<tasks::Tasks> {
+        &self.tasks
+    }
+
+    pub fn briefs(&self) -> &Arc<brief::Briefs> {
+        &self.briefs
+    }
+
+    pub fn scheduler(&self) -> &Arc<scheduler::Scheduler> {
+        &self.scheduler
     }
 
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
@@ -245,8 +357,14 @@ impl Daemon {
             .merge(insights_api::routes())
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))
+            .merge(calendar_api::routes().with_state(self.calendar.clone()))
             .merge(inbox_api::routes().with_state(self.inbox.clone()))
             .merge(clarify_api::routes().with_state(self.clarify.clone()))
+            .merge(tasks_api::routes().with_state(self.tasks.clone()))
+            .merge(brief_api::routes().with_state(brief_api::BriefState {
+                briefs: self.briefs.clone(),
+                scheduler: self.scheduler.clone(),
+            }))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(

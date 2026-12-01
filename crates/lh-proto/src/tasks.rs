@@ -150,6 +150,9 @@ pub struct TaskItem {
     pub estimate_min: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<SuggestedDate>,
+    /// Hidden from next actions until then (spec: tasks-lists).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_until: Option<SuggestedDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
     /// The Inbox item it came from.
@@ -170,6 +173,8 @@ pub struct Project {
     pub status: String,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
 }
 
 /// What an accept did.

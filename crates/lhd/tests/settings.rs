@@ -42,7 +42,7 @@ impl Tool for Counted {
     }
 }
 
-/// Runs of `task_add` (module `productivity`) and `goal_add` (its part `goals`).
+/// Runs of `task_probe` (module `productivity`) and `goal_add` (its part `goals`).
 #[derive(Clone, Default)]
 struct Runs {
     task: Arc<AtomicUsize>,
@@ -58,7 +58,7 @@ async fn start_with_module_tools() -> (Harness, Runs) {
                 "productivity",
                 None,
                 Arc::new(Counted {
-                    name: "task_add",
+                    name: "task_probe",
                     runs: r.task.clone(),
                 }),
             )
@@ -323,12 +323,17 @@ async fn modules_listed() {
     assert_eq!(
         ids(&p.tools),
         [
+            "calendar_events",
             "goal_add",
             "inbox_add",
             "inbox_clarify",
             "inbox_list",
             "inbox_process",
-            "task_add"
+            "task_add",
+            "task_probe",
+            "task_update",
+            "tasks_list",
+            "tasks_now"
         ]
     );
 }
@@ -353,7 +358,7 @@ async fn tools_hidden_when_off_then_enabled_on_the_fly() {
     h.say(&t.id, "hi", Some(M)).await;
     let c = h.calls.next().await;
     let n = names(&c);
-    assert!(!n.contains(&"task_add".to_string()), "{n:?}");
+    assert!(!n.contains(&"task_probe".to_string()), "{n:?}");
     assert!(!n.contains(&"goal_add".to_string()), "{n:?}");
     assert!(n.contains(&"settings_change".to_string()), "{n:?}");
     c.answer(&["ok"]);
@@ -368,7 +373,7 @@ async fn tools_hidden_when_off_then_enabled_on_the_fly() {
     h.say(&t.id, "again", Some(M)).await;
     let c = h.calls.next().await;
     let n = names(&c);
-    assert!(n.contains(&"task_add".to_string()), "{n:?}");
+    assert!(n.contains(&"task_probe".to_string()), "{n:?}");
     assert!(n.contains(&"goal_add".to_string()), "{n:?}");
     c.answer(&["ok"]);
     h.wait_until(&t.id, is_end).await;
@@ -383,7 +388,7 @@ async fn call_to_an_inactive_tool_fails() {
     h.calls
         .next()
         .await
-        .call_tools(&[("c1", "task_add", json!({}))]);
+        .call_tools(&[("c1", "task_probe", json!({}))]);
     let c = h.calls.next().await;
     let (text, is_error) = c.result("c1");
     assert!(is_error);
@@ -418,17 +423,20 @@ async fn goals_off() {
     assert!(active(&p.screens, "today") && active(&p.screens, "inbox"));
     assert!(!active(&p.jobs, "goal_nudges"));
     assert!(active(&p.jobs, "weekly_review") && active(&p.jobs, "morning_brief"));
-    assert!(!active(&p.tools, "goal_add") && active(&p.tools, "task_add"));
+    assert!(!active(&p.tools, "goal_add") && active(&p.tools, "task_probe"));
     // and the model sees only the part that is on
     let t = h.create().await;
     h.say(&t.id, "goal", Some(M)).await;
     let c = h.calls.next().await;
     let n = names(&c);
     assert!(
-        n.contains(&"task_add".to_string()) && !n.contains(&"goal_add".to_string()),
+        n.contains(&"task_probe".to_string()) && !n.contains(&"goal_add".to_string()),
         "{n:?}"
     );
-    c.call_tools(&[("g1", "goal_add", json!({})), ("t1", "task_add", json!({}))]);
+    c.call_tools(&[
+        ("g1", "goal_add", json!({})),
+        ("t1", "task_probe", json!({})),
+    ]);
     let c = h.calls.next().await;
     assert!(c.result("g1").1);
     assert!(
@@ -619,7 +627,7 @@ async fn module_turned_off_in_the_same_batch_stops_its_tools() {
             "settings_change",
             json!({"changes": [{"key": "modules.productivity.enabled", "value": false}]}),
         ),
-        ("t1", "task_add", json!({})),
+        ("t1", "task_probe", json!({})),
     ]);
     h.wait_event(&t.id, is_approval("s1")).await;
     assert_eq!(h.approve(&t.id, "s1", "allow").await, 200);

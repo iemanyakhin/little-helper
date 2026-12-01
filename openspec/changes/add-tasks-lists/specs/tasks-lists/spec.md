@@ -22,7 +22,7 @@ The daemon SHALL create, read, edit and delete task items (`POST /v1/tasks`, `GE
 #### Scenario: Complete the last action of a project
 - **GIVEN** an active project "Ремонт на кухне" whose only next action is "Позвонить мастеру"
 - **WHEN** the action is completed at 2026-12-01T06:48:00Z
-- **THEN** the item is `done` with `completed_at` 2026-12-01T06:48:00.000000Z and the answer has the project and `project_stalled: true`
+- **THEN** the item is `done` with `completed_at` within the second 2026-12-01T06:48:00Z and the answer has the project and `project_stalled: true`
 
 #### Scenario: Complete twice
 - **WHEN** a done item is completed again later

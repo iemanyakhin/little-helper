@@ -2,34 +2,34 @@
 
 ## 1. Storage and wire types
 
-- [ ] 1.1 Migration `0006_tasks_lists.sql` (`task_items.defer_until`, `task_projects.completed_at`); `store/tasks.rs` item/project reads and writes (one transaction per operation)
-- [ ] 1.2 `lh-proto`: `TaskItem.defer_until`, `Project.completed_at`, requests (new item, patch, move, defer, new project, project patch, project complete), views (next groups, project rows, waiting rows, someday, now answer), `tasks_changed`
-- [ ] 1.3 Test: `items_from_an_earlier_version` (schema 5 → 6)
+- [x] 1.1 Migration `0006_tasks_lists.sql` (`task_items.defer_until`, `task_projects.completed_at`); `store/tasks.rs` item/project reads and writes (one transaction per operation)
+- [x] 1.2 `lh-proto`: `TaskItem.defer_until`, `Project.completed_at`, requests (new item, patch, move, defer, new project, project patch, project complete), views (next groups, project rows, waiting rows, someday, now answer), `tasks_changed`
+- [x] 1.3 Test: `items_from_an_earlier_version` (schema 5 → 6)
 
 ## 2. Lists and ranking (pure)
 
-- [ ] 2.1 `lhd::lists`: date classes against a fixed now and zone, minutes parser, filters, ranking order and reasons, grouping, stalled flags, waiting order
-- [ ] 2.2 Unit tests: date classes, minutes parser, ranking keys, grouping
+- [x] 2.1 `lhd::lists`: date classes against a fixed now and zone, minutes parser, filters, ranking order and reasons, grouping, stalled flags, waiting order
+- [x] 2.2 Unit tests (`lists.rs`): `date_classes`, `minutes`, `ranking_order_and_reasons`, `filters_keep_items_without_values`, `groups_and_stalled`
 
 ## 3. Service and API
 
-- [ ] 3.1 `lhd::tasks`: validation, dates through `edit_due`, module gate, events; clarify accept publishes `tasks_changed`
-- [ ] 3.2 Routes in `tasks_api.rs` (`/v1/tasks…`, `/v1/projects…`, `/v1/lists/*`, `/v1/now`, `/v1/tasks/events`); `lh-client` calls
-- [ ] 3.3 HTTP tests (`crates/lhd/tests/lists.rs`, fixed clock): `add_an_action_with_a_phrase_due_date`, `edit_and_delete`, `invalid_input_refused`, `complete_the_last_action_of_a_project`, `complete_twice`, `deferred_until_tomorrow`, `move_through_the_lists`, `waiting_needs_a_person`, `project_with_its_first_action`, `duplicate_outcome`, `complete_with_open_items`, `delete_keeps_the_items`, `grouped_by_context`, `stalled_project_flagged`, `waiting_sorted_and_overdue`, `someday_items_and_projects`, `filter_by_context_time_and_energy`, `due_dates_first_then_age`, `unreadable_filter`, `module_off`, `events_for_writes`, `event_from_clarify_accept`
+- [x] 3.1 `lhd::tasks`: validation, dates through `edit_due`, module gate, events; clarify accept publishes `tasks_changed`
+- [x] 3.2 Routes in `tasks_api.rs` (`/v1/tasks…`, `/v1/projects…`, `/v1/lists/*`, `/v1/now`, `/v1/tasks/events`); `lh-client` calls
+- [x] 3.3 HTTP tests (`crates/lhd/tests/lists.rs`, fixed clock): `add_an_action_with_a_phrase_due_date`, `edit_and_delete`, `invalid_input_refused`, `complete_the_last_action_of_a_project`, `complete_twice`, `deferred_until_tomorrow`, `move_through_the_lists`, `waiting_needs_a_person`, `project_with_its_first_action`, `duplicate_outcome`, `complete_with_open_items`, `delete_keeps_the_items`, `grouped_by_context`, `stalled_project_flagged`, `waiting_sorted_and_overdue`, `someday_items_and_projects`, `filter_by_context_time_and_energy`, `due_dates_first_then_age`, `unreadable_filter`, `module_off`, `events_for_writes`, `event_from_clarify_accept`
 
 ## 4. Agent tools
 
-- [ ] 4.1 `tasks_now`, `tasks_list`, `task_add`, `task_update` scoped to `productivity`
-- [ ] 4.2 Tests: `tools_hidden_while_off`, `what_now_through_the_agent`, `complete_through_the_agent`
+- [x] 4.1 `tasks_now`, `tasks_list`, `task_add`, `task_update` scoped to `productivity`
+- [x] 4.2 Tests: `tools_hidden_while_off`, `what_now_through_the_agent`, `complete_through_the_agent`, `add_through_the_agent_shows_the_date`
 
 ## 5. CLI
 
-- [ ] 5.1 `lh actions`, `lh projects`, `lh waiting`, `lh someday`, `lh done`
-- [ ] 5.2 Tests (`crates/lh-cli/tests/tasks.rs`): `grouped_list`, `what_now_from_the_command_line`, `json`, `stalled_project_marked`, `waiting_and_someday`, `done`, `module_off`
+- [x] 5.1 `lh actions`, `lh projects`, `lh waiting`, `lh someday`, `lh done`
+- [x] 5.2 Tests (`crates/lh-cli/tests/tasks.rs`): `grouped_list`, `what_now_from_the_command_line`, `json`, `stalled_project_marked`, `waiting_and_someday`, `done`, `module_off`
 
 ## 6. Checks
 
-- [ ] 6.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 6.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 6.2 Live check (with the user, real data dir, `scripts/build-dev.sh`; Keychain must already allow the dev identity):
   1. `lh module enable productivity`; clarify a few Inbox items (`lh inbox clarify`) or have B4 items already.
   2. `lh actions` → groups by context; `lh actions --context @телефон --time 15m --energy low` → the ranked list with reasons fits what you would pick.

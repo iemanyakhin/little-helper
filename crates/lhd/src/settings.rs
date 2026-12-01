@@ -160,6 +160,13 @@ pub struct ProductivitySettings {
     /// Model that clarifies Inbox items (add-tasks-clarify); `default_model` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clarify_model: Option<String>,
+    /// Local time `HH:MM` of the morning brief (add-daily-brief); the end of the quiet hours
+    /// when unset or inside them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_time: Option<String>,
+    /// Model that phrases the brief; `default_model` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_model: Option<String>,
 }
 
 impl Default for ProductivitySettings {
@@ -169,6 +176,8 @@ impl Default for ProductivitySettings {
             goals: true,
             weekly_review: true,
             clarify_model: None,
+            brief_time: None,
+            brief_model: None,
         }
     }
 }
@@ -811,6 +820,14 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
                 }
             }
         }
+    }
+    if let Some(t) = &s.modules.productivity.brief_time
+        && !hhmm(t)
+    {
+        bad(
+            "modules.productivity.brief_time",
+            format!("bad time `{t}`, expected HH:MM (00:00-23:59)"),
+        );
     }
     let c = n.reflection.cadence.trim();
     if c != "framework" && !c.starts_with("FREQ=") {

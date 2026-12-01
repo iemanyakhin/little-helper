@@ -44,6 +44,12 @@ for bin in "$@"; do
     exit 1
   fi
   id="dev.littlehelper.$(basename "$bin")"
-  codesign --force --sign "$HASH" --identifier "$id" --options runtime "$bin"
+  # Per-binary entitlements (lhd: calendar access under the hardened runtime). They do not change
+  # the designated requirement, so Keychain approvals stay valid.
+  ent=()
+  if [ -f "$ROOT/scripts/entitlements/$(basename "$bin").plist" ]; then
+    ent=(--entitlements "$ROOT/scripts/entitlements/$(basename "$bin").plist")
+  fi
+  codesign --force --sign "$HASH" --identifier "$id" --options runtime ${ent[@]+"${ent[@]}"} "$bin"
   echo "signed $bin as $id with \"$NAME\""
 done

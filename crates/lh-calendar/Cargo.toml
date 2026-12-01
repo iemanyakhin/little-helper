@@ -1,0 +1,29 @@
+[package]
+name = "lh-calendar"
+description = "Little Helper calendar reading: sources (EventKit, CalDAV), iCalendar expansion, free/busy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lh-platform.workspace = true
+calcard.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+futures.workspace = true
+jiff.workspace = true
+quick-xml.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "net"] }
+
+[lints]
+workspace = true
