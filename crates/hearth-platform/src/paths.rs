@@ -1,0 +1,196 @@
+//! Where Hearth keeps data, config and cache (spec: platform-paths).
+
+use std::path::{Path, PathBuf};
+
+use hearth_core::{Error, Result};
+
+/// Resolved Hearth directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paths {
+    pub data: PathBuf,
+    pub config: PathBuf,
+    pub cache: PathBuf,
+}
+
+/// OS family used for path resolution. Separate from `cfg` so both are testable everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Os {
+    Macos,
+    Linux,
+}
+
+impl Os {
+    pub fn current() -> Os {
+        if cfg!(target_os = "macos") {
+            Os::Macos
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+/// Inputs for resolution: home directory and the relevant environment variables.
+#[derive(Debug, Clone, Default)]
+pub struct Env {
+    pub home: PathBuf,
+    pub hearth_home: Option<String>,
+    pub xdg_data_home: Option<String>,
+    pub xdg_config_home: Option<String>,
+    pub xdg_cache_home: Option<String>,
+}
+
+impl Env {
+    /// Read from the real process environment.
+    pub fn from_process() -> Env {
+        let home = directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_path_buf())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        Env {
+            home,
+            hearth_home: std::env::var("HEARTH_HOME").ok(),
+            xdg_data_home: std::env::var("XDG_DATA_HOME").ok(),
+            xdg_config_home: std::env::var("XDG_CONFIG_HOME").ok(),
+            xdg_cache_home: std::env::var("XDG_CACHE_HOME").ok(),
+        }
+    }
+}
+
+fn non_empty(v: &Option<String>) -> Option<PathBuf> {
+    v.as_deref().filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// Pure resolution of Hearth directories for `os` given `env`.
+pub fn resolve(os: Os, env: &Env) -> Paths {
+    if let Some(root) = non_empty(&env.hearth_home) {
+        return Paths {
+            data: root.join("data"),
+            config: root.join("config"),
+            cache: root.join("cache"),
+        };
+    }
+    match os {
+        Os::Macos => {
+            let support = env.home.join("Library/Application Support/Hearth");
+            Paths {
+                data: support.clone(),
+                config: support,
+                cache: env.home.join("Library/Caches/Hearth"),
+            }
+        }
+        Os::Linux => {
+            let xdg = |v: &Option<String>, fallback: &str| {
+                non_empty(v)
+                    .unwrap_or_else(|| env.home.join(fallback))
+                    .join("hearth")
+            };
+            Paths {
+                data: xdg(&env.xdg_data_home, ".local/share"),
+                config: xdg(&env.xdg_config_home, ".config"),
+                cache: xdg(&env.xdg_cache_home, ".cache"),
+            }
+        }
+    }
+}
+
+/// Directories for the current process.
+pub fn current() -> Paths {
+    resolve(Os::current(), &Env::from_process())
+}
+
+/// Create `dir` (with parents) if missing and check that it is writable.
+pub fn ensure_dir(dir: &Path) -> Result<()> {
+    let io = |context, source| Error::Io {
+        context,
+        path: dir.to_path_buf(),
+        source,
+    };
+    std::fs::create_dir_all(dir).map_err(|e| io("cannot create directory", e))?;
+    let probe = dir.join(format!(".hearth-write-probe-{}", std::process::id()));
+    std::fs::write(&probe, b"").map_err(|e| io("directory is not writable", e))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(home: &str) -> Env {
+        Env {
+            home: PathBuf::from(home),
+            ..Env::default()
+        }
+    }
+
+    #[test]
+    fn macos_defaults() {
+        let p = resolve(Os::Macos, &env("/Users/u"));
+        assert_eq!(
+            p.data,
+            PathBuf::from("/Users/u/Library/Application Support/Hearth")
+        );
+        assert_eq!(
+            p.config,
+            PathBuf::from("/Users/u/Library/Application Support/Hearth")
+        );
+        assert_eq!(p.cache, PathBuf::from("/Users/u/Library/Caches/Hearth"));
+    }
+
+    #[test]
+    fn linux_xdg_defaults_and_fallbacks() {
+        let mut e = env("/home/u");
+        e.xdg_data_home = Some("/tmp/xdg-data".into());
+        let p = resolve(Os::Linux, &e);
+        assert_eq!(p.data, PathBuf::from("/tmp/xdg-data/hearth"));
+        assert_eq!(p.config, PathBuf::from("/home/u/.config/hearth"));
+        assert_eq!(p.cache, PathBuf::from("/home/u/.cache/hearth"));
+    }
+
+    #[test]
+    fn hearth_home_overrides_every_os() {
+        for os in [Os::Macos, Os::Linux] {
+            let mut e = env("/home/u");
+            e.hearth_home = Some("/tmp/h1".into());
+            e.xdg_data_home = Some("/ignored".into());
+            let p = resolve(os, &e);
+            assert_eq!(p.data, PathBuf::from("/tmp/h1/data"));
+            assert_eq!(p.config, PathBuf::from("/tmp/h1/config"));
+            assert_eq!(p.cache, PathBuf::from("/tmp/h1/cache"));
+        }
+    }
+
+    #[test]
+    fn empty_override_is_ignored() {
+        let mut e = env("/home/u");
+        e.hearth_home = Some(String::new());
+        e.xdg_data_home = Some(String::new());
+        let p = resolve(Os::Linux, &e);
+        assert_eq!(p.data, PathBuf::from("/home/u/.local/share/hearth"));
+    }
+
+    #[test]
+    fn ensure_dir_creates_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("a/b/c");
+        ensure_dir(&d).unwrap();
+        assert!(d.is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwritable_dir_error_contains_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("ro");
+        std::fs::create_dir(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // root ignores permissions (some CI containers); skip in that case
+        if std::fs::write(d.join("x"), b"").is_ok() {
+            return;
+        }
+        let err = ensure_dir(&d).unwrap_err().to_string();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(err.contains(d.to_str().unwrap()), "{err}");
+    }
+}

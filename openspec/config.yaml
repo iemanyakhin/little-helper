@@ -1,0 +1,48 @@
+schema: spec-driven
+
+context: |
+  Hearth: hybrid personal AI agent. Concept and phased plan: docs/concept.md (Russian).
+  Solo developer. Rust workspace (crates/*), daemon `hearthd` + clients (Tauri 2, CLI, PWA, Telegram).
+  macOS (Apple Silicon, 8 GB RAM target) is primary; every design must also build and run on Linux x86_64.
+  OS-specific code only behind traits in crates/hearth-platform.
+  Dates/times are computed by deterministic code (jiff), never by a language model.
+  GTD and goals are an opt-in module, off by default.
+  Spec artifacts are written in English; user-facing docs are in Russian.
+
+rules:
+  proposal:
+    - State what is out of scope.
+  tasks:
+    - Break tasks into chunks of at most half a day for a single developer.
+    - Every spec scenario maps to at least one automated test task.
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing
