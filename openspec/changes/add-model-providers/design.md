@@ -1,0 +1,35 @@
+## Context
+
+First real dependency on external services. No API keys are available yet (user will add them to the Keychain), and local models must not run on the 8 GB dev Mac (ADR 0003). So the implementation must be fully testable offline, against recorded HTTP exchanges, and verified live later with one command per provider.
+
+## Goals / Non-Goals
+
+**Goals:** one streaming contract for three protocols; correct tool-call and tool-result round trips; structured output; consistent errors/retries; keys only in the OS secret store or env.
+
+**Non-Goals:** routing, budgets, cost accounting, embeddings, multimodal input, provider-specific "reasoning" controls beyond passing an opaque `extra` map, prompt caching.
+
+## Decisions
+
+1. **Crate `lh-models`** with:
+   - `types`: `ChatRequest`, `Message { role, parts: Vec<Part> }`, `Part::{Text, ToolCall{id,name,args}, ToolResult{call_id, content, is_error}}`, `ToolSpec`, `ToolChoice`, `Event::{TextDelta, ToolCall, Usage, Done(StopReason), Error(ModelError)}`.
+   - `trait Protocol { fn build(&self, req, cfg) -> HttpRequest; fn parse_stream(bytes) -> Stream<Event>; fn classify(status, body, headers) -> ModelError }` — one impl per wire protocol; vendors are just config.
+   - `Client` = registry of providers + key resolution + retry loop; returns `impl Stream<Item = Event>`.
+   Alternative (an existing crate such as `genai`/`rig`) rejected per concept §6: we need exact control over tool-call streaming, error classes and record/replay.
+2. **Tool-call streaming:** adapters accumulate partial argument deltas internally and emit one `ToolCall` event with complete, parsed JSON. Callers never see partial JSON. Invalid JSON arguments → `invalid_output` error event.
+3. **Structured output mapping:** Responses → `text.format = {type: json_schema, strict: true}`; Chat Completions → `response_format = {type: json_schema}`; Anthropic Messages has no native JSON-schema mode in our assumptions → forced single tool `emit_result` with the schema as parameters, its arguments become the answer. Validation with `jsonschema` crate in all cases.
+4. **Retries** live in `Client`, not adapters; only before the first event. Backoff 1 s, 2 s, 4 s (+ jitter), capped by retry-after ≤ 30 s.
+5. **TLS:** `reqwest` with `rustls-no-provider` + `rustls` `ring` feature, installing the ring provider at startup — avoids aws-lc-sys (C + cmake, heavy build on 8 GB). Root certs via `rustls-platform-verifier` (pulled by reqwest) so corporate CAs from the OS store work.
+6. **Secrets:** `keyring` crate (apple-native on macOS, sync-secret-service on Linux) behind `lh_platform::secrets::{get,set,delete}` returning `Result<Option<String>>`. Tests use an in-memory `SecretStore` trait object; one ignored-by-default test exercises the real Keychain.
+7. **Config:** `providers.yaml` parsed with `serde_norway` (maintained serde_yaml fork); presets in code; field-wise merge. Kimi preset uses `chat-completions` (most widely used compat path for tool calls); switching to Responses/Messages is one config line and is validated live once keys exist.
+8. **Record/replay tests:** fixtures in `crates/lh-models/tests/fixtures/<protocol>/<case>.sse` + expected request JSON. A tiny axum mock server serves them; tests assert both the outgoing request body (golden JSON) and the parsed event sequence. Fixtures are written from the providers' documented formats now and re-recorded from live calls (`LH_RECORD=1`) when keys are available — until then they are marked "doc-derived" in a fixture README.
+9. **Redaction:** API key is wrapped in a `Secret` newtype whose `Debug`/`Display` print `***`; error bodies are scrubbed of the key string before being stored.
+
+## Risks / Trade-offs
+
+- [Doc-derived fixtures may differ from real streams] → live smoke `lh ask` per provider as soon as keys exist; re-record fixtures; keep the parser tolerant of unknown event types.
+- [Anthropic-style forced tool for structured output costs tokens and may not be supported by Kimi's Messages endpoint] → covered by the live check; fallback is the Chat Completions path for Kimi.
+- [keyring on Linux needs D-Bus/Secret Service] → clear "unavailable" error with `env:` hint (spec).
+
+## Open Questions
+
+None blocking. Live verification depends on the user adding keys.

@@ -1,0 +1,43 @@
+# Tasks
+
+## 1. Secrets
+
+- [ ] 1.1 `lh-platform::secrets`: `SecretStore` trait, OS implementation via `keyring` (service `little-helper`), in-memory implementation for tests; "not found" vs "unavailable" errors with `env:` hint
+- [ ] 1.2 Tests: store/read/delete roundtrip and missing secret (in-memory); real Keychain roundtrip as `#[ignore]` test; unavailable-store error text
+
+## 2. lh-models core
+
+- [ ] 2.1 Crate skeleton, TLS setup (reqwest + rustls ring provider), `Secret` newtype with redacted Debug/Display
+- [ ] 2.2 Types: request, messages/parts, tools, tool choice, events, stop reasons, `ModelError` classes
+- [ ] 2.3 Provider config: presets (openai, kimi, anthropic, ollama), `providers.yaml` field-wise merge, key sources `keychain:`/`env:`/`none`, model address parsing
+- [ ] 2.4 Tests: preset override, invalid protocol error names file/provider/value, unknown provider → `invalid_request`, missing key → `auth` with hint and no network call
+
+## 3. Protocol adapters
+
+- [ ] 3.1 Mock SSE server + fixture loader (`tests/fixtures/<protocol>/`), fixtures README marking doc-derived cases
+- [ ] 3.2 OpenAI Responses adapter: request building (instructions, input items, function tools, tool outputs, `text.format` json_schema), SSE parsing, error classification
+- [ ] 3.3 Anthropic Messages adapter: request building (system, content blocks, tool_use/tool_result, forced `emit_result` tool for schema), SSE parsing, error classification
+- [ ] 3.4 Chat Completions adapter: request building (messages, tools, tool_calls/tool role, `response_format`), SSE parsing with tool-call argument accumulation, error classification
+- [ ] 3.5 Tests per adapter: plain text, tool call, tool-result round trip (golden request JSON), usage; cross-protocol test that equivalent fixtures yield identical event sequences
+
+## 4. Client behavior
+
+- [ ] 4.1 Retry loop (before first event only, backoff + retry-after cap 30 s), connect 10 s / idle 120 s timeouts, mid-stream error event
+- [ ] 4.2 Structured output: schema validation of final answer, `invalid_output` with raw text
+- [ ] 4.3 Tests: 429-then-success, 401 single request, stream drop after two deltas, silent server timeout (short idle limit in test), valid/invalid structured answers, key redaction in errors
+
+## 5. CLI
+
+- [ ] 5.1 `lh secret set|delete` (hidden prompt / stdin, never argv)
+- [ ] 5.2 `lh models [--json]` with key status
+- [ ] 5.3 `lh ask -m <provider/model> [--system] [--json-schema <file>] <prompt>` streaming, usage to stderr, exit codes
+- [ ] 5.4 Tests: `lh models` shows missing key; `secret set` from stdin does not echo value (in-memory store via env switch); `ask` against mock server streams text; `ask` with missing key exits 1 with hint
+
+## 6. Verification
+
+- [ ] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [ ] 6.2 Live smoke per provider once keys exist (`lh ask` text + tool call + schema), re-record fixtures with `LH_RECORD=1`, note results in the change
+
+## Workflow follow-up
+
+- Archive after CI is green on macOS and Linux and live smoke for at least one cloud provider passed.
