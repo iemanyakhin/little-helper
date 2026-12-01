@@ -34,6 +34,33 @@ fn protected(key: &str) -> bool {
         .any(|p| key == *p || key.starts_with(&format!("{p}.")))
 }
 
+/// The protected key a merge patch would touch, if any. A key is not enough: a parent such as
+/// `memory` with the value `{"engine": …}` (or `null`, which resets the whole section) changes
+/// `memory.engine` too, so every path of the patch is checked, and a leaf (scalar or `null`)
+/// above a protected key counts as touching it.
+fn protected_in(patch: &Value) -> Option<String> {
+    fn walk(v: &Value, path: &str) -> Option<String> {
+        if !path.is_empty() && protected(path) {
+            return Some(path.to_string());
+        }
+        match v {
+            Value::Object(m) => m.iter().find_map(|(k, v)| {
+                let p = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                walk(v, &p)
+            }),
+            _ => PROTECTED
+                .iter()
+                .find(|p| p.starts_with(&format!("{path}.")))
+                .map(|p| p.to_string()),
+        }
+    }
+    walk(patch, "")
+}
+
 /// A merge patch from dotted keys: `[("a.b", 1)]` → `{"a": {"b": 1}}`.
 pub fn patch_from_pairs(pairs: &[(String, Value)]) -> Result<Value, String> {
     let mut root = Map::new();
@@ -93,13 +120,13 @@ fn show(v: &Value) -> String {
 
 impl SettingsTools {
     fn patch(&self, args: &Value) -> Result<Value, String> {
-        let pairs = pairs(args)?;
-        if let Some((k, _)) = pairs.iter().find(|(k, _)| protected(k)) {
+        let patch = patch_from_pairs(&pairs(args)?)?;
+        if let Some(k) = protected_in(&patch) {
             return Err(format!(
                 "`{k}` can only be changed by the user (Settings in the app, or `lh settings set`), not by the assistant"
             ));
         }
-        patch_from_pairs(&pairs)
+        Ok(patch)
     }
 
     fn describe(&self, args: &Value) -> Result<String, String> {
@@ -270,5 +297,35 @@ mod tests {
         assert!(protected("memory.engine"));
         assert!(!protected("memory.extract"));
         assert!(!protected("toolsx"));
+    }
+
+    /// A parent key with an object or `null` value must not reach a protected key.
+    #[test]
+    fn protected_key_behind_a_parent_refused() {
+        let refused = |key: &str, value: Value| {
+            let patch = patch_from_pairs(&[(key.into(), value)]).unwrap();
+            protected_in(&patch)
+        };
+        assert_eq!(
+            refused("memory", json!({"engine": "sqlite"})).as_deref(),
+            Some("memory.engine")
+        );
+        assert_eq!(
+            refused("memory", Value::Null).as_deref(),
+            Some("memory.engine")
+        );
+        assert_eq!(
+            refused("memory", json!("x")).as_deref(),
+            Some("memory.engine")
+        );
+        assert_eq!(
+            refused("tools.shell", json!({"network": true})).as_deref(),
+            Some("tools")
+        );
+        assert_eq!(refused("backup", Value::Null).as_deref(), Some("backup"));
+        assert_eq!(refused("memory", json!({"extract": false})), None);
+        assert_eq!(refused("memory.extract", json!(false)), None);
+        assert_eq!(refused("nudges", Value::Null), None);
+        assert_eq!(refused("modules.productivity.enabled", json!(true)), None);
     }
 }
