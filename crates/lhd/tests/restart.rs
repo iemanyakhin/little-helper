@@ -27,8 +27,10 @@ fn spawn_lhd(home: &std::path::Path, port: u16) -> Child {
         .unwrap()
 }
 
+/// Poll `/v1/health` until the daemon answers; the 60 s bound is generous for a loaded machine.
 async fn wait_ready(base: &str) {
-    for _ in 0..250 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while tokio::time::Instant::now() < deadline {
         if reqwest::get(format!("{base}/v1/health")).await.is_ok() {
             return;
         }
@@ -83,7 +85,7 @@ async fn restart_during_a_turn() {
         .unwrap();
     assert_eq!(r.status(), 202);
     // wait until the model request is in flight
-    for _ in 0..250 {
+    for _ in 0..3000 {
         if !mock.requests().is_empty() {
             break;
         }

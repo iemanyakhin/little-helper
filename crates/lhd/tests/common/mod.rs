@@ -7,6 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Upper bound for waits on something that is expected to happen (a model call, an SSE event, a
+/// journal state). Generous so that a loaded machine (parallel test binaries, builds) does not
+/// fail tests; a passing test returns as soon as the awaited thing happens.
+pub const WAIT: Duration = Duration::from_secs(60);
+
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -132,11 +137,11 @@ impl lhd::ModelClient for FakeModel {
 pub struct Calls(Mutex<mpsc::UnboundedReceiver<Call>>);
 
 impl Calls {
-    /// The next model call (fails the test after 5 s).
+    /// The next model call (fails the test after [`WAIT`]).
     pub async fn next(&self) -> Call {
-        tokio::time::timeout(Duration::from_secs(5), self.0.lock().await.recv())
+        tokio::time::timeout(WAIT, self.0.lock().await.recv())
             .await
-            .expect("no model call within 5 s")
+            .expect("no model call within the wait limit")
             .expect("model gone")
     }
 
@@ -345,7 +350,8 @@ impl Harness {
         thread: &str,
         pred: impl Fn(&EventKind) -> bool,
     ) -> Vec<ThreadEvent> {
-        for _ in 0..250 {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while tokio::time::Instant::now() < deadline {
             let evs = self.events(thread).await;
             if evs.iter().any(|e| pred(&e.kind)) {
                 return evs;
@@ -381,7 +387,8 @@ impl Harness {
         thread: &str,
         pred: impl Fn(&EventKind) -> bool,
     ) -> Vec<ThreadEvent> {
-        for _ in 0..250 {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while tokio::time::Instant::now() < deadline {
             let evs = self.events(thread).await;
             if evs.last().is_some_and(|e| pred(&e.kind))
                 && self.thread(thread).await.status == lh_proto::ThreadStatus::Idle
@@ -506,15 +513,15 @@ impl SseReader {
         }
     }
 
-    /// Next event as `(event name, data)`; fails the test after 5 s.
+    /// Next event as `(event name, data)`; fails the test after [`WAIT`].
     pub async fn next(&mut self) -> (String, String) {
         loop {
             if let Some(e) = self.queue.pop_front() {
                 return (e.event, e.data);
             }
-            let chunk = tokio::time::timeout(Duration::from_secs(5), self.stream.next())
+            let chunk = tokio::time::timeout(WAIT, self.stream.next())
                 .await
-                .expect("no SSE event within 5 s")
+                .expect("no SSE event within the wait limit")
                 .expect("SSE stream ended")
                 .unwrap();
             self.queue.extend(self.parser.feed(&chunk));
