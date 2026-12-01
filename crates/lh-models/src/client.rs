@@ -1,0 +1,447 @@
+//! `Client`: provider registry + key resolution + retries + timeouts + structured output.
+
+use std::sync::{Arc, Once};
+use std::time::Duration;
+
+use futures::channel::mpsc;
+use futures::stream::BoxStream;
+use futures::{SinkExt, StreamExt};
+use lh_platform::secrets::SecretStore;
+use serde_json::Value;
+
+use crate::config::{KeySource, ProviderConfig, Registry};
+use crate::protocol::{HttpRequest, Protocol, protocol};
+use crate::sse::SseParser;
+use crate::{Answer, ChatRequest, ErrorKind, Event, ModelError, Secret};
+
+/// Connect timeout for every request.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Install the `ring` crypto provider for rustls once per process (reqwest is built with
+/// `rustls-no-provider` to avoid compiling aws-lc-sys).
+pub fn init_tls() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // Err means another provider was installed first; that one is used then.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPolicy {
+    /// Retries after the first attempt.
+    pub max_retries: u32,
+    /// Backoff before retry n (0-based) is `base_delay * 2^n` plus up to 25% jitter.
+    pub base_delay: Duration,
+    /// Upper bound for a server-requested `retry-after`.
+    pub max_retry_after: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        RetryPolicy {
+            max_retries: 3,
+            base_delay: Duration::from_secs(1),
+            max_retry_after: Duration::from_secs(30),
+        }
+    }
+}
+
+impl RetryPolicy {
+    pub fn delay(&self, attempt: u32, err: &ModelError) -> Duration {
+        if let Some(ra) = err.retry_after {
+            return ra.min(self.max_retry_after);
+        }
+        let base = self.base_delay * 2u32.saturating_pow(attempt);
+        base + base.mul_f64(jitter() * 0.25)
+    }
+}
+
+/// Cheap jitter in [0, 1) without a RNG dependency.
+fn jitter() -> f64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    f64::from(nanos % 1000) / 1000.0
+}
+
+/// Key status of a provider, for `lh models`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyStatus {
+    Ok,
+    Missing,
+    NotNeeded,
+    /// The store could not be read (message has no secret).
+    Error(String),
+}
+
+type EnvFn = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+#[derive(Clone)]
+pub struct Client {
+    registry: Arc<Registry>,
+    secrets: Arc<dyn SecretStore>,
+    env: Arc<EnvFn>,
+    http: reqwest::Client,
+    retry: RetryPolicy,
+}
+
+impl Client {
+    pub fn new(registry: Registry, secrets: Arc<dyn SecretStore>) -> Client {
+        init_tls();
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .expect("http client");
+        Client {
+            registry: Arc::new(registry),
+            secrets,
+            env: Arc::new(|k| std::env::var(k).ok()),
+            http,
+            retry: RetryPolicy::default(),
+        }
+    }
+
+    /// Replace the environment lookup used for `env:<VAR>` key sources.
+    pub fn with_env(
+        mut self,
+        env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.env = Arc::new(env);
+        self
+    }
+
+    pub fn with_retry(mut self, retry: RetryPolicy) -> Self {
+        self.retry = retry;
+        self
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    fn lookup(&self, src: &KeySource) -> Result<Option<String>, String> {
+        let v = match src {
+            KeySource::None => return Ok(None),
+            KeySource::Keychain(a) => self.secrets.get(a).map_err(|e| e.to_string())?,
+            KeySource::Env(var) => (self.env)(var),
+        };
+        Ok(v.filter(|s| !s.is_empty()))
+    }
+
+    pub fn key_status(&self, p: &ProviderConfig) -> KeyStatus {
+        match (&p.key, self.lookup(&p.key)) {
+            (KeySource::None, _) => KeyStatus::NotNeeded,
+            (_, Ok(Some(_))) => KeyStatus::Ok,
+            (_, Ok(None)) => KeyStatus::Missing,
+            (_, Err(e)) => KeyStatus::Error(e),
+        }
+    }
+
+    /// The provider's key; `auth` error naming the source and how to set it when missing.
+    pub fn resolve_key(&self, p: &ProviderConfig) -> Result<Option<Secret>, ModelError> {
+        match self.lookup(&p.key) {
+            Ok(Some(v)) => Ok(Some(Secret::new(v))),
+            Ok(None) if p.key == KeySource::None => Ok(None),
+            Ok(None) => Err(ModelError::new(
+                ErrorKind::Auth,
+                format!(
+                    "no API key for provider `{}` in {}; {}",
+                    p.id,
+                    p.key,
+                    p.key.hint()
+                ),
+            )),
+            Err(e) => Err(ModelError::new(
+                ErrorKind::Auth,
+                format!(
+                    "cannot read API key for provider `{}` from {}: {e}",
+                    p.id, p.key
+                ),
+            )),
+        }
+    }
+
+    /// Stream one chat call. Ends with exactly one `Done` or `Error` event.
+    pub fn stream(&self, req: ChatRequest) -> BoxStream<'static, Event> {
+        let (tx, rx) = mpsc::unbounded();
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut tx = tx;
+            this.run(req, &mut tx).await;
+        });
+        rx.boxed()
+    }
+
+    /// Collect a whole answer; with a response schema, `json` holds the validated value.
+    pub async fn complete(&self, req: ChatRequest) -> Result<Answer, ModelError> {
+        let structured = req.response_schema.is_some();
+        let mut s = self.stream(req);
+        let mut a = Answer::default();
+        while let Some(ev) = s.next().await {
+            match ev {
+                Event::TextDelta(t) => a.text.push_str(&t),
+                Event::ToolCall(c) => a.tool_calls.push(c),
+                Event::Usage(u) => a.usage = Some(u),
+                Event::Done(r) => {
+                    a.stop = Some(r);
+                    if structured {
+                        // Validated by `run` before `Done` was sent.
+                        a.json = serde_json::from_str(&a.text).ok();
+                    }
+                    return Ok(a);
+                }
+                Event::Error(e) => return Err(e),
+            }
+        }
+        Err(ModelError::new(
+            ErrorKind::Network,
+            "stream closed without a result",
+        ))
+    }
+
+    /// Model ids from the provider's `/models` endpoint (OpenAI-compatible `data[].id`).
+    /// The key is sent when available; catalogs such as OpenRouter's are public.
+    pub async fn remote_models(&self, provider: &str) -> Result<Vec<String>, ModelError> {
+        let p = self.registry.get(provider).ok_or_else(|| {
+            ModelError::new(
+                ErrorKind::InvalidRequest,
+                format!("unknown provider `{provider}`"),
+            )
+        })?;
+        let proto = protocol(p.protocol);
+        let key = self.lookup(&p.key).ok().flatten().map(Secret::new);
+        let mut rb = self.http.get(proto.models_url(p));
+        for (k, v) in &p.headers {
+            rb = rb.header(k, v);
+        }
+        if let Some(k) = &key {
+            rb = rb.header(proto.auth(k).0, sensitive(&proto.auth(k).1));
+        }
+        let redact = |e: ModelError| match &key {
+            Some(k) => e.redact(k.expose()),
+            None => e,
+        };
+        let resp = tokio::time::timeout(p.idle_timeout, rb.send())
+            .await
+            .map_err(|_| ModelError::new(ErrorKind::Timeout, "no response from /models"))?
+            .map_err(|e| redact(net_error(&e)))?;
+        let status = resp.status().as_u16();
+        let headers = resp.headers().clone();
+        let body = resp.text().await.map_err(|e| redact(net_error(&e)))?;
+        if !(200..300).contains(&status) {
+            return Err(redact(proto.classify(status, &headers, &body)));
+        }
+        let v: Value = serde_json::from_str(&body).map_err(|e| {
+            ModelError::new(ErrorKind::Server, format!("model list is not JSON: {e}"))
+        })?;
+        Ok(v["data"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|m| m["id"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    async fn run(&self, req: ChatRequest, tx: &mut mpsc::UnboundedSender<Event>) {
+        let prepared = (|| {
+            let (p, model) = self.registry.resolve(&req.model)?;
+            let validator = match &req.response_schema {
+                Some(s) => Some(jsonschema::validator_for(s).map_err(|e| {
+                    ModelError::new(
+                        ErrorKind::InvalidRequest,
+                        format!("invalid JSON schema: {e}"),
+                    )
+                })?),
+                None => None,
+            };
+            let key = self.resolve_key(p)?;
+            let proto = protocol(p.protocol);
+            let http = proto.build(&req, model, p);
+            Ok::<_, ModelError>((p.clone(), proto, http, key, validator))
+        })();
+        let (p, proto, http, key, validator) = match prepared {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = tx.send(Event::Error(e)).await;
+                return;
+            }
+        };
+        let mut attempt = 0;
+        loop {
+            let mut out = Output {
+                tx,
+                emitted: false,
+                text: String::new(),
+                validator: validator.as_ref(),
+                closed: false,
+            };
+            match self
+                .attempt(&req, &p, proto, &http, key.as_ref(), &mut out)
+                .await
+            {
+                None => return,
+                Some(err) => {
+                    let err = match &key {
+                        Some(k) => err.redact(k.expose()),
+                        None => err,
+                    };
+                    if out.emitted || !err.kind.is_retryable() || attempt >= self.retry.max_retries
+                    {
+                        out.send(Event::Error(err)).await;
+                        return;
+                    }
+                    tokio::time::sleep(self.retry.delay(attempt, &err)).await;
+                    attempt += 1;
+                }
+            }
+        }
+    }
+
+    /// One HTTP attempt. Returns `Some(err)` when it failed before anything was emitted (the
+    /// caller decides about retrying) or when the error still has to be sent; `None` when the
+    /// stream was fully delivered (including a terminal error after events).
+    async fn attempt(
+        &self,
+        req: &ChatRequest,
+        p: &ProviderConfig,
+        proto: &dyn Protocol,
+        http: &HttpRequest,
+        key: Option<&Secret>,
+        out: &mut Output<'_, '_>,
+    ) -> Option<ModelError> {
+        let mut rb = self.http.post(&http.url).json(&http.body);
+        for (k, v) in &http.headers {
+            rb = rb.header(k, v);
+        }
+        if let Some(k) = key {
+            let (name, value) = proto.auth(k);
+            rb = rb.header(name, sensitive(&value));
+        }
+        let idle = p.idle_timeout;
+        let resp = match tokio::time::timeout(idle, rb.send()).await {
+            Err(_) => return Some(idle_timeout(idle)),
+            Ok(Err(e)) => return Some(net_error(&e)),
+            Ok(Ok(r)) => r,
+        };
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            let headers = resp.headers().clone();
+            let body = match tokio::time::timeout(idle, resp.text()).await {
+                Ok(Ok(b)) => b,
+                _ => String::new(),
+            };
+            return Some(proto.classify(status, &headers, &body));
+        }
+        let mut parser = proto.parser(req);
+        let mut sse = SseParser::new();
+        let mut body = resp.bytes_stream();
+        loop {
+            let events = match tokio::time::timeout(idle, body.next()).await {
+                Err(_) => vec![Event::Error(idle_timeout(idle))],
+                Ok(Some(Err(e))) => vec![Event::Error(net_error(&e))],
+                Ok(Some(Ok(bytes))) => sse
+                    .feed(&bytes)
+                    .iter()
+                    .flat_map(|ev| parser.event(ev))
+                    .collect(),
+                Ok(None) => {
+                    let mut evs: Vec<Event> = sse
+                        .finish()
+                        .iter()
+                        .flat_map(|ev| parser.event(ev))
+                        .collect();
+                    evs.extend(parser.end());
+                    evs
+                }
+            };
+            for ev in events {
+                if let Event::Error(e) = ev {
+                    return Some(e);
+                }
+                let terminal = ev.is_terminal();
+                out.send(ev).await;
+                if terminal || out.closed {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Where events go; validates structured answers before `Done`.
+struct Output<'a, 'b> {
+    tx: &'a mut mpsc::UnboundedSender<Event>,
+    emitted: bool,
+    text: String,
+    validator: Option<&'b jsonschema::Validator>,
+    closed: bool,
+}
+
+impl Output<'_, '_> {
+    async fn send(&mut self, ev: Event) {
+        let ev = match (ev, self.validator) {
+            (Event::TextDelta(t), Some(_)) => {
+                self.text.push_str(&t);
+                Event::TextDelta(t)
+            }
+            (Event::Done(r), Some(v)) => match check_structured(v, &self.text) {
+                Ok(()) => Event::Done(r),
+                Err(e) => Event::Error(e),
+            },
+            (ev, _) => ev,
+        };
+        self.emitted = true;
+        if self.tx.send(ev).await.is_err() {
+            self.closed = true;
+        }
+    }
+}
+
+fn check_structured(v: &jsonschema::Validator, text: &str) -> Result<(), ModelError> {
+    let value: Value = serde_json::from_str(text.trim())
+        .map_err(|e| ModelError::invalid_output(format!("answer is not valid JSON: {e}"), text))?;
+    let errors: Vec<String> = v.iter_errors(&value).map(|e| e.to_string()).collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ModelError::invalid_output(
+            format!("answer does not match the schema: {}", errors.join("; ")),
+            text,
+        ))
+    }
+}
+
+fn sensitive(value: &str) -> reqwest::header::HeaderValue {
+    let mut v = reqwest::header::HeaderValue::from_str(value)
+        .unwrap_or_else(|_| reqwest::header::HeaderValue::from_static(""));
+    v.set_sensitive(true);
+    v
+}
+
+fn idle_timeout(idle: Duration) -> ModelError {
+    ModelError::new(
+        ErrorKind::Timeout,
+        format!("no data from the provider for {} s", idle.as_secs_f64()),
+    )
+}
+
+fn net_error(e: &reqwest::Error) -> ModelError {
+    // reqwest error text includes the URL but never headers, so no key can leak here.
+    let kind = if e.is_timeout() {
+        ErrorKind::Timeout
+    } else {
+        ErrorKind::Network
+    };
+    let mut msg = e.to_string();
+    let mut src = std::error::Error::source(e);
+    while let Some(s) = src {
+        msg.push_str(": ");
+        msg.push_str(&s.to_string());
+        src = s.source();
+    }
+    ModelError::new(kind, msg)
+}

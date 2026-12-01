@@ -1,0 +1,29 @@
+{
+  "input": [
+    {
+      "content": "Какой сегодня тип дня?",
+      "role": "user"
+    }
+  ],
+  "model": "m-1",
+  "store": false,
+  "stream": true,
+  "text": {
+    "format": {
+      "name": "result",
+      "schema": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "strict": false,
+      "type": "json_schema"
+    }
+  }
+}

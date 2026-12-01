@@ -1,0 +1,48 @@
+{
+  "input": [
+    {
+      "content": "Который час в Москве?",
+      "role": "user"
+    },
+    {
+      "content": "Сейчас узнаю.",
+      "role": "assistant"
+    },
+    {
+      "arguments": "{\"tz\":\"Europe/Moscow\"}",
+      "call_id": "call_1",
+      "name": "time_now",
+      "type": "function_call"
+    },
+    {
+      "call_id": "call_1",
+      "output": "2026-12-01T11:40:00+03:00",
+      "type": "function_call_output"
+    }
+  ],
+  "instructions": "Ты помощник.",
+  "max_output_tokens": 256,
+  "model": "m-1",
+  "store": false,
+  "stream": true,
+  "temperature": 0.2,
+  "tools": [
+    {
+      "description": "Current time in a time zone",
+      "name": "time_now",
+      "parameters": {
+        "properties": {
+          "tz": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tz"
+        ],
+        "type": "object"
+      },
+      "strict": false,
+      "type": "function"
+    }
+  ]
+}

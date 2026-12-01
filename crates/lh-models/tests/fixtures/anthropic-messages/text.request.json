@@ -1,0 +1,17 @@
+{
+  "max_tokens": 4096,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "Скажи привет",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "m-1",
+  "stream": true,
+  "system": "Ты помощник."
+}

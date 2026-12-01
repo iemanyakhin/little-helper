@@ -1,0 +1,62 @@
+{
+  "max_tokens": 256,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "Который час в Москве?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "text": "Сейчас узнаю.",
+          "type": "text"
+        },
+        {
+          "id": "call_1",
+          "input": {
+            "tz": "Europe/Moscow"
+          },
+          "name": "time_now",
+          "type": "tool_use"
+        }
+      ],
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "content": "2026-12-01T11:40:00+03:00",
+          "tool_use_id": "call_1",
+          "type": "tool_result"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "m-1",
+  "stream": true,
+  "system": "Ты помощник.",
+  "temperature": 0.2,
+  "tools": [
+    {
+      "description": "Current time in a time zone",
+      "input_schema": {
+        "properties": {
+          "tz": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tz"
+        ],
+        "type": "object"
+      },
+      "name": "time_now"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+event: response.created
+data: {"type": "response.created", "response": {"id": "resp_67ccfcdd16748190", "object": "response", "status": "in_progress", "model": "gpt-6.2-astra", "output": [], "usage": null}, "sequence_number": 0}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "output_index": 0, "item": {"id": "msg_1", "status": "in_progress", "type": "message", "role": "assistant", "content": []}, "sequence_number": 1}
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "item_id": "msg_1", "output_index": 0, "content_index": 0, "delta": "Сейчас узнаю.", "sequence_number": 2, "logprobs": []}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "output_index": 0, "item": {"id": "msg_1", "status": "completed", "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Сейчас узнаю.", "annotations": []}]}, "sequence_number": 3}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "output_index": 1, "item": {"type": "function_call", "id": "fc_1234xyz", "call_id": "call_1234xyz", "name": "time_now", "arguments": ""}, "sequence_number": 4}
+
+event: response.function_call_arguments.delta
+data: {"type": "response.function_call_arguments.delta", "item_id": "fc_1234xyz", "output_index": 1, "delta": "{\"tz\":", "sequence_number": 5}
+
+event: response.function_call_arguments.delta
+data: {"type": "response.function_call_arguments.delta", "item_id": "fc_1234xyz", "output_index": 1, "delta": "\"Europe/Moscow\"}", "sequence_number": 6}
+
+event: response.function_call_arguments.done
+data: {"type": "response.function_call_arguments.done", "item_id": "fc_1234xyz", "output_index": 1, "arguments": "{\"tz\":\"Europe/Moscow\"}", "sequence_number": 7}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "output_index": 1, "item": {"type": "function_call", "id": "fc_1234xyz", "call_id": "call_1234xyz", "name": "time_now", "arguments": "{\"tz\":\"Europe/Moscow\"}", "status": "completed"}, "sequence_number": 8}
+
+event: response.completed
+data: {"type": "response.completed", "response": {"id": "resp_67ccfcdd16748190", "object": "response", "status": "completed", "model": "gpt-6.2-astra", "error": null, "incomplete_details": null, "output": [{"id": "msg_1", "status": "completed", "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Сейчас узнаю.", "annotations": []}]}, {"type": "function_call", "id": "fc_1234xyz", "call_id": "call_1234xyz", "name": "time_now", "arguments": "{\"tz\":\"Europe/Moscow\"}", "status": "completed"}], "usage": {"input_tokens": 30, "output_tokens": 9, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 39}}, "sequence_number": 99}
+

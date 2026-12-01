@@ -1,0 +1,17 @@
+{
+  "messages": [
+    {
+      "content": "Ты помощник.",
+      "role": "system"
+    },
+    {
+      "content": "Скажи привет",
+      "role": "user"
+    }
+  ],
+  "model": "m-1",
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}

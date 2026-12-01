@@ -1,0 +1,31 @@
+{
+  "messages": [
+    {
+      "content": "Какой сегодня тип дня?",
+      "role": "user"
+    }
+  ],
+  "model": "m-1",
+  "response_format": {
+    "json_schema": {
+      "name": "result",
+      "schema": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "strict": false
+    },
+    "type": "json_schema"
+  },
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}

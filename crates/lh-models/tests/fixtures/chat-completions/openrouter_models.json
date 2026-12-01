@@ -1,0 +1,24 @@
+{
+  "data": [
+    {
+      "id": "anthropic/claude-opus-5-5",
+      "name": "Anthropic: Claude Opus 5.5",
+      "context_length": 200000
+    },
+    {
+      "id": "openai/gpt-6.2-astra",
+      "name": "OpenAI: GPT-6.2 Astra",
+      "context_length": 400000
+    },
+    {
+      "id": "anthropic/claude-haiku-5",
+      "name": "Anthropic: Claude Haiku 5",
+      "context_length": 200000
+    },
+    {
+      "id": "moonshotai/kimi-k3",
+      "name": "MoonshotAI: Kimi K3",
+      "context_length": 262144
+    }
+  ]
+}

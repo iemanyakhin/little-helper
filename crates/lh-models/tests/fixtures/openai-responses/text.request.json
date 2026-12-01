@@ -1,0 +1,12 @@
+{
+  "input": [
+    {
+      "content": "Скажи привет",
+      "role": "user"
+    }
+  ],
+  "instructions": "Ты помощник.",
+  "model": "m-1",
+  "store": false,
+  "stream": true
+}

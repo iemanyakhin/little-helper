@@ -1,0 +1,16 @@
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"content": "Сейчас узнаю."}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_abc123", "type": "function", "function": {"name": "time_now", "arguments": ""}}]}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"tz\":"}}]}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "\"Europe/Moscow\"}"}}]}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [], "usage": {"prompt_tokens": 30, "completion_tokens": 9, "total_tokens": 39}, "system_fingerprint": "fpv0_e7278693"}
+
+data: [DONE]
+

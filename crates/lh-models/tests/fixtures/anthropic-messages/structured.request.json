@@ -1,0 +1,37 @@
+{
+  "max_tokens": 4096,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "Какой сегодня тип дня?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "m-1",
+  "stream": true,
+  "tool_choice": {
+    "name": "emit_result",
+    "type": "tool"
+  },
+  "tools": [
+    {
+      "description": "Return the final answer as arguments of this tool.",
+      "input_schema": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "emit_result"
+    }
+  ]
+}

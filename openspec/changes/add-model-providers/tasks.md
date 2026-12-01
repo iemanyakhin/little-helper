@@ -7,26 +7,26 @@
 
 ## 2. lh-models core
 
-- [ ] 2.1 Crate skeleton, TLS setup (reqwest + rustls ring provider), `Secret` newtype with redacted Debug/Display
-- [ ] 2.2 Types: request, messages/parts, tools, tool choice, events, stop reasons, `ModelError` classes
-- [ ] 2.3 Provider config: presets (openai, kimi, anthropic, ollama), `providers.yaml` field-wise merge, key sources `keychain:`/`env:`/`none`, model address parsing
-- [ ] 2.5 OpenRouter: preset with `X-OpenRouter-Title` header, provider `headers` field, model address split at first `/`, `billing` class for 402
-- [ ] 2.4 Tests: model id with slash (`openrouter/anthropic/claude-x`), OpenRouter header sent, preset override, invalid protocol error names file/provider/value, unknown provider → `invalid_request`, missing key → `auth` with hint and no network call
+- [x] 2.1 Crate skeleton, TLS setup (reqwest + rustls ring provider), `Secret` newtype with redacted Debug/Display
+- [x] 2.2 Types: request, messages/parts, tools, tool choice, events, stop reasons, `ModelError` classes
+- [x] 2.3 Provider config: presets (openai, kimi, anthropic, ollama), `providers.yaml` field-wise merge, key sources `keychain:`/`env:`/`none`, model address parsing
+- [x] 2.5 OpenRouter: preset with `X-OpenRouter-Title` header, provider `headers` field, model address split at first `/`, `billing` class for 402
+- [x] 2.4 Tests: model id with slash (`openrouter/anthropic/claude-x`), OpenRouter header sent, preset override, invalid protocol error names file/provider/value, unknown provider → `invalid_request`, missing key → `auth` with hint and no network call
 
 ## 3. Protocol adapters
 
-- [ ] 3.1 Mock SSE server + fixture loader (`tests/fixtures/<protocol>/`), fixtures README marking doc-derived cases
-- [ ] 3.2 OpenAI Responses adapter: request building (instructions, input items, function tools, tool outputs, `text.format` json_schema), SSE parsing, error classification
-- [ ] 3.3 Anthropic Messages adapter: request building (system, content blocks, tool_use/tool_result, forced `emit_result` tool for schema), SSE parsing, error classification
-- [ ] 3.4 Chat Completions adapter: request building (messages, tools, tool_calls/tool role, `response_format`), SSE parsing with tool-call argument accumulation, error classification
-- [ ] 3.6 Tolerant SSE parsing: ignore `:` comment lines and unknown events; in-stream error chunks (Chat Completions `error` / `finish_reason: error`) → classified error event; tests for both
-- [ ] 3.5 Tests per adapter: plain text, tool call, tool-result round trip (golden request JSON), usage; cross-protocol test that equivalent fixtures yield identical event sequences
+- [x] 3.1 Mock SSE server + fixture loader (`tests/fixtures/<protocol>/`), fixtures README marking doc-derived cases
+- [x] 3.2 OpenAI Responses adapter: request building (instructions, input items, function tools, tool outputs, `text.format` json_schema), SSE parsing, error classification
+- [x] 3.3 Anthropic Messages adapter: request building (system, content blocks, tool_use/tool_result, forced `emit_result` tool for schema), SSE parsing, error classification
+- [x] 3.4 Chat Completions adapter: request building (messages, tools, tool_calls/tool role, `response_format`), SSE parsing with tool-call argument accumulation, error classification
+- [x] 3.6 Tolerant SSE parsing: ignore `:` comment lines and unknown events; in-stream error chunks (Chat Completions `error` / `finish_reason: error`) → classified error event; tests for both
+- [x] 3.5 Tests per adapter: plain text, tool call, tool-result round trip (golden request JSON), usage; cross-protocol test that equivalent fixtures yield identical event sequences
 
 ## 4. Client behavior
 
-- [ ] 4.1 Retry loop (before first event only, backoff + retry-after cap 30 s), connect 10 s / idle 120 s timeouts, mid-stream error event
-- [ ] 4.2 Structured output: schema validation of final answer, `invalid_output` with raw text
-- [ ] 4.3 Tests: 429-then-success, 401 single request, stream drop after two deltas, silent server timeout (short idle limit in test), valid/invalid structured answers, key redaction in errors
+- [x] 4.1 Retry loop (before first event only, backoff + retry-after cap 30 s), connect 10 s / idle 120 s timeouts, mid-stream error event
+- [x] 4.2 Structured output: schema validation of final answer, `invalid_output` with raw text
+- [x] 4.3 Tests: 429-then-success, 401 single request, stream drop after two deltas, silent server timeout (short idle limit in test), valid/invalid structured answers, key redaction in errors
 
 ## 5. CLI
 

@@ -1,0 +1,6 @@
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"content": "При"}, "finish_reason": null}], "system_fingerprint": "fpv0_e7278693"}
+
+data: {"id": "chatcmpl-6adb0ef47c3c1358b6a07603", "object": "chat.completion.chunk", "created": 1792741110, "model": "kimi-k3.1-pro", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}], "provider": "openai", "error": {"code": 502, "message": "upstream"}, "system_fingerprint": "fpv0_e7278693"}
+
