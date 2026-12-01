@@ -1,0 +1,19 @@
+[package]
+name = "lh-memory-relate"
+description = "Little Helper memory graph on Relate (embedded Cypher graph, ADR 0002)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lh-memory.workspace = true
+# ADR 0002 measured 1.4.0; stay on 1.4.x until re-measured.
+relate = "~1.4"
+
+[dev-dependencies]
+lh-memory = { workspace = true, features = ["contract"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

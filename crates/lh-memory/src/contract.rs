@@ -1,0 +1,331 @@
+//! The storage contract suite (spec: memory-graph-store, "Same behavior on both engines").
+//! Every engine runs [`run_all`] with a function that opens it in a given directory.
+
+use std::path::Path;
+
+use crate::{Error, Filter, Kind, MemoryGraph, NewFact, Source};
+
+/// Opens an engine whose files live in `dir` (the same `dir` reopens the same store).
+pub type Open<'a> = &'a dyn Fn(&Path) -> crate::Result<Box<dyn MemoryGraph>>;
+
+const T1: &str = "2026-01-10T09:00:00.000000Z";
+const T2: &str = "2026-02-10T09:00:00.000000Z";
+const T3: &str = "2026-03-10T09:00:00.000000Z";
+const BEFORE: &str = "2026-01-01T00:00:00.000000Z";
+const BETWEEN: &str = "2026-01-20T00:00:00.000000Z";
+
+/// Run every contract test, each on a fresh store.
+pub fn run_all(open: Open<'_>) {
+    let tests: &[(&str, fn(Open<'_>, &Path))] = &[
+        ("add_and_get", add_and_get),
+        ("list_filters", list_filters),
+        ("supersede_and_history", supersede_and_history),
+        ("as_of", as_of),
+        ("end_keeps_history", end_keeps_history),
+        ("erase_removes_chain", erase_removes_chain),
+        ("only_current_can_change", only_current_can_change),
+        ("flags_in_place", flags_in_place),
+        ("about_entity", about_entity),
+        ("survives_reopen", survives_reopen),
+        ("second_open_is_locked", second_open_is_locked),
+    ];
+    for (name, t) in tests {
+        let dir = tempfile::tempdir().expect("tempdir");
+        eprintln!("contract: {name}");
+        t(open, dir.path());
+    }
+}
+
+fn add_and_get(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let f = g
+        .add(
+            NewFact::manual("Пишу отчёты по ГОСТ", Kind::Rule).with_entities(&["ГОСТ", "отчёты"]),
+            T1,
+        )
+        .unwrap();
+    assert_eq!(f.source, Source::Manual);
+    assert_eq!(f.confidence, 1.0);
+    assert_eq!(f.valid_from, T1);
+    assert_eq!(f.recorded_at, T1);
+    assert!(f.is_current());
+    assert_eq!(f.entities, ["гост", "отчёты"]);
+    let got = g.get(&f.id).unwrap().expect("stored");
+    assert_eq!(got, f);
+    assert!(g.get("nope").unwrap().is_none());
+    let t = NewFact {
+        source: Source::Thread {
+            thread_id: "th".into(),
+            seq: 7,
+        },
+        confidence: 0.5,
+        private: true,
+        ..NewFact::manual("Не пьёт кофе", Kind::Preference)
+    };
+    let f2 = g.add(t, T2).unwrap();
+    let got = g.get(&f2.id).unwrap().unwrap();
+    assert_eq!(
+        got.source,
+        Source::Thread {
+            thread_id: "th".into(),
+            seq: 7
+        }
+    );
+    assert!(got.private && !got.pinned);
+    assert_eq!(got.confidence, 0.5);
+    assert!(matches!(
+        g.add(NewFact::manual("  ", Kind::Fact), T3),
+        Err(Error::Invalid(_))
+    ));
+}
+
+fn list_filters(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let a = g
+        .add(NewFact::manual("Любит зелёный чай", Kind::Preference), T1)
+        .unwrap();
+    let b = g
+        .add(
+            NewFact::manual("Живёт в Москве", Kind::Fact).with_entities(&["Москва"]),
+            T2,
+        )
+        .unwrap();
+    let all = g.list(&Filter::default()).unwrap();
+    assert_eq!(
+        all.iter().map(|f| &f.id).collect::<Vec<_>>(),
+        [&b.id, &a.id],
+        "newest first"
+    );
+    let prefs = g
+        .list(&Filter {
+            kind: Some(Kind::Preference),
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(prefs.len(), 1);
+    assert_eq!(prefs[0].id, a.id);
+    let text = g
+        .list(&Filter {
+            text: Some("ЖИВЕТ".into()),
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(text.len(), 1);
+    assert_eq!(text[0].id, b.id);
+    let ent = g
+        .list(&Filter {
+            entity: Some("москва".into()),
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(ent.len(), 1);
+}
+
+fn supersede_and_history(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let old = g
+        .add(
+            NewFact::manual("Живу в Москве", Kind::Fact).with_entities(&["город"]),
+            T1,
+        )
+        .unwrap();
+    let new = g
+        .supersede(
+            &old.id,
+            NewFact::manual("Живу в Санкт-Петербурге", Kind::Fact).with_entities(&["город"]),
+            T2,
+        )
+        .unwrap();
+    assert_eq!(new.supersedes.as_deref(), Some(old.id.as_str()));
+    assert_eq!(new.valid_from, T2);
+    let cur = g.list(&Filter::default()).unwrap();
+    assert_eq!(cur.len(), 1);
+    assert_eq!(cur[0].id, new.id);
+    let o = g.get(&old.id).unwrap().unwrap();
+    assert_eq!(o.valid_to.as_deref(), Some(T2));
+    assert_eq!(o.superseded_by.as_deref(), Some(new.id.as_str()));
+    for start in [&old.id, &new.id] {
+        let h = g.history(start).unwrap();
+        assert_eq!(
+            h.iter().map(|f| &f.id).collect::<Vec<_>>(),
+            [&old.id, &new.id]
+        );
+        assert_eq!(h[0].valid_from, T1);
+        assert_eq!(h[0].valid_to.as_deref(), Some(T2));
+    }
+    let with_history = g
+        .list(&Filter {
+            include_history: true,
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(with_history.len(), 2);
+    // a third version keeps the whole chain
+    let third = g
+        .supersede(&new.id, NewFact::manual("Живу в Казани", Kind::Fact), T3)
+        .unwrap();
+    assert_eq!(g.history(&old.id).unwrap().len(), 3);
+    assert_eq!(g.history(&third.id).unwrap()[0].id, old.id);
+}
+
+fn as_of(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let old = g
+        .add(NewFact::manual("Живу в Москве", Kind::Fact), T1)
+        .unwrap();
+    let new = g
+        .supersede(
+            &old.id,
+            NewFact::manual("Живу в Санкт-Петербурге", Kind::Fact),
+            T2,
+        )
+        .unwrap();
+    let at = |t: &str| -> Vec<String> {
+        g.list(&Filter {
+            as_of: Some(t.into()),
+            ..Filter::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|f| f.id)
+        .collect()
+    };
+    assert!(at(BEFORE).is_empty());
+    assert_eq!(at(BETWEEN), [old.id.clone()]);
+    assert_eq!(at(T2), [new.id.clone()], "valid_to is exclusive");
+    assert_eq!(at(T3), [new.id.clone()]);
+}
+
+fn end_keeps_history(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let f = g
+        .add(NewFact::manual("Работает в банке", Kind::Fact), T1)
+        .unwrap();
+    let e = g.end(&f.id, T2).unwrap();
+    assert_eq!(e.valid_to.as_deref(), Some(T2));
+    assert!(g.list(&Filter::default()).unwrap().is_empty());
+    assert_eq!(g.get(&f.id).unwrap().unwrap().valid_to.as_deref(), Some(T2));
+    assert_eq!(g.history(&f.id).unwrap().len(), 1);
+}
+
+fn erase_removes_chain(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let keep = g
+        .add(
+            NewFact::manual("Любит чай", Kind::Preference).with_entities(&["чай"]),
+            T1,
+        )
+        .unwrap();
+    let old = g
+        .add(
+            NewFact::manual("Живу в Москве", Kind::Fact).with_entities(&["город"]),
+            T1,
+        )
+        .unwrap();
+    let new = g
+        .supersede(
+            &old.id,
+            NewFact::manual("Живу в Казани", Kind::Fact).with_entities(&["город"]),
+            T2,
+        )
+        .unwrap();
+    g.erase(&new.id).unwrap();
+    assert!(g.get(&new.id).unwrap().is_none());
+    assert!(g.get(&old.id).unwrap().is_none());
+    assert!(matches!(g.history(&old.id), Err(Error::NotFound(_))));
+    let all = g
+        .list(&Filter {
+            include_history: true,
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].id, keep.id);
+    assert!(g.about("город").unwrap().is_empty());
+    assert!(matches!(g.erase(&old.id), Err(Error::NotFound(_))));
+}
+
+fn only_current_can_change(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let f = g.add(NewFact::manual("A", Kind::Fact), T1).unwrap();
+    g.supersede(&f.id, NewFact::manual("B", Kind::Fact), T2)
+        .unwrap();
+    assert!(matches!(
+        g.supersede(&f.id, NewFact::manual("C", Kind::Fact), T3),
+        Err(Error::NotCurrent(_))
+    ));
+    assert!(matches!(g.end(&f.id, T3), Err(Error::NotCurrent(_))));
+    assert!(matches!(
+        g.supersede("missing", NewFact::manual("C", Kind::Fact), T3),
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(g.end("missing", T3), Err(Error::NotFound(_))));
+}
+
+fn flags_in_place(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let f = g.add(NewFact::manual("A", Kind::Fact), T1).unwrap();
+    let p = g.set_flags(&f.id, Some(true), None).unwrap();
+    assert!(p.pinned && !p.private);
+    let p = g.set_flags(&f.id, None, Some(true)).unwrap();
+    assert!(p.pinned && p.private);
+    let p = g.set_flags(&f.id, Some(false), Some(false)).unwrap();
+    assert!(!p.pinned && !p.private);
+    assert_eq!(p.id, f.id);
+    assert_eq!(g.list(&Filter::default()).unwrap().len(), 1);
+    assert!(matches!(
+        g.set_flags("missing", Some(true), None),
+        Err(Error::NotFound(_))
+    ));
+}
+
+fn about_entity(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let a = g
+        .add(
+            NewFact::manual("Аня — сестра", Kind::Person).with_entities(&["Аня"]),
+            T1,
+        )
+        .unwrap();
+    g.add(
+        NewFact::manual("Аня живёт в Казани", Kind::Person).with_entities(&["аня", "казань"]),
+        T2,
+    )
+    .unwrap();
+    g.add(NewFact::manual("Другое", Kind::Fact), T2).unwrap();
+    assert_eq!(g.about("Аня").unwrap().len(), 2);
+    g.end(&a.id, T3).unwrap();
+    assert_eq!(g.about("аня").unwrap().len(), 1, "only current facts");
+    assert_eq!(g.about("казань").unwrap().len(), 1);
+}
+
+fn survives_reopen(open: Open<'_>, dir: &Path) {
+    let (id, old) = {
+        let g = open(dir).expect("open");
+        let old = g
+            .add(
+                NewFact::manual("Живу в Москве", Kind::Fact).with_entities(&["город"]),
+                T1,
+            )
+            .unwrap();
+        let new = g
+            .supersede(&old.id, NewFact::manual("Живу в Казани", Kind::Fact), T2)
+            .unwrap();
+        (new.id, old.id)
+    };
+    let g = open(dir).expect("open");
+    let f = g.get(&id).unwrap().expect("fact survives reopen");
+    assert!(f.is_current());
+    assert_eq!(f.supersedes.as_deref(), Some(old.as_str()));
+    assert_eq!(g.history(&id).unwrap().len(), 2);
+    assert_eq!(g.get(&old).unwrap().unwrap().entities, ["город"]);
+}
+
+fn second_open_is_locked(open: Open<'_>, dir: &Path) {
+    let _g = open(dir).expect("open");
+    match open(dir) {
+        Err(Error::Locked { path, .. }) => assert!(!path.is_empty()),
+        Err(e) => panic!("expected Locked, got {e}"),
+        Ok(_) => panic!("a second open of the same store must fail while the first is open"),
+    }
+}
