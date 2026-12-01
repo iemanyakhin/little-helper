@@ -2,9 +2,9 @@
 
 ## 1. Secret timeout
 
-- [ ] 1.1 `with_timeout` wrapper in `lh-platform::secrets` (thread + channel + semaphore), `LH_SECRET_TIMEOUT_S`, error text naming the program and the Keychain approval
-- [ ] 1.2 Map the timeout to model error class `auth` in `lh-models` key resolution and ChatGPT token loading
-- [ ] 1.3 Test: keychain dialog unanswered (slow fake store, 1 s timeout)
+- [x] 1.1 `with_timeout` wrapper in `lh-platform::secrets` (thread + channel + semaphore), `LH_SECRET_TIMEOUT_S`, error text naming the program and the Keychain approval
+- [x] 1.2 Map the timeout to model error class `auth` in `lh-models` key resolution and ChatGPT token loading
+- [x] 1.3 Test: keychain dialog unanswered (slow fake store, 1 s timeout)
 
 ## 2. Signing scripts
 

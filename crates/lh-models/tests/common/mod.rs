@@ -125,3 +125,51 @@ pub fn without_ids(events: Vec<Event>) -> Vec<Event> {
         })
         .collect()
 }
+
+/// A secret store whose calls block for `delay` first, like an unanswered Keychain dialog, then
+/// answer from `inner`.
+pub struct SlowStore {
+    pub inner: Arc<dyn SecretStore>,
+    pub delay: std::time::Duration,
+}
+
+impl SecretStore for SlowStore {
+    fn get(&self, account: &str) -> lh_platform::secrets::Result<Option<String>> {
+        std::thread::sleep(self.delay);
+        self.inner.get(account)
+    }
+    fn set(&self, account: &str, value: &str) -> lh_platform::secrets::Result<()> {
+        std::thread::sleep(self.delay);
+        self.inner.set(account, value)
+    }
+    fn delete(&self, account: &str) -> lh_platform::secrets::Result<bool> {
+        std::thread::sleep(self.delay);
+        self.inner.delete(account)
+    }
+    fn kind(&self) -> &'static str {
+        "slow"
+    }
+}
+
+/// `inner` behind a 1 s secret-store timeout and a 1.5 s delay: every call times out.
+pub fn unanswered_keychain(inner: Arc<dyn SecretStore>) -> Arc<dyn SecretStore> {
+    Arc::new(lh_platform::secrets::TimeoutStore::new(
+        Arc::new(SlowStore {
+            inner,
+            delay: std::time::Duration::from_millis(1500),
+        }),
+        std::time::Duration::from_secs(1),
+    ))
+}
+
+/// The timeout error names the running program and (on macOS) the Keychain approval.
+pub fn assert_keychain_timeout_message(message: &str) {
+    let exe = std::env::current_exe().unwrap();
+    let program = exe.file_name().unwrap().to_string_lossy();
+    assert!(message.contains(&format!("`{program}`")), "{message}");
+    if cfg!(target_os = "macos") {
+        assert!(message.contains("Keychain approval"), "{message}");
+    } else {
+        assert!(message.contains("approval"), "{message}");
+    }
+}

@@ -105,6 +105,28 @@ async fn unknown_model_address() {
     assert!(e.message.contains("nope"), "{e}");
 }
 
+/// platform-secrets "Keychain dialog unanswered": the key read blocks past the (1 s) timeout, the
+/// request fails with class `auth`, names the program and the approval, and is not retried.
+#[tokio::test]
+async fn keychain_dialog_unanswered() {
+    let p = ProtocolKind::ChatCompletions;
+    let m = MockServer::start(vec![sse(p, "text.sse")]).await;
+    let c = client(
+        registry(p, &m.url()),
+        unanswered_keychain(store_with_key("p")),
+    );
+    let started = Instant::now();
+    let ev = collect(&c, text_request("p/m-1")).await;
+    let e = last_error(&ev);
+    assert_eq!(e.kind, ErrorKind::Auth, "{e}");
+    assert_keychain_timeout_message(&e.message);
+    assert!(
+        started.elapsed() < Duration::from_millis(1450),
+        "not retried"
+    );
+    assert!(m.requests().is_empty(), "no request without a key");
+}
+
 #[tokio::test]
 async fn missing_key() {
     let p = ProtocolKind::OpenaiResponses;

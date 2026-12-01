@@ -41,14 +41,19 @@ fn paths(home: &Path) -> Paths {
     }
 }
 
-async fn setup() -> Env {
-    let oauth = Arc::new(MockOAuth::start().await);
-    let home = tempfile::tempdir().unwrap();
-    let mut cfg = Config::new(&paths(home.path()));
+fn config(home: &Path, oauth: &MockOAuth) -> Config {
+    let mut cfg = Config::new(&paths(home));
     cfg.auth_base = oauth.url();
     cfg.callback_port = 0;
     cfg.login_timeout = std::time::Duration::from_secs(20);
     cfg.revoke_base_delay = std::time::Duration::from_millis(10);
+    cfg
+}
+
+async fn setup() -> Env {
+    let oauth = Arc::new(MockOAuth::start().await);
+    let home = tempfile::tempdir().unwrap();
+    let cfg = config(home.path(), &oauth);
     let store = Arc::new(MemoryStore::new());
     let auth = Arc::new(ChatgptAuth::new(cfg, store.clone()));
     Env {
@@ -444,6 +449,27 @@ async fn shown_only_once() {
 
 fn text_sse() -> Reply {
     Reply::sse_file(&fixture(ProtocolKind::OpenaiResponses, "text.sse"))
+}
+
+/// platform-secrets "Keychain dialog unanswered", ChatGPT token loading: the token record read
+/// times out and the request fails with class `auth` without reaching the API.
+#[tokio::test]
+async fn keychain_dialog_unanswered_for_chatgpt_tokens() {
+    let env = setup().await;
+    login(&env).await;
+    let auth = Arc::new(ChatgptAuth::new(
+        config(env.home.path(), &env.oauth),
+        unanswered_keychain(env.store.clone()),
+    ));
+    let api = MockServer::start(vec![text_sse()]).await;
+    let mut reg = Registry::presets();
+    reg.get_mut("chatgpt").unwrap().base_url = api.url();
+    let c = client(reg, env.store.clone()).with_token_source("chatgpt", auth);
+    let ev = collect(&c, ChatRequest::user("chatgpt/gpt-test", "hi")).await;
+    let e = last_error(&ev);
+    assert_eq!(e.kind, ErrorKind::Auth, "{e}");
+    assert_keychain_timeout_message(&e.message);
+    assert!(api.requests().is_empty());
 }
 
 #[tokio::test]
