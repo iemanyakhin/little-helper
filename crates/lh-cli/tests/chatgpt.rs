@@ -164,7 +164,7 @@ fn consent_declined() {
         "{}",
         r.stderr
     );
-    assert!(stdout_of(&mut lh(&env).arg("accounts")).contains("No ChatGPT accounts"));
+    assert!(stdout_of(lh(&env).arg("accounts")).contains("No ChatGPT accounts"));
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn plan_scope_not_granted() {
     let r = login(&env, &[]);
     assert!(r.stdout.contains("was not authorized"), "{}", r.stdout);
     assert!(!r.stdout.contains("You're using your ChatGPT plan"));
-    let accounts = stdout_of(&mut lh(&env).arg("accounts"));
+    let accounts = stdout_of(lh(&env).arg("accounts"));
     assert!(accounts.contains("plan usage: disabled"), "{accounts}");
     let m = api_mock(&env, vec![text_sse()]);
     let out = lh(&env)
@@ -254,11 +254,11 @@ fn revocation_unreachable() {
     login(&env, &[]);
     env.oauth
         .override_endpoint("revocation_endpoint", "http://127.0.0.1:9/revoke");
-    let out = stdout_of(&mut lh(&env).args(["logout", "chatgpt"]));
+    let out = stdout_of(lh(&env).args(["logout", "chatgpt"]));
     assert!(out.contains("local tokens cleared"), "{out}");
     assert!(out.contains("Remote revocation was not confirmed"), "{out}");
     assert!(out.contains("ChatGPT Settings"), "{out}");
-    let accounts = stdout_of(&mut lh(&env).arg("accounts"));
+    let accounts = stdout_of(lh(&env).arg("accounts"));
     assert!(accounts.contains("plan usage: signed out"), "{accounts}");
 }
 
@@ -266,7 +266,7 @@ fn revocation_unreachable() {
 fn sign_out_confirmed() {
     let env = setup();
     login(&env, &[]);
-    let out = stdout_of(&mut lh(&env).args(["logout", "chatgpt"]));
+    let out = stdout_of(lh(&env).args(["logout", "chatgpt"]));
     assert!(out.contains("Remote session revoked"), "{out}");
 }
 
@@ -280,7 +280,7 @@ fn catalog_shown() {
         {"slug": "gpt-b", "display_name": "GPT B", "visibility": "list"},
     ]});
     api_mock(&env, vec![Reply::status(200, &body.to_string())]);
-    let out = stdout_of(&mut lh(&env).arg("models"));
+    let out = stdout_of(lh(&env).arg("models"));
     let line = out
         .lines()
         .find(|l| l.starts_with("chatgpt"))
@@ -296,7 +296,7 @@ fn catalog_shown() {
 #[test]
 fn not_signed_in_listing() {
     let env = setup();
-    let out = stdout_of(&mut lh(&env).arg("models"));
+    let out = stdout_of(lh(&env).arg("models"));
     let line = out.lines().find(|l| l.starts_with("chatgpt")).unwrap();
     assert!(line.contains("not signed in"), "{line}");
     assert!(line.contains("lh login chatgpt"), "{line}");
@@ -351,7 +351,7 @@ fn two_accounts() {
     env.oauth.set_user("user-sub-2", "second@example.com");
     let r = login(&env, &["--new-account"]);
     assert!(r.url.contains("client_id=dynamic_agent_client"));
-    let out = stdout_of(&mut lh(&env).arg("accounts"));
+    let out = stdout_of(lh(&env).arg("accounts"));
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 2, "{out}");
     let first = lines
@@ -371,7 +371,7 @@ fn two_accounts() {
     // Switching back keeps both registrations.
     env.oauth.set_user("user-sub-1", "user@example.com");
     login(&env, &["--account", "user@example.com"]);
-    let out = stdout_of(&mut lh(&env).arg("accounts"));
+    let out = stdout_of(lh(&env).arg("accounts"));
     let first = out
         .lines()
         .find(|l| l.contains("user@example.com"))

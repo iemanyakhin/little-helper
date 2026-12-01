@@ -23,4 +23,4 @@ None (builds on `model-providers` from `add-model-providers`, which must land fi
 
 ## Impact
 
-Depends on `add-model-providers` (Responses adapter, secrets, CLI). New deps: `jsonwebtoken` (JWT/JWKS validation), `sha2` + `base64` (PKCE), `rand`, `uuid`, `open` (system browser), `url`. Touches `lh-models` (auth source `oauth:chatgpt`, request constraints), new module `lh-models::chatgpt` (or crate `lh-auth`), `lh-cli`.
+Depends on `add-model-providers` (Responses adapter, secrets, CLI). New direct deps (all already in the build tree): `ring` (PKCE digest, RNG, RS256 verification), `base64`, `url`. Touches `lh-models` (key source `oauth:chatgpt`, SIWC request policy in `protocol::siwc`), new module `lh-models::auth::chatgpt`, `lh-platform::browser`, `lh-cli`.

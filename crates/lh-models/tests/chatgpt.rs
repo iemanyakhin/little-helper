@@ -800,3 +800,23 @@ fn id_token_validation_rules() {
             .contains("signature")
     );
 }
+
+#[tokio::test]
+async fn store_and_stream_forced() {
+    let m = MockServer::start(vec![text_sse()]).await;
+    let c = policy_client(&m.url());
+    let mut req = text_request("chatgpt/gpt-test");
+    req.extra.insert("store".into(), json!(true));
+    req.extra.insert("stream".into(), json!(false));
+    req.extra.insert(
+        "input".into(),
+        json!([{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]),
+    );
+    let ev = collect(&c, req).await;
+    assert_eq!(ev.last(), Some(&Event::Done(StopReason::EndTurn)));
+    let b = m.requests()[0].json();
+    assert_eq!(b["store"], false);
+    assert_eq!(b["stream"], true);
+    assert_eq!(b["instructions"], "Ты помощник.");
+    assert_eq!(b["input"][0]["role"], "developer");
+}

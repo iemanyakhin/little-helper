@@ -12,7 +12,7 @@ Each Little Helper installation SHALL generate once and persist a host identifie
 - **THEN** both authorization requests carry the same `ext_agent_host_id`
 
 ### Requirement: Authorization request
-`lh login chatgpt` SHALL start a loopback listener on `127.0.0.1` (path `/auth/callback`), generate a fresh `state`, `nonce` and PKCE verifier (S256), and open the system browser at the authorization endpoint with `response_type=code`, scopes `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct` and `resource=https://api.openai.com/v1`. The URL SHALL also be printed for manual opening.
+`lh login chatgpt` SHALL start a loopback listener on `127.0.0.1` (path `/auth/callback`), generate a fresh `state`, `nonce` and PKCE verifier (S256), and open the system browser at the authorization endpoint with `response_type=code`, scopes `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct` and `resource=https://api.openai.com/v1`. The URL SHALL also be printed for manual opening, without `id_token_hint`.
 
 #### Scenario: Printed URL
 - **WHEN** the user runs `lh login chatgpt --no-browser`
@@ -95,7 +95,14 @@ Refresh errors `invalid_grant`, `invalid_refresh_token`, `token_expired`, `refre
 - **THEN** local tokens are cleared and the output says remote revocation was not confirmed
 
 ### Requirement: Plan-usage inference constraints
-Requests to the `chatgpt` provider SHALL go to `POST https://api.openai.com/v1/responses` with the access token as bearer, `store: false`, `stream: true`, full history in `input`, the system prompt as `instructions`, and without `previous_response_id`, `temperature`, `max_output_tokens`, `top_p`, `metadata`, `user`, `truncation` or `background`.
+Requests to the `chatgpt` provider SHALL go to `POST https://api.openai.com/v1/responses` with the access token as bearer, `store: false`, `stream: true`, full history in `input` and the system prompt as `instructions`. Input items with role `system` SHALL be sent as `developer` messages.
+
+#### Scenario: Store and stream forced
+- **WHEN** a caller passes `store: true` and `stream: false` as provider-specific extras on a `chatgpt/...` request with a system prompt
+- **THEN** the outgoing body contains `"store": false`, `"stream": true` and the system prompt as `instructions`
+
+### Requirement: Unsupported request fields
+Requests to the `chatgpt` provider SHALL omit every field OpenAI lists as unsupported on this route: `previous_response_id`, `background`, `conversation`, `max_output_tokens`, `max_tool_calls`, `metadata`, `moderation`, `multi_agent`, `prompt`, `prompt_cache_retention`, `safety_identifier`, `temperature`, `top_logprobs`, `top_p`, `truncation` and `user`.
 
 #### Scenario: Temperature dropped
 - **WHEN** a caller sets `temperature: 0.2` on a `chatgpt/...` request
