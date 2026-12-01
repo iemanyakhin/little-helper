@@ -178,6 +178,9 @@ enum EvalCommand {
         /// Also run the model alone on every case (one request per case).
         #[arg(long, requires = "model")]
         baseline_all: bool,
+        /// Skip the model-alone run on the cases the rules leave (one request per such case).
+        #[arg(long, requires = "model", conflicts_with = "baseline_all")]
+        pipeline_only: bool,
         /// Another set (JSONL) instead of the built-in one.
         #[arg(long)]
         file: Option<PathBuf>,
@@ -434,6 +437,7 @@ async fn main() -> ExitCode {
                     rules_only,
                     model,
                     baseline_all,
+                    pipeline_only,
                     file,
                     verbose,
                 },
@@ -443,6 +447,7 @@ async fn main() -> ExitCode {
                 rules_only,
                 model: model.as_deref(),
                 baseline_all,
+                pipeline_only,
                 verbose,
             })
             .await

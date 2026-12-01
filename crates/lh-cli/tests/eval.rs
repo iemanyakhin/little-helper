@@ -126,7 +126,20 @@ fn full_pipeline_sends_only_uncovered_cases_to_the_model() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("Релиз запланирован на 10 декабря 2026"),
+        prompt.contains("Релиз запланирован на 10 декабря 2026 [date: 2026-12-10]"),
         "{prompt}"
     );
+
+    // --pipeline-only: one request per model case, no model-only table
+    let out = lh(home.path())
+        .args(["eval", "temporal", "-m", "mock/x", "--pipeline-only"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("model requests: 12"), "{out}");
+    assert_eq!(m.requests().len(), 36);
+    assert!(!out.contains("model only:"), "{out}");
 }

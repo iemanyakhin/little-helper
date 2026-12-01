@@ -178,6 +178,7 @@ impl TimeCtx {
                 Vec::new()
             }
         };
+        let facts = fallback::annotate_facts(&facts, now, prefs);
         let line = context::now_line(now, prefs, Lang::detect(text));
         let req = ChatRequest {
             model: model.clone(),
@@ -189,7 +190,7 @@ impl TimeCtx {
         let answer = tokio::time::timeout(FALLBACK_TIMEOUT, collect(self.models.stream(req)))
             .await
             .map_err(|_| format!("no answer from {model} within {FALLBACK_TIMEOUT:?}"))??;
-        fallback::parse_answer(&answer)
+        fallback::parse_answer(&answer, &facts)
     }
 }
 

@@ -22,6 +22,8 @@ pub struct Options<'a> {
     pub model: Option<&'a str>,
     /// Run the model alone on every case, not only on those the pipeline sends to it.
     pub baseline_all: bool,
+    /// Only the full pipeline: no model-alone request for the cases the rules leave.
+    pub pipeline_only: bool,
     pub verbose: bool,
 }
 
@@ -38,12 +40,14 @@ async fn extract(
     span: &str,
 ) -> Result<Option<TemporalExpr>, String> {
     let now = c.now()?.to_zoned_datetime(c.zone()?);
-    let line = context::now_line(&now, &c.preferences()?, c.language());
+    let prefs = c.preferences()?;
+    let line = context::now_line(&now, &prefs, c.language());
+    let facts = fallback::annotate_facts(&c.facts, &now, &prefs);
     let req = ChatRequest {
         model: model.to_string(),
         system: Some(fallback::SYSTEM.to_string()),
         messages: vec![Message::user(&fallback::prompt(
-            &line, &c.facts, &c.text, span,
+            &line, &facts, &c.text, span,
         ))],
         response_schema: Some(fallback::schema()),
         ..ChatRequest::default()
@@ -52,7 +56,7 @@ async fn extract(
         .complete(req)
         .await
         .map_err(|e| format!("[{}] {}", e.kind.as_str(), e.message))?;
-    fallback::parse_answer(&a.text)
+    fallback::parse_answer(&a.text, &facts)
 }
 
 async fn model_verdict(client: &Client, model: &str, c: &Case, span: &str) -> Verdict {
@@ -140,7 +144,7 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
                     .unwrap_or_else(|| c.text.clone());
                 requests += 1;
                 let mv = model_verdict(client, model, c, &span).await;
-                if !o.baseline_all {
+                if !o.baseline_all && !o.pipeline_only {
                     // the model alone, on the whole text, for the same cases
                     requests += 1;
                     let bv = model_verdict(client, model, c, &c.text).await;
@@ -169,10 +173,12 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
     let mut ok = covered.accuracy() >= 1.0;
     if let Some(model) = o.model.filter(|_| !o.rules_only) {
         let (_, n) = model_only.total();
-        print!(
-            "{}",
-            model_only.table(&format!("model only: {model} ({n} cases)"))
-        );
+        if !o.pipeline_only {
+            print!(
+                "{}",
+                model_only.table(&format!("model only: {model} ({n} cases)"))
+            );
+        }
         print!(
             "{}",
             pipeline.table(&format!("full pipeline: rules + {model}"))

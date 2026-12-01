@@ -156,7 +156,7 @@ async fn model_fallback() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("Релиз запланирован на 10 декабря 2026"),
+        prompt.contains("Релиз запланирован на 10 декабря 2026 [date: 2026-12-10]"),
         "{prompt}"
     );
     x.answer(&[r#"{"kind": "relative", "offset": {"years": null, "months": null, "weeks": 1, "days": null, "hours": null, "minutes": null}, "anchor": "2026-12-10", "time": null}"#]);
