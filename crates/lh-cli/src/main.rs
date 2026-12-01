@@ -1,5 +1,6 @@
-//! `lh` CLI (specs: cli-doctor, cli-models).
+//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin).
 
+mod chatgpt;
 mod doctor;
 mod models;
 
@@ -7,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(name = "lh", version, about = "Little Helper personal agent CLI")]
@@ -66,6 +67,33 @@ enum Command {
         #[command(subcommand)]
         command: SecretCommand,
     },
+    /// Sign in with ChatGPT to use your ChatGPT plan (opens the browser).
+    Login {
+        provider: SignInProvider,
+        /// Register another ChatGPT account instead of signing in to the active one.
+        #[arg(long, conflicts_with = "account")]
+        new_account: bool,
+        /// Do not open the browser; only print the URL (e.g. over SSH with a port forward).
+        #[arg(long)]
+        no_browser: bool,
+        /// Sign in to this saved account (label or client id) and make it active.
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Sign out: revoke the session and clear local tokens (the registration is kept).
+    Logout {
+        provider: SignInProvider,
+        /// Account label or client id (default: the active account).
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// List ChatGPT accounts, their plan-usage state and the active one.
+    Accounts,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SignInProvider {
+    Chatgpt,
 }
 
 #[derive(Subcommand)]
@@ -102,6 +130,17 @@ async fn main() -> ExitCode {
             SecretCommand::Set { account } => models::secret_set(&account).await,
             SecretCommand::Delete { account } => models::secret_delete(&account).await,
         },
+        Command::Login {
+            provider: SignInProvider::Chatgpt,
+            new_account,
+            no_browser,
+            account,
+        } => chatgpt::login(new_account, no_browser, account).await,
+        Command::Logout {
+            provider: SignInProvider::Chatgpt,
+            account,
+        } => chatgpt::logout(account).await,
+        Command::Accounts => chatgpt::accounts().await,
     }
 }
 

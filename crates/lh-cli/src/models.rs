@@ -1,11 +1,12 @@
-//! `lh models`, `lh ask`, `lh secret` (spec: cli-models).
+//! `lh models`, `lh ask`, `lh secret` (specs: cli-models, chatgpt-signin).
 
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use lh_models::{ChatRequest, Client, Event, KeyStatus, ModelError, Registry, Usage};
+use lh_models::auth::chatgpt::oauth::MANAGE_USAGE_URL;
+use lh_models::{ChatRequest, Client, Event, KeySource, KeyStatus, ModelError, Registry, Usage};
 use lh_platform::secrets::{self, SecretStore};
 use serde_json::{Value, json};
 
@@ -27,7 +28,8 @@ fn client() -> Result<Client, String> {
     let paths = lh_platform::paths::current();
     let registry = Registry::load(&paths.config).map_err(|e| e.to_string())?;
     let store = store().map_err(|e| e.to_string())?;
-    Ok(Client::new(registry, store))
+    let chatgpt = crate::chatgpt::auth(store.clone());
+    Ok(Client::new(registry, store).with_token_source(lh_models::auth::chatgpt::NAME, chatgpt))
 }
 
 pub async fn secret_set(account: &str) -> ExitCode {
@@ -85,7 +87,17 @@ pub async fn secret_delete(account: &str) -> ExitCode {
     }
 }
 
-fn key_text(status: &KeyStatus, source: &lh_models::KeySource) -> String {
+fn key_text(c: &Client, status: &KeyStatus, source: &KeySource) -> String {
+    if let KeySource::OAuth(n) = source {
+        match status {
+            KeyStatus::Ok => {
+                let label = c.token_source(n).and_then(|s| s.label());
+                return format!("signed in ({})", label.as_deref().unwrap_or(n));
+            }
+            KeyStatus::Missing => return format!("not signed in ({source}; {})", source.hint()),
+            _ => {}
+        }
+    }
     match status {
         KeyStatus::Ok => "ok".into(),
         KeyStatus::Missing => format!("missing ({source})"),
@@ -110,11 +122,18 @@ pub async fn models(provider: Option<&str>, json_out: bool) -> ExitCode {
         return fail(format!("unknown provider `{id}`"));
     }
     if json_out {
-        let v: Vec<Value> = list
-            .iter()
-            .map(|p| {
-                let status = c.key_status(p);
-                json!({
+        let mut v: Vec<Value> = Vec::new();
+        for p in &list {
+            let status = c.key_status(p);
+            let catalog = if p.siwc && status == KeyStatus::Ok {
+                match c.catalog(&p.id).await {
+                    Ok(cat) => json!(cat),
+                    Err(e) => json!({"error": e.to_string()}),
+                }
+            } else {
+                Value::Null
+            };
+            v.push(json!({
                     "id": p.id,
                     "protocol": p.protocol.as_str(),
                     "base_url": p.base_url,
@@ -126,9 +145,9 @@ pub async fn models(provider: Option<&str>, json_out: bool) -> ExitCode {
                         KeyStatus::NotNeeded => "not needed",
                         KeyStatus::Error(_) => "error",
                     },
-                })
-            })
-            .collect();
+                    "catalog": catalog,
+            }));
+        }
         println!("{}", serde_json::to_string_pretty(&v).expect("json"));
         return ExitCode::SUCCESS;
     }
@@ -144,8 +163,25 @@ pub async fn models(provider: Option<&str>, json_out: bool) -> ExitCode {
             p.protocol.as_str(),
             p.base_url,
             models,
-            key_text(&c.key_status(p), &p.key)
+            key_text(&c, &c.key_status(p), &p.key)
         );
+        if p.siwc && c.key_status(p) == KeyStatus::Ok {
+            // The signed-in account's own catalog: display name and the id to use.
+            match c.catalog(&p.id).await {
+                Ok(cat) if cat.is_empty() => println!("    (no models listed for this account)"),
+                Ok(cat) => {
+                    let w = cat
+                        .iter()
+                        .map(|m| m.display_name.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    for m in cat {
+                        println!("    {:<w$}  {}/{}", m.display_name, p.id, m.id);
+                    }
+                }
+                Err(e) => println!("    model catalog unavailable: {e}"),
+            }
+        }
     }
     ExitCode::SUCCESS
 }
@@ -199,6 +235,11 @@ pub async fn ask(
         Ok(c) => c,
         Err(e) => return fail(e),
     };
+    if let Ok((p, _)) = c.registry().resolve(model)
+        && p.siwc
+    {
+        eprintln!("Using ChatGPT plan · Manage usage: {MANAGE_USAGE_URL}");
+    }
     let mut req = ChatRequest {
         system,
         ..ChatRequest::user(model, prompt)
