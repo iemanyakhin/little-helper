@@ -100,6 +100,12 @@ enum Command {
         model: Option<String>,
         text: String,
     },
+    /// Resolve a pending tool approval of a thread.
+    Approve {
+        thread: String,
+        call_id: String,
+        decision: ApprovalDecision,
+    },
     /// List conversation threads, newest first.
     Threads,
     /// Work with one thread.
@@ -113,6 +119,26 @@ enum Command {
 enum ThreadCommand {
     /// Print the thread as a transcript.
     Show { id: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ApprovalDecision {
+    /// Run this call.
+    Allow,
+    /// Do not run it; the model is told the user denied it.
+    Deny,
+    /// Run it and later calls of the same tool in this thread without asking.
+    AllowThread,
+}
+
+impl From<ApprovalDecision> for lh_proto::Decision {
+    fn from(d: ApprovalDecision) -> Self {
+        match d {
+            ApprovalDecision::Allow => lh_proto::Decision::Allow,
+            ApprovalDecision::Deny => lh_proto::Decision::Deny,
+            ApprovalDecision::AllowThread => lh_proto::Decision::AllowThread,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -170,6 +196,11 @@ async fn main() -> ExitCode {
             model,
             text,
         } => chat::chat(&cli.daemon, thread, model, &text).await,
+        Command::Approve {
+            thread,
+            call_id,
+            decision,
+        } => chat::approve(&cli.daemon, &thread, &call_id, decision.into()).await,
         Command::Threads => chat::threads(&cli.daemon).await,
         Command::Thread {
             command: ThreadCommand::Show { id },

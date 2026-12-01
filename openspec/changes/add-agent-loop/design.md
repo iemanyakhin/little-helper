@@ -25,6 +25,18 @@
 - [Rebuilding history from the journal each step costs I/O] → small for Ф1 threads; revisit with context budgeting.
 - [Models that emit tool calls and text together] → text is journaled as an intermediate `assistant_message` only if non-empty; final answer is the last text.
 
+## Implementation notes (deviations from the decisions above)
+
+- **§1 Tool trait:** `call(&self, args, &ToolCtx) -> BoxFuture<Result<String, String>>` instead of `async fn`, so tools stay object-safe (`Arc<dyn Tool>`) without the `async-trait` crate. `Registry::with(tool)` is public (not test-only) because integration tests in `lhd` and `lh-cli` register their own tools through `Options::with_tools`.
+- **§5 `allow_thread` grants** are not kept in memory: each approval check recomputes them from the journal (`approval_resolved` events carry the tool name). The journal is already read every step, so this costs nothing extra and makes restart behavior correct by construction.
+- **§6 / output limit:** the journal stores the tool's own text (cut to 32 KiB), `original_bytes` and the `untrusted` flag; the truncation note and the `<<<DATA …>>>` wrapping are added when the history is built, so they are derived the same way every step and for later turns.
+- **§7 Steering** happens before the 2nd and later model calls of a turn. Messages already waiting when a turn starts still start their own turns, in order (the old queue behavior at turn boundaries). A steered message's `model` is ignored; the running turn keeps its model.
+- **§8 Limits:** `max_steps` and `max_turn_tokens` are checked before each model call, so a completed final answer is never thrown away; tool calls of the last allowed step are executed and journaled before the turn fails with `limit`. Wall time is enforced with a deadline during model streaming and tool execution and paused while waiting for approvals. Tokens are input + output summed over steps; `turn_finished.usage` is that sum.
+- **Approvals only for runnable calls:** calls to unknown tools or with invalid arguments return an error result at once, without asking the user.
+- **History for interrupted calls:** a tool call without a result (the turn was stopped, failed or interrupted mid-step) gets a synthesized error result in the history, because providers reject a tool call without an output. Messages dropped from the queue by a stop appear in the history after the stopped turn.
+- **Intermediate text:** text that comes with tool calls is journaled as a non-partial `assistant_message` before the `tool_call` events; `lh chat` prints it on stdout as part of the answer and tool activity on stderr.
+- **System prompt:** every model call now carries a short system prompt (assistant role, use `time_now` for dates, the data-block rule).
+
 ## Open Questions
 
 None blocking.

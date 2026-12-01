@@ -53,6 +53,8 @@ pub const API_TOKEN_ENV: &str = "LH_API_TOKEN";
 pub enum ThreadStatus {
     Idle,
     Running,
+    /// A turn is running but waits for the user to resolve a tool approval.
+    WaitingApproval,
 }
 
 impl ThreadStatus {
@@ -60,8 +62,83 @@ impl ThreadStatus {
         match self {
             ThreadStatus::Idle => "idle",
             ThreadStatus::Running => "running",
+            ThreadStatus::WaitingApproval => "waiting_approval",
         }
     }
+
+    pub fn parse(s: &str) -> Option<ThreadStatus> {
+        Some(match s {
+            "idle" => ThreadStatus::Idle,
+            "running" => ThreadStatus::Running,
+            "waiting_approval" => ThreadStatus::WaitingApproval,
+            _ => return None,
+        })
+    }
+}
+
+/// Risk class of a tool (spec: agent-loop). `write` and `external` calls need approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    /// Only reads data; runs without asking.
+    Read,
+    /// Changes the user's data.
+    Write,
+    /// Reaches the outside world (sends, posts, pays).
+    External,
+}
+
+impl Risk {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Risk::Read => "read",
+            Risk::Write => "write",
+            Risk::External => "external",
+        }
+    }
+}
+
+/// The user's answer to an approval request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Allow,
+    Deny,
+    /// Allow this call and later calls of the same tool in this thread.
+    AllowThread,
+}
+
+impl Decision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Decision::Allow => "allow",
+            Decision::Deny => "deny",
+            Decision::AllowThread => "allow_thread",
+        }
+    }
+
+    /// `allow`, `deny`, `allow_thread` (or `allow-thread`).
+    pub fn parse(s: &str) -> Option<Decision> {
+        Some(match s {
+            "allow" => Decision::Allow,
+            "deny" => Decision::Deny,
+            "allow_thread" | "allow-thread" => Decision::AllowThread,
+            _ => return None,
+        })
+    }
+}
+
+/// `POST /v1/threads/{id}/approvals/{call_id}` body.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolveApproval {
+    pub decision: Decision,
+}
+
+/// `POST /v1/threads/{id}/approvals/{call_id}` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalResolved {
+    pub call_id: String,
+    pub decision: Decision,
 }
 
 /// A conversation. Timestamps are RFC 3339 UTC with microseconds.
@@ -152,6 +229,49 @@ pub enum EventKind {
     TurnStopped {
         turn_id: String,
     },
+    /// The model asked for a tool call (arguments as given by the model).
+    ToolCall {
+        turn_id: String,
+        call_id: String,
+        tool: String,
+        args: serde_json::Value,
+    },
+    /// The result of a tool call as stored for the model (at most 32 KiB of `content`).
+    ToolResult {
+        turn_id: String,
+        call_id: String,
+        tool: String,
+        content: String,
+        #[serde(default)]
+        is_error: bool,
+        #[serde(default)]
+        duration_ms: u64,
+        /// The output comes from outside the user and is passed to the model as data.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        untrusted: bool,
+        /// Size in bytes of the original output when `content` was truncated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        original_bytes: Option<u64>,
+    },
+    /// A `write`/`external` call waits for the user.
+    ApprovalRequested {
+        turn_id: String,
+        call_id: String,
+        tool: String,
+        args: serde_json::Value,
+        risk: Risk,
+    },
+    ApprovalResolved {
+        turn_id: String,
+        call_id: String,
+        tool: String,
+        decision: Decision,
+    },
+    /// The `user_message` with seq `user_seq` was delivered into this running turn.
+    SteerApplied {
+        turn_id: String,
+        user_seq: u64,
+    },
 }
 
 impl EventKind {
@@ -164,6 +284,11 @@ impl EventKind {
             EventKind::TurnFinished { .. } => "turn_finished",
             EventKind::TurnFailed { .. } => "turn_failed",
             EventKind::TurnStopped { .. } => "turn_stopped",
+            EventKind::ToolCall { .. } => "tool_call",
+            EventKind::ToolResult { .. } => "tool_result",
+            EventKind::ApprovalRequested { .. } => "approval_requested",
+            EventKind::ApprovalResolved { .. } => "approval_resolved",
+            EventKind::SteerApplied { .. } => "steer_applied",
         }
     }
 
@@ -175,7 +300,12 @@ impl EventKind {
             | EventKind::AssistantMessage { turn_id, .. }
             | EventKind::TurnFinished { turn_id, .. }
             | EventKind::TurnFailed { turn_id, .. }
-            | EventKind::TurnStopped { turn_id } => Some(turn_id),
+            | EventKind::TurnStopped { turn_id }
+            | EventKind::ToolCall { turn_id, .. }
+            | EventKind::ToolResult { turn_id, .. }
+            | EventKind::ApprovalRequested { turn_id, .. }
+            | EventKind::ApprovalResolved { turn_id, .. }
+            | EventKind::SteerApplied { turn_id, .. } => Some(turn_id),
         }
     }
 }
@@ -260,6 +390,33 @@ mod tests {
         assert_eq!(v["seq"], 3);
         assert_eq!(v["partial"], true);
         assert_eq!(serde_json::from_value::<ThreadEvent>(v).unwrap(), e);
+    }
+
+    #[test]
+    fn tool_event_wire_shape() {
+        let k = EventKind::ToolResult {
+            turn_id: "t".into(),
+            call_id: "c".into(),
+            tool: "time_now".into(),
+            content: "{}".into(),
+            is_error: false,
+            duration_ms: 3,
+            untrusted: false,
+            original_bytes: None,
+        };
+        let v = serde_json::to_value(&k).unwrap();
+        assert_eq!(v["type"], "tool_result");
+        assert!(v.get("untrusted").is_none() && v.get("original_bytes").is_none());
+        assert_eq!(serde_json::from_value::<EventKind>(v).unwrap(), k);
+        assert_eq!(
+            serde_json::to_value(Decision::AllowThread).unwrap(),
+            "allow_thread"
+        );
+        assert_eq!(Decision::parse("allow-thread"), Some(Decision::AllowThread));
+        assert_eq!(
+            ThreadStatus::parse(ThreadStatus::WaitingApproval.as_str()),
+            Some(ThreadStatus::WaitingApproval)
+        );
     }
 
     #[test]

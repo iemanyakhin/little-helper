@@ -1,17 +1,21 @@
-//! Turns: one runner task per thread with a queue, stop, live fan-out (spec: threads; design §4, §5, §8).
+//! Turns: one runner task per thread driving the agent loop, with steering, approvals, stop and
+//! live fan-out (specs: threads, agent-loop; add-threads design §4, §5, §8; add-agent-loop
+//! design §3–§8).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
-use lh_models::{ChatRequest, Event, Message, Part};
-use lh_proto::{EventKind, Thread, ThreadEvent, ThreadStatus, TokenUsage};
-use tokio::sync::{broadcast, mpsc};
+use lh_models::{ChatRequest, Event, Message, Part, Role, ToolCall};
+use lh_proto::{Decision, EventKind, Risk, Thread, ThreadEvent, ThreadStatus, TokenUsage};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::settings::Settings;
+use crate::settings::{AgentLimits, Settings};
 use crate::store::{Store, StoreError};
+use crate::tools::{self, Outcome, Registry, ToolCtx};
 
 /// The model side of a turn: one streamed chat call. `lh_models::Client` in production, a
 /// scripted fake in tests.
@@ -24,6 +28,17 @@ impl ModelClient for lh_models::Client {
         lh_models::Client::stream(self, req)
     }
 }
+
+/// System prompt of every model call.
+pub fn system_prompt() -> String {
+    format!(
+        "You are Little Helper, the user's personal assistant. Use the available tools when they help; never guess the current date or time, call time_now instead. {}",
+        tools::DATA_BLOCK_RULE
+    )
+}
+
+/// Result the model receives for a call the user denied.
+pub const DENIED: &str = "denied by the user";
 
 /// Live item for stream subscribers: committed events and ephemeral text deltas.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +53,8 @@ const LIVE_CAPACITY: usize = 256;
 #[derive(Debug)]
 pub enum ThreadsError {
     NotFound(String),
+    /// No pending approval with this call id.
+    ApprovalNotFound(String),
     InvalidRequest(String),
     Internal(String),
 }
@@ -55,6 +72,9 @@ impl std::fmt::Display for ThreadsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ThreadsError::NotFound(id) => write!(f, "thread {id} not found"),
+            ThreadsError::ApprovalNotFound(id) => {
+                write!(f, "no pending approval for call {id} in this thread")
+            }
             ThreadsError::InvalidRequest(m) | ThreadsError::Internal(m) => f.write_str(m),
         }
     }
@@ -62,7 +82,8 @@ impl std::fmt::Display for ThreadsError {
 
 pub type Result<T, E = ThreadsError> = std::result::Result<T, E>;
 
-struct Run {
+/// A posted message waiting to start a turn or to be steered into the running one.
+struct Post {
     user_seq: u64,
     model: String,
     epoch: u64,
@@ -70,18 +91,20 @@ struct Run {
 
 #[derive(Default)]
 struct Control {
-    /// Bumped by every stop; queued runs from an older epoch are dropped.
+    /// Bumped by every stop; queued posts from an older epoch are dropped.
     epoch: u64,
     current: Option<CancellationToken>,
 }
 
-/// Per-thread runtime: queue, live channel, stop control.
+/// Per-thread runtime: queue, live channel, stop control, pending approvals.
 pub struct Runner {
-    tx: mpsc::UnboundedSender<Run>,
+    tx: mpsc::UnboundedSender<Post>,
     live: broadcast::Sender<Live>,
     control: Mutex<Control>,
     /// Serializes append + broadcast so subscribers see committed events in seq order.
     append_lock: tokio::sync::Mutex<()>,
+    /// Pending approvals by call id (design §4).
+    approvals: Mutex<HashMap<String, oneshot::Sender<Decision>>>,
 }
 
 impl Runner {
@@ -93,15 +116,22 @@ impl Runner {
 pub struct Threads {
     store: Store,
     models: Arc<dyn ModelClient>,
+    tools: Arc<Registry>,
     settings: Settings,
     runners: Mutex<HashMap<String, Arc<Runner>>>,
 }
 
 impl Threads {
-    pub fn new(store: Store, models: Arc<dyn ModelClient>, settings: Settings) -> Arc<Threads> {
+    pub fn new(
+        store: Store,
+        models: Arc<dyn ModelClient>,
+        tools: Arc<Registry>,
+        settings: Settings,
+    ) -> Arc<Threads> {
         Arc::new(Threads {
             store,
             models,
+            tools,
             settings,
             runners: Mutex::new(HashMap::new()),
         })
@@ -124,6 +154,7 @@ impl Threads {
             live,
             control: Mutex::new(Control::default()),
             append_lock: tokio::sync::Mutex::new(()),
+            approvals: Mutex::new(HashMap::new()),
         });
         map.insert(thread_id.to_string(), r.clone());
         tokio::spawn(run_loop(self.clone(), thread_id.to_string(), r.clone(), rx));
@@ -168,7 +199,8 @@ impl Threads {
         Ok(ev)
     }
 
-    /// Append a `user_message` and queue a turn. Returns the message's seq.
+    /// Append a `user_message` and hand it to the runner: it starts a turn, or is steered into
+    /// the running one before its next model call. Returns the message's seq.
     pub async fn post(
         self: &Arc<Self>,
         thread_id: &str,
@@ -195,7 +227,7 @@ impl Threads {
         let ev = self
             .append(&runner, thread_id, EventKind::UserMessage { text })
             .await?;
-        let _ = runner.tx.send(Run {
+        let _ = runner.tx.send(Post {
             user_seq: ev.seq,
             model,
             epoch,
@@ -203,7 +235,7 @@ impl Threads {
         Ok(ev.seq)
     }
 
-    /// Cancel the running turn and drop queued ones. Returns whether a turn was running.
+    /// Cancel the running turn and drop queued messages. Returns whether a turn was running.
     pub async fn stop(self: &Arc<Self>, thread_id: &str) -> Result<bool> {
         self.get(thread_id).await?;
         let runner = self.runner(thread_id);
@@ -218,6 +250,25 @@ impl Threads {
         })
     }
 
+    /// Resolve a pending approval; the runner journals `approval_resolved` and resumes.
+    pub async fn approve(
+        self: &Arc<Self>,
+        thread_id: &str,
+        call_id: &str,
+        decision: Decision,
+    ) -> Result<()> {
+        self.get(thread_id).await?;
+        let runner = self.runner(thread_id);
+        let tx = runner
+            .approvals
+            .lock()
+            .expect("approvals")
+            .remove(call_id)
+            .ok_or_else(|| ThreadsError::ApprovalNotFound(call_id.to_string()))?;
+        tx.send(decision)
+            .map_err(|_| ThreadsError::ApprovalNotFound(call_id.to_string()))
+    }
+
     async fn set_status(&self, thread_id: &str, s: ThreadStatus) -> Result<()> {
         let id = thread_id.to_string();
         Ok(self.store.call(move |db| db.set_status(&id, s)).await?)
@@ -228,197 +279,675 @@ async fn run_loop(
     threads: Arc<Threads>,
     thread_id: String,
     runner: Arc<Runner>,
-    mut rx: mpsc::UnboundedReceiver<Run>,
+    mut rx: mpsc::UnboundedReceiver<Post>,
 ) {
-    while let Some(run) = rx.recv().await {
+    while let Some(post) = rx.recv().await {
         let token = {
             let mut c = runner.control.lock().expect("control");
-            if run.epoch != c.epoch {
+            if post.epoch != c.epoch {
                 continue; // queued before a stop
             }
             let t = CancellationToken::new();
             c.current = Some(t.clone());
             t
         };
-        if let Err(e) = run_turn(&threads, &thread_id, &runner, &run, &token).await {
+        let mut turn = Turn {
+            threads: &threads,
+            thread_id: &thread_id,
+            runner: &runner,
+            token: &token,
+            turn_id: uuid::Uuid::now_v7().to_string(),
+            clock: ActiveClock::start(),
+            untrusted_seen: false,
+        };
+        if let Err(e) = turn.run(&post, &mut rx).await {
             tracing::error!(thread = %thread_id, "turn failed internally: {e}");
         }
         runner.control.lock().expect("control").current = None;
+        runner.approvals.lock().expect("approvals").clear();
         if let Err(e) = threads.set_status(&thread_id, ThreadStatus::Idle).await {
             tracing::error!(thread = %thread_id, "cannot set thread idle: {e}");
         }
     }
 }
 
-/// Conversation history for the turn answering `user_seq`: every user message up to it, each
-/// followed by the assistant message of the turn that answered it (design §8).
-pub fn history(events: &[ThreadEvent], user_seq: u64) -> Vec<Message> {
-    let mut answer_turn: HashMap<&str, u64> = HashMap::new();
-    let mut answers: BTreeMap<u64, &str> = BTreeMap::new();
+/// How a turn ended.
+enum End {
+    Done(String),
+    Failed(String, String),
+    Stopped,
+}
+
+fn limit(name: &str, detail: String) -> End {
+    End::Failed(
+        "limit".into(),
+        format!("{name}: {detail} (set agent.{name} in settings.yaml)"),
+    )
+}
+
+/// Turn wall time that does not count approval waits (design §8).
+struct ActiveClock {
+    spent: Duration,
+    since: Option<Instant>,
+}
+
+impl ActiveClock {
+    fn start() -> ActiveClock {
+        ActiveClock {
+            spent: Duration::ZERO,
+            since: Some(Instant::now()),
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.spent + self.since.map_or(Duration::ZERO, |s| s.elapsed())
+    }
+
+    fn pause(&mut self) {
+        if let Some(s) = self.since.take() {
+            self.spent += s.elapsed();
+        }
+    }
+
+    fn resume(&mut self) {
+        self.since.get_or_insert_with(Instant::now);
+    }
+}
+
+fn add_usage(total: &mut TokenUsage, u: TokenUsage) {
+    let add = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+    };
+    total.input_tokens = add(total.input_tokens, u.input_tokens);
+    total.output_tokens = add(total.output_tokens, u.output_tokens);
+}
+
+/// One model call's result.
+struct Step {
+    text: String,
+    calls: Vec<ToolCall>,
+    usage: TokenUsage,
+    end: StepEnd,
+}
+
+enum StepEnd {
+    Done(String),
+    Failed(String, String),
+    Stopped,
+    TimedOut,
+}
+
+/// Why tool execution ended the turn early.
+enum Abort {
+    End(End),
+    Err(ThreadsError),
+}
+
+impl From<ThreadsError> for Abort {
+    fn from(e: ThreadsError) -> Self {
+        Abort::Err(e)
+    }
+}
+
+struct Turn<'a> {
+    threads: &'a Arc<Threads>,
+    thread_id: &'a str,
+    runner: &'a Runner,
+    token: &'a CancellationToken,
+    turn_id: String,
+    clock: ActiveClock,
+    /// An untrusted tool result was added in this turn (design §6).
+    untrusted_seen: bool,
+}
+
+impl Turn<'_> {
+    async fn append(&self, kind: EventKind) -> Result<ThreadEvent> {
+        self.threads.append(self.runner, self.thread_id, kind).await
+    }
+
+    fn remaining(&self, limits: &AgentLimits) -> Duration {
+        Duration::from_secs(limits.max_turn_seconds).saturating_sub(self.clock.elapsed())
+    }
+
+    async fn run(&mut self, post: &Post, rx: &mut mpsc::UnboundedReceiver<Post>) -> Result<()> {
+        {
+            let (tid, id, model, seq) = (
+                self.turn_id.clone(),
+                self.thread_id.to_string(),
+                post.model.clone(),
+                post.user_seq,
+            );
+            self.threads
+                .store
+                .call(move |db| {
+                    db.insert_turn(&tid, &id, &model, seq)?;
+                    db.set_status(&id, ThreadStatus::Running)
+                })
+                .await?;
+        }
+        self.append(EventKind::TurnStarted {
+            turn_id: self.turn_id.clone(),
+            model: post.model.clone(),
+            user_seq: post.user_seq,
+        })
+        .await?;
+        let limits = self.threads.settings.current().agent;
+        let mut usage = TokenUsage::default();
+        let mut steps: u32 = 0;
+        let end = loop {
+            if steps >= limits.max_steps {
+                break limit(
+                    "max_steps",
+                    format!(
+                        "the turn made {steps} model calls (limit {})",
+                        limits.max_steps
+                    ),
+                );
+            }
+            let used = usage.input_tokens.unwrap_or(0) + usage.output_tokens.unwrap_or(0);
+            if used > limits.max_turn_tokens {
+                break limit(
+                    "max_turn_tokens",
+                    format!(
+                        "the turn used {used} tokens (limit {})",
+                        limits.max_turn_tokens
+                    ),
+                );
+            }
+            if steps > 0 {
+                self.steer(rx).await?;
+            }
+            steps += 1;
+            let step = self.model_step(&post.model, &limits).await?;
+            add_usage(&mut usage, step.usage);
+            let reason = match step.end {
+                StepEnd::Done(r) => r,
+                other => {
+                    if !step.text.is_empty() {
+                        self.append(EventKind::AssistantMessage {
+                            turn_id: self.turn_id.clone(),
+                            text: step.text,
+                            partial: true,
+                        })
+                        .await?;
+                    }
+                    break match other {
+                        StepEnd::Failed(c, m) => End::Failed(c, m),
+                        StepEnd::Stopped => End::Stopped,
+                        _ => self.time_limit(&limits),
+                    };
+                }
+            };
+            if step.calls.is_empty() {
+                self.append(EventKind::AssistantMessage {
+                    turn_id: self.turn_id.clone(),
+                    text: step.text,
+                    partial: false,
+                })
+                .await?;
+                break End::Done(reason);
+            }
+            if !step.text.is_empty() {
+                self.append(EventKind::AssistantMessage {
+                    turn_id: self.turn_id.clone(),
+                    text: step.text,
+                    partial: false,
+                })
+                .await?;
+            }
+            for c in &step.calls {
+                self.append(EventKind::ToolCall {
+                    turn_id: self.turn_id.clone(),
+                    call_id: c.id.clone(),
+                    tool: c.name.clone(),
+                    args: c.args.clone(),
+                })
+                .await?;
+            }
+            match self.run_tools(&step.calls, &limits).await {
+                Ok(()) => {}
+                Err(Abort::End(e)) => break e,
+                Err(Abort::Err(e)) => return Err(e),
+            }
+        };
+        let turn_id = self.turn_id.clone();
+        let (kind, status) = match end {
+            End::Done(stop_reason) => (
+                EventKind::TurnFinished {
+                    turn_id: turn_id.clone(),
+                    stop_reason,
+                    usage,
+                },
+                "finished",
+            ),
+            End::Failed(class, message) => (
+                EventKind::TurnFailed {
+                    turn_id: turn_id.clone(),
+                    class,
+                    message,
+                },
+                "failed",
+            ),
+            End::Stopped => (
+                EventKind::TurnStopped {
+                    turn_id: turn_id.clone(),
+                },
+                "stopped",
+            ),
+        };
+        self.append(kind).await?;
+        self.threads
+            .store
+            .call(move |db| db.finish_turn(&turn_id, status))
+            .await?;
+        Ok(())
+    }
+
+    fn time_limit(&self, limits: &AgentLimits) -> End {
+        limit(
+            "max_turn_seconds",
+            format!(
+                "the turn ran longer than {} s, not counting approval waits",
+                limits.max_turn_seconds
+            ),
+        )
+    }
+
+    /// Deliver messages posted while the turn ran (design §7).
+    async fn steer(&self, rx: &mut mpsc::UnboundedReceiver<Post>) -> Result<()> {
+        let epoch = self.runner.control.lock().expect("control").epoch;
+        while let Ok(p) = rx.try_recv() {
+            if p.epoch != epoch {
+                continue;
+            }
+            self.append(EventKind::SteerApplied {
+                turn_id: self.turn_id.clone(),
+                user_seq: p.user_seq,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// One streamed model call with the history rebuilt from the journal (design §3).
+    async fn model_step(&self, model: &str, limits: &AgentLimits) -> Result<Step> {
+        let events = self.threads.events_after(self.thread_id, 0).await?;
+        let req = ChatRequest {
+            model: model.to_string(),
+            system: Some(system_prompt()),
+            messages: history(&events),
+            tools: self.threads.tools.specs(),
+            ..ChatRequest::default()
+        };
+        let mut stream = self.threads.models.stream(req);
+        let deadline = tokio::time::sleep(self.remaining(limits));
+        tokio::pin!(deadline);
+        let mut step = Step {
+            text: String::new(),
+            calls: Vec::new(),
+            usage: TokenUsage::default(),
+            end: StepEnd::Stopped,
+        };
+        step.end = loop {
+            let ev = tokio::select! {
+                biased;
+                _ = self.token.cancelled() => break StepEnd::Stopped,
+                _ = &mut deadline => break StepEnd::TimedOut,
+                ev = stream.next() => ev,
+            };
+            match ev {
+                Some(Event::TextDelta(t)) => {
+                    step.text.push_str(&t);
+                    let _ = self.runner.live.send(Live::Delta {
+                        turn_id: self.turn_id.clone(),
+                        text: t,
+                    });
+                }
+                Some(Event::ToolCall(c)) => step.calls.push(c),
+                Some(Event::Usage(u)) => {
+                    step.usage = TokenUsage {
+                        input_tokens: u.input_tokens,
+                        output_tokens: u.output_tokens,
+                    }
+                }
+                Some(Event::Done(r)) => break StepEnd::Done(r.as_str().to_string()),
+                Some(Event::Error(e)) => {
+                    break StepEnd::Failed(e.kind.as_str().to_string(), e.message);
+                }
+                None => {
+                    break StepEnd::Failed(
+                        "server".into(),
+                        "model stream ended without a result".into(),
+                    );
+                }
+            }
+        };
+        drop(stream); // cancels the HTTP request when stopped
+        Ok(step)
+    }
+
+    fn ctx(&self, call: &ToolCall) -> ToolCtx {
+        ToolCtx {
+            thread_id: self.thread_id.to_string(),
+            turn_id: self.turn_id.clone(),
+            call_id: call.id.clone(),
+        }
+    }
+
+    async fn record(&mut self, call: &ToolCall, o: Outcome) -> Result<()> {
+        if o.untrusted {
+            self.untrusted_seen = true;
+        }
+        self.append(EventKind::ToolResult {
+            turn_id: self.turn_id.clone(),
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            content: o.content,
+            is_error: o.is_error,
+            duration_ms: o.duration.as_millis() as u64,
+            untrusted: o.untrusted,
+            original_bytes: o.original_bytes,
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Execute one model answer's tool calls: all-`read` batches concurrently, anything else
+    /// one at a time with approvals. Results are journaled in call order.
+    async fn run_tools(
+        &mut self,
+        calls: &[ToolCall],
+        limits: &AgentLimits,
+    ) -> std::result::Result<(), Abort> {
+        let reg = self.threads.tools.clone();
+        if calls.iter().all(|c| reg.risk(&c.name) == Risk::Read) {
+            let ctxs: Vec<ToolCtx> = calls.iter().map(|c| self.ctx(c)).collect();
+            let all = futures::future::join_all(
+                calls
+                    .iter()
+                    .zip(&ctxs)
+                    .map(|(c, ctx)| reg.execute(&c.name, c.args.clone(), ctx)),
+            );
+            let outcomes = tokio::select! {
+                biased;
+                _ = self.token.cancelled() => return Err(Abort::End(End::Stopped)),
+                _ = tokio::time::sleep(self.remaining(limits)) => {
+                    return Err(Abort::End(self.time_limit(limits)));
+                }
+                o = all => o,
+            };
+            for (c, o) in calls.iter().zip(outcomes) {
+                self.record(c, o).await?;
+            }
+            return Ok(());
+        }
+        for c in calls {
+            let risk = reg.risk(&c.name);
+            // Unknown tools and invalid arguments never reach the user: they fail at once.
+            let valid = reg.check(&c.name, &c.args).is_ok();
+            if valid && risk != Risk::Read && self.needs_approval(&c.name, risk).await? {
+                match self.wait_approval(c, risk).await? {
+                    Some(Decision::Deny) => {
+                        self.record(
+                            c,
+                            Outcome {
+                                content: DENIED.into(),
+                                is_error: true,
+                                original_bytes: None,
+                                untrusted: false,
+                                duration: Duration::ZERO,
+                            },
+                        )
+                        .await?;
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => return Err(Abort::End(End::Stopped)),
+                }
+            }
+            let ctx = self.ctx(c);
+            let o = tokio::select! {
+                biased;
+                _ = self.token.cancelled() => return Err(Abort::End(End::Stopped)),
+                _ = tokio::time::sleep(self.remaining(limits)) => {
+                    return Err(Abort::End(self.time_limit(limits)));
+                }
+                o = reg.execute(&c.name, c.args.clone(), &ctx) => o,
+            };
+            self.record(c, o).await?;
+        }
+        Ok(())
+    }
+
+    /// `write`/`external` calls ask unless `allow_thread` was given for the tool; `external`
+    /// calls after untrusted content in this turn always ask (design §5, §6).
+    async fn needs_approval(&self, tool: &str, risk: Risk) -> Result<bool> {
+        if risk == Risk::External && self.untrusted_seen {
+            return Ok(true);
+        }
+        let events = self.threads.events_after(self.thread_id, 0).await?;
+        Ok(!thread_grants(&events).contains(tool))
+    }
+
+    /// Journal the request, wait for the user or a stop; `None` when stopped.
+    async fn wait_approval(&mut self, c: &ToolCall, risk: Risk) -> Result<Option<Decision>> {
+        let (tx, rx) = oneshot::channel();
+        // register before the request is visible, so an immediate answer finds it
+        self.runner
+            .approvals
+            .lock()
+            .expect("approvals")
+            .insert(c.id.clone(), tx);
+        self.append(EventKind::ApprovalRequested {
+            turn_id: self.turn_id.clone(),
+            call_id: c.id.clone(),
+            tool: c.name.clone(),
+            args: c.args.clone(),
+            risk,
+        })
+        .await?;
+        self.threads
+            .set_status(self.thread_id, ThreadStatus::WaitingApproval)
+            .await?;
+        self.clock.pause();
+        let got = tokio::select! {
+            biased;
+            _ = self.token.cancelled() => None,
+            d = rx => d.ok(),
+        };
+        self.clock.resume();
+        self.runner
+            .approvals
+            .lock()
+            .expect("approvals")
+            .remove(&c.id);
+        self.append(EventKind::ApprovalResolved {
+            turn_id: self.turn_id.clone(),
+            call_id: c.id.clone(),
+            tool: c.name.clone(),
+            decision: got.unwrap_or(Decision::Deny),
+        })
+        .await?;
+        if got.is_none() {
+            return Ok(None);
+        }
+        self.threads
+            .set_status(self.thread_id, ThreadStatus::Running)
+            .await?;
+        Ok(got)
+    }
+}
+
+/// Tools allowed for the whole thread, rebuilt from the journal (design §5).
+pub fn thread_grants(events: &[ThreadEvent]) -> HashSet<&str> {
+    events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::ApprovalResolved {
+                tool,
+                decision: Decision::AllowThread,
+                ..
+            } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Result given to the model for a call whose turn ended before it produced one.
+pub const NO_RESULT: &str = "the turn ended before this tool call produced a result";
+
+/// Builds the model history: assistant steps (text and tool calls), tool results, users.
+#[derive(Default)]
+struct HistoryBuilder {
+    out: Vec<Message>,
+    asst: Vec<Part>,
+    /// Call ids of the open assistant step, in order.
+    calls: Vec<String>,
+    results: HashMap<String, Part>,
+}
+
+impl HistoryBuilder {
+    /// Close the current assistant step: the assistant message, then one tool message with a
+    /// result for every call (synthesized when missing), in call order.
+    fn flush(&mut self) {
+        if !self.asst.is_empty() {
+            self.out
+                .push(Message::assistant(std::mem::take(&mut self.asst)));
+        }
+        if !self.calls.is_empty() {
+            let parts = self
+                .calls
+                .drain(..)
+                .map(|id| {
+                    self.results
+                        .remove(&id)
+                        .unwrap_or_else(|| Part::ToolResult {
+                            call_id: id,
+                            content: NO_RESULT.into(),
+                            is_error: true,
+                        })
+                })
+                .collect();
+            self.out.push(Message {
+                role: Role::Tool,
+                parts,
+            });
+        }
+        self.results.clear();
+    }
+
+    fn user(&mut self, text: &str) {
+        self.flush();
+        self.out.push(Message::user(text));
+    }
+
+    /// Whether the current step already has results (so new assistant output is a new step).
+    fn step_done(&self) -> bool {
+        !self.results.is_empty()
+    }
+}
+
+/// Conversation history from the journal (design §3): user messages where their turn started
+/// or where they were steered in, assistant text and tool calls of every step, tool results
+/// (truncation note, untrusted data blocks). Messages left in the queue by a stop come after
+/// the stopped turn; messages posted during a still running turn are left out until steered.
+pub fn history(events: &[ThreadEvent]) -> Vec<Message> {
+    let mut placed: HashSet<u64> = HashSet::new();
+    let mut texts: HashMap<u64, &str> = HashMap::new();
     for e in events {
         match &e.kind {
-            EventKind::TurnStarted {
-                turn_id, user_seq, ..
-            } => {
-                answer_turn.insert(turn_id, *user_seq);
+            EventKind::UserMessage { text } => {
+                texts.insert(e.seq, text);
             }
-            EventKind::AssistantMessage { turn_id, text, .. } => {
-                if let Some(u) = answer_turn.get(turn_id.as_str()) {
-                    answers.insert(*u, text);
-                }
+            EventKind::TurnStarted { user_seq, .. } | EventKind::SteerApplied { user_seq, .. } => {
+                placed.insert(*user_seq);
             }
             _ => {}
         }
     }
-    let mut out = Vec::new();
+    let mut b = HistoryBuilder::default();
+    let mut in_turn = false;
+    let mut deferred: Vec<&str> = Vec::new();
     for e in events {
-        if let EventKind::UserMessage { text } = &e.kind
-            && e.seq <= user_seq
-        {
-            out.push(Message::user(text));
-            if let Some(a) = answers.get(&e.seq)
-                && !a.is_empty()
-            {
-                out.push(Message::assistant(vec![Part::Text(a.to_string())]));
-            }
-        }
-    }
-    out
-}
-
-async fn run_turn(
-    threads: &Arc<Threads>,
-    thread_id: &str,
-    runner: &Runner,
-    run: &Run,
-    token: &CancellationToken,
-) -> Result<()> {
-    let turn_id = uuid::Uuid::now_v7().to_string();
-    {
-        let (tid, id, model, seq) = (
-            turn_id.clone(),
-            thread_id.to_string(),
-            run.model.clone(),
-            run.user_seq,
-        );
-        threads
-            .store
-            .call(move |db| {
-                db.insert_turn(&tid, &id, &model, seq)?;
-                db.set_status(&id, ThreadStatus::Running)
-            })
-            .await?;
-    }
-    threads
-        .append(
-            runner,
-            thread_id,
-            EventKind::TurnStarted {
-                turn_id: turn_id.clone(),
-                model: run.model.clone(),
-                user_seq: run.user_seq,
-            },
-        )
-        .await?;
-    let events = threads.events_after(thread_id, 0).await?;
-    let req = ChatRequest {
-        model: run.model.clone(),
-        messages: history(&events, run.user_seq),
-        ..ChatRequest::default()
-    };
-
-    let mut stream = threads.models.stream(req);
-    let mut text = String::new();
-    let mut usage = TokenUsage::default();
-    enum End {
-        Done(String),
-        Failed(String, String),
-        Stopped,
-    }
-    let end = loop {
-        let ev = tokio::select! {
-            biased;
-            _ = token.cancelled() => break End::Stopped,
-            ev = stream.next() => ev,
-        };
-        match ev {
-            Some(Event::TextDelta(t)) => {
-                text.push_str(&t);
-                let _ = runner.live.send(Live::Delta {
-                    turn_id: turn_id.clone(),
-                    text: t,
-                });
-            }
-            Some(Event::ToolCall(c)) => {
-                tracing::warn!(tool = %c.name, "tool call ignored (no tools until add-agent-loop)")
-            }
-            Some(Event::Usage(u)) => {
-                usage = TokenUsage {
-                    input_tokens: u.input_tokens,
-                    output_tokens: u.output_tokens,
+        match &e.kind {
+            EventKind::UserMessage { text } => {
+                if placed.contains(&e.seq) {
+                } else if in_turn {
+                    deferred.push(text);
+                } else {
+                    b.user(text);
                 }
             }
-            Some(Event::Done(r)) => break End::Done(r.as_str().to_string()),
-            Some(Event::Error(e)) => break End::Failed(e.kind.as_str().to_string(), e.message),
-            None => {
-                break End::Failed(
-                    "server".into(),
-                    "model stream ended without a result".into(),
+            EventKind::TurnStarted { user_seq, .. } => {
+                in_turn = true;
+                b.user(texts.get(user_seq).copied().unwrap_or_default());
+            }
+            EventKind::SteerApplied { user_seq, .. } => {
+                b.user(texts.get(user_seq).copied().unwrap_or_default());
+            }
+            EventKind::AssistantMessage { text, .. } => {
+                if b.step_done() {
+                    b.flush();
+                }
+                if !text.is_empty() {
+                    b.asst.push(Part::Text(text.clone()));
+                }
+            }
+            EventKind::ToolCall {
+                call_id,
+                tool,
+                args,
+                ..
+            } => {
+                if b.step_done() {
+                    b.flush();
+                }
+                b.asst.push(Part::ToolCall(ToolCall {
+                    id: call_id.clone(),
+                    name: tool.clone(),
+                    args: args.clone(),
+                }));
+                b.calls.push(call_id.clone());
+            }
+            EventKind::ToolResult {
+                call_id,
+                tool,
+                content,
+                is_error,
+                untrusted,
+                original_bytes,
+                ..
+            } => {
+                b.results.insert(
+                    call_id.clone(),
+                    Part::ToolResult {
+                        call_id: call_id.clone(),
+                        content: tools::for_model(tool, content, *original_bytes, *untrusted),
+                        is_error: *is_error,
+                    },
                 );
             }
+            EventKind::TurnFinished { .. }
+            | EventKind::TurnFailed { .. }
+            | EventKind::TurnStopped { .. } => {
+                b.flush();
+                in_turn = false;
+                for t in deferred.drain(..) {
+                    b.user(t);
+                }
+            }
+            EventKind::ApprovalRequested { .. } | EventKind::ApprovalResolved { .. } => {}
         }
-    };
-    drop(stream); // cancels the HTTP request when stopped
-
-    let partial = !matches!(end, End::Done(_));
-    if !text.is_empty() || !partial {
-        threads
-            .append(
-                runner,
-                thread_id,
-                EventKind::AssistantMessage {
-                    turn_id: turn_id.clone(),
-                    text,
-                    partial,
-                },
-            )
-            .await?;
     }
-    let (kind, status) = match end {
-        End::Done(stop_reason) => (
-            EventKind::TurnFinished {
-                turn_id: turn_id.clone(),
-                stop_reason,
-                usage,
-            },
-            "finished",
-        ),
-        End::Failed(class, message) => (
-            EventKind::TurnFailed {
-                turn_id: turn_id.clone(),
-                class,
-                message,
-            },
-            "failed",
-        ),
-        End::Stopped => (
-            EventKind::TurnStopped {
-                turn_id: turn_id.clone(),
-            },
-            "stopped",
-        ),
-    };
-    threads.append(runner, thread_id, kind).await?;
-    threads
-        .store
-        .call(move |db| db.finish_turn(&turn_id, status))
-        .await?;
-    Ok(())
+    b.flush();
+    b.out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn ev(seq: u64, kind: EventKind) -> ThreadEvent {
         ThreadEvent {
@@ -428,39 +957,143 @@ mod tests {
         }
     }
 
+    fn started(t: &str, user_seq: u64) -> EventKind {
+        EventKind::TurnStarted {
+            turn_id: t.into(),
+            model: "m".into(),
+            user_seq,
+        }
+    }
+
+    fn answer(t: &str, text: &str) -> EventKind {
+        EventKind::AssistantMessage {
+            turn_id: t.into(),
+            text: text.into(),
+            partial: false,
+        }
+    }
+
+    fn finished(t: &str) -> EventKind {
+        EventKind::TurnFinished {
+            turn_id: t.into(),
+            stop_reason: "end_turn".into(),
+            usage: TokenUsage::default(),
+        }
+    }
+
+    fn user(text: &str) -> EventKind {
+        EventKind::UserMessage { text: text.into() }
+    }
+
+    fn shape(h: &[Message]) -> Vec<String> {
+        h.iter()
+            .map(|m| {
+                let parts: Vec<String> = m
+                    .parts
+                    .iter()
+                    .map(|p| match p {
+                        Part::Text(t) => t.clone(),
+                        Part::ToolCall(c) => format!("call:{}", c.id),
+                        Part::ToolResult { call_id, .. } => format!("result:{call_id}"),
+                    })
+                    .collect();
+                format!("{:?}:{}", m.role, parts.join(","))
+            })
+            .collect()
+    }
+
     #[test]
     fn history_pairs_answers_with_their_question() {
-        // m1, turn1 started, m2 (queued), answer1, finished1, turn2 started → for turn 2
+        // q1, turn1 started, q2 (posted during the final answer), answer1, finished1,
+        // turn2 started for q2, q3 posted while turn 2 runs (not yet steered)
         let events = vec![
-            ev(1, EventKind::UserMessage { text: "q1".into() }),
-            ev(
-                2,
-                EventKind::TurnStarted {
-                    turn_id: "t1".into(),
-                    model: "m".into(),
-                    user_seq: 1,
-                },
-            ),
-            ev(3, EventKind::UserMessage { text: "q2".into() }),
-            ev(
-                4,
-                EventKind::AssistantMessage {
-                    turn_id: "t1".into(),
-                    text: "a1".into(),
-                    partial: false,
-                },
-            ),
-            ev(5, EventKind::UserMessage { text: "q3".into() }),
+            ev(1, user("q1")),
+            ev(2, started("t1", 1)),
+            ev(3, user("q2")),
+            ev(4, answer("t1", "a1")),
+            ev(5, finished("t1")),
+            ev(6, started("t2", 3)),
+            ev(7, user("q3")),
         ];
-        let h = history(&events, 3);
-        let texts: Vec<_> = h
-            .iter()
-            .map(|m| match &m.parts[0] {
-                Part::Text(t) => (m.role, t.as_str()),
-                _ => unreachable!(),
-            })
-            .collect();
-        use lh_models::Role::*;
-        assert_eq!(texts, [(User, "q1"), (Assistant, "a1"), (User, "q2")]);
+        assert_eq!(
+            shape(&history(&events)),
+            ["User:q1", "Assistant:a1", "User:q2"]
+        );
+    }
+
+    #[test]
+    fn history_with_tools_and_steering() {
+        let call = |id: &str| EventKind::ToolCall {
+            turn_id: "t".into(),
+            call_id: id.into(),
+            tool: "time_now".into(),
+            args: json!({}),
+        };
+        let result = |id: &str| EventKind::ToolResult {
+            turn_id: "t".into(),
+            call_id: id.into(),
+            tool: "time_now".into(),
+            content: "r".into(),
+            is_error: false,
+            duration_ms: 1,
+            untrusted: false,
+            original_bytes: None,
+        };
+        let events = vec![
+            ev(1, user("q")),
+            ev(2, started("t", 1)),
+            ev(3, answer("t", "let me check")),
+            ev(4, call("c1")),
+            ev(5, call("c2")),
+            ev(6, user("use UTC")),
+            ev(7, result("c1")),
+            ev(8, result("c2")),
+            ev(
+                9,
+                EventKind::SteerApplied {
+                    turn_id: "t".into(),
+                    user_seq: 6,
+                },
+            ),
+            ev(10, call("c3")),
+            ev(
+                11,
+                EventKind::TurnStopped {
+                    turn_id: "t".into(),
+                },
+            ),
+        ];
+        let h = history(&events);
+        assert_eq!(
+            shape(&h),
+            [
+                "User:q",
+                "Assistant:let me check,call:c1,call:c2",
+                "Tool:result:c1,result:c2",
+                "User:use UTC",
+                "Assistant:call:c3",
+                "Tool:result:c3",
+            ]
+        );
+        // the call cut off by the stop gets a synthesized error result
+        assert!(matches!(
+            &h[5].parts[0],
+            Part::ToolResult { content, is_error: true, .. } if content == NO_RESULT
+        ));
+    }
+
+    #[test]
+    fn grants_rebuilt_from_journal() {
+        let events = vec![ev(
+            1,
+            EventKind::ApprovalResolved {
+                turn_id: "t".into(),
+                call_id: "c".into(),
+                tool: "note_write".into(),
+                decision: Decision::AllowThread,
+            },
+        )];
+        assert!(thread_grants(&events).contains("note_write"));
+        assert!(thread_grants(&events[..0]).is_empty());
     }
 }

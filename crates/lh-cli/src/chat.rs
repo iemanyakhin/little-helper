@@ -1,13 +1,14 @@
 //! `lh chat`, `lh threads`, `lh thread show` through the daemon (specs: cli-chat, daemon-auth).
 
-use std::io::Write;
+use std::collections::HashSet;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use futures::StreamExt;
 use lh_proto::{
-    ApiError, EventKind, EventList, MessagePosted, PostMessage, Stopped, TEXT_DELTA, TextDelta,
-    Thread, ThreadEvent, ThreadList,
+    ApiError, ApprovalResolved, Decision, EventKind, EventList, MessagePosted, PostMessage,
+    ResolveApproval, Risk, Stopped, TEXT_DELTA, TextDelta, Thread, ThreadEvent, ThreadList,
 };
 use serde::de::DeserializeOwned;
 
@@ -179,16 +180,12 @@ async fn chat_inner(
     let mut body = Daemon::check(r).await?.bytes_stream();
     let mut parser = lh_models::sse::SseParser::new();
     let mut follow = Follow::new(posted.seq);
+    let interactive = std::io::stdin().is_terminal();
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
     loop {
         let chunk = tokio::select! {
-            _ = &mut ctrl_c => {
-                follow.end_line();
-                let _ = d.post::<Stopped>(&format!("/v1/threads/{id}/stop"), &serde_json::json!({})).await;
-                eprintln!("stopped; continue with: lh chat -t {id} <text>");
-                return Ok(ExitCode::from(INTERRUPTED));
-            }
+            _ = &mut ctrl_c => return Ok(interrupted(d, &id, &mut follow).await),
             c = body.next() => c,
         };
         let chunk = match chunk {
@@ -196,20 +193,126 @@ async fn chat_inner(
             Some(Err(e)) => return Err(Failure::Other(format!("stream broken: {e}"))),
             None => return Err(Failure::Other("the daemon closed the stream".into())),
         };
+        let mut asks = Vec::new();
         for ev in parser.feed(&chunk) {
-            if let Some(code) = follow.on(&ev.event, &ev.data) {
-                return Ok(code);
+            match follow.on(&ev.event, &ev.data) {
+                Action::Continue => {}
+                Action::Exit(code) => return Ok(code),
+                Action::Ask(a) => asks.push(a),
+            }
+        }
+        // skip requests already answered elsewhere (seen later in the same batch)
+        asks.retain(|a| !follow.resolved.contains(&a.call_id));
+        for a in asks {
+            if !interactive {
+                eprintln!(
+                    "approval needed: {} ({}) {}\n  run: lh approve {id} {} allow|deny|allow-thread",
+                    a.tool,
+                    a.risk.as_str(),
+                    compact(&a.args),
+                    a.call_id
+                );
+                continue;
+            }
+            let decision = tokio::select! {
+                _ = &mut ctrl_c => return Ok(interrupted(d, &id, &mut follow).await),
+                dec = ask_terminal(&a) => dec,
+            };
+            let path = format!("/v1/threads/{id}/approvals/{}", a.call_id);
+            match d
+                .post::<ApprovalResolved>(&path, &ResolveApproval { decision })
+                .await
+            {
+                Ok(_) => {}
+                Err(Failure::Api(e)) if e.error.code == "not_found" => {
+                    eprintln!("this approval was already resolved or the turn ended")
+                }
+                Err(f) => return Err(f),
             }
         }
     }
 }
 
-/// Follows the stream for the turn that answers `user_seq` and prints it.
+async fn interrupted(d: &Daemon, id: &str, follow: &mut Follow) -> ExitCode {
+    follow.end_line();
+    let _ = d
+        .post::<Stopped>(&format!("/v1/threads/{id}/stop"), &serde_json::json!({}))
+        .await;
+    eprintln!("stopped; continue with: lh chat -t {id} <text>");
+    ExitCode::from(INTERRUPTED)
+}
+
+/// Ask on the terminal: allow / deny / allow for this thread. Reads stdin on its own OS
+/// thread so Ctrl-C can still stop the turn.
+async fn ask_terminal(a: &Ask) -> Decision {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let prompt = format!(
+        "\napprove {} ({}) {}?\n[a]llow / [d]eny / allow for this [t]hread: ",
+        a.tool,
+        a.risk.as_str(),
+        compact(&a.args)
+    );
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        loop {
+            eprint!("{prompt}");
+            let _ = std::io::stderr().flush();
+            let mut line = String::new();
+            match stdin.read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    let _ = tx.send(Decision::Deny);
+                    return;
+                }
+                Ok(_) => {}
+            }
+            let d = match line.trim().to_lowercase().as_str() {
+                "a" | "allow" | "y" | "yes" => Decision::Allow,
+                "d" | "deny" | "n" | "no" => Decision::Deny,
+                "t" | "thread" | "allow-thread" | "allow_thread" => Decision::AllowThread,
+                _ => continue,
+            };
+            let _ = tx.send(d);
+            return;
+        }
+    });
+    rx.await.unwrap_or(Decision::Deny)
+}
+
+/// JSON arguments on one line, cut to 200 characters.
+fn compact(v: &serde_json::Value) -> String {
+    let s = v.to_string();
+    if s.chars().count() > 200 {
+        let cut: String = s.chars().take(200).collect();
+        format!("{cut}…")
+    } else {
+        s
+    }
+}
+
+/// An approval to ask the user for.
+struct Ask {
+    call_id: String,
+    tool: String,
+    risk: Risk,
+    args: serde_json::Value,
+}
+
+enum Action {
+    Continue,
+    Exit(ExitCode),
+    Ask(Ask),
+}
+
+/// Follows the stream for the turn that answers `user_seq` (or into which it was steered) and
+/// prints it: answer text on stdout, tool activity on stderr.
 struct Follow {
     user_seq: u64,
     turn: Option<String>,
     printed: bool,
     at_line_start: bool,
+    /// Text printed since the last committed assistant message (to detect missed deltas).
+    step_printed: bool,
+    resolved: HashSet<String>,
 }
 
 impl Follow {
@@ -219,6 +322,8 @@ impl Follow {
             turn: None,
             printed: false,
             at_line_start: true,
+            step_printed: false,
+            resolved: HashSet::new(),
         }
     }
 
@@ -228,6 +333,7 @@ impl Follow {
         let _ = out.flush();
         if !t.is_empty() {
             self.printed = true;
+            self.step_printed = true;
             self.at_line_start = t.ends_with('\n');
         }
     }
@@ -243,39 +349,97 @@ impl Follow {
         self.turn.is_some() && self.turn.as_deref() == turn_id
     }
 
-    /// Handle one SSE event; `Some(status)` when our turn ended.
-    fn on(&mut self, name: &str, data: &str) -> Option<ExitCode> {
+    /// Handle one SSE event.
+    fn on(&mut self, name: &str, data: &str) -> Action {
         if name == TEXT_DELTA {
             if let Ok(d) = serde_json::from_str::<TextDelta>(data)
                 && self.mine(Some(&d.turn_id))
             {
                 self.print(&d.text);
             }
-            return None;
+            return Action::Continue;
         }
-        let e: ThreadEvent = serde_json::from_str(data).ok()?;
-        if let EventKind::TurnStarted {
-            turn_id, user_seq, ..
-        } = &e.kind
-            && *user_seq == self.user_seq
-        {
-            self.turn = Some(turn_id.clone());
-            return None;
+        let Ok(e) = serde_json::from_str::<ThreadEvent>(data) else {
+            return Action::Continue;
+        };
+        match &e.kind {
+            EventKind::TurnStarted {
+                turn_id, user_seq, ..
+            }
+            | EventKind::SteerApplied { turn_id, user_seq }
+                if *user_seq == self.user_seq =>
+            {
+                self.turn = Some(turn_id.clone());
+                return Action::Continue;
+            }
+            _ => {}
         }
         if self.turn.is_none() && matches!(e.kind, EventKind::TurnStopped { .. }) {
             // a stop drops queued messages: ours will not be answered
             eprintln!("the thread was stopped before this message was answered");
-            return Some(ExitCode::from(1));
+            return Action::Exit(ExitCode::from(1));
         }
         if !self.mine(e.kind.turn_id()) {
-            return None;
+            return Action::Continue;
         }
         match e.kind {
             EventKind::AssistantMessage { text, .. } => {
-                if !self.printed {
+                if !self.step_printed {
                     self.print(&text); // deltas were missed (e.g. sent before we subscribed)
                 }
-                None
+                self.step_printed = false;
+                Action::Continue
+            }
+            EventKind::ToolCall { tool, args, .. } => {
+                self.end_line();
+                eprintln!("tool {tool} {}", compact(&args));
+                Action::Continue
+            }
+            EventKind::ToolResult {
+                tool,
+                content,
+                is_error,
+                duration_ms,
+                ..
+            } => {
+                if is_error {
+                    let first: String = content
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(200)
+                        .collect();
+                    eprintln!("tool {tool} error ({duration_ms} ms): {first}");
+                } else {
+                    eprintln!("tool {tool} ok ({duration_ms} ms)");
+                }
+                Action::Continue
+            }
+            EventKind::ApprovalRequested {
+                call_id,
+                tool,
+                args,
+                risk,
+                ..
+            } => {
+                self.end_line();
+                Action::Ask(Ask {
+                    call_id,
+                    tool,
+                    risk,
+                    args,
+                })
+            }
+            EventKind::ApprovalResolved {
+                call_id,
+                tool,
+                decision,
+                ..
+            } => {
+                eprintln!("approval for {tool}: {}", decision.as_str());
+                self.resolved.insert(call_id);
+                Action::Continue
             }
             EventKind::TurnFinished { usage, .. } => {
                 self.end_line();
@@ -287,20 +451,36 @@ impl Follow {
                         n(usage.output_tokens)
                     );
                 }
-                Some(ExitCode::SUCCESS)
+                Action::Exit(ExitCode::SUCCESS)
             }
             EventKind::TurnFailed { class, message, .. } => {
                 self.end_line();
                 eprintln!("error [{class}]: {message}");
-                Some(ExitCode::from(1))
+                Action::Exit(ExitCode::from(1))
             }
             EventKind::TurnStopped { .. } => {
                 self.end_line();
                 eprintln!("the turn was stopped");
-                Some(ExitCode::from(1))
+                Action::Exit(ExitCode::from(1))
             }
-            _ => None,
+            _ => Action::Continue,
         }
+    }
+}
+
+/// `lh approve <thread> <call_id> allow|deny|allow-thread`.
+pub async fn approve(base: &str, thread: &str, call_id: &str, decision: Decision) -> ExitCode {
+    let d = Daemon::new(base);
+    let path = format!("/v1/threads/{thread}/approvals/{call_id}");
+    match d
+        .post::<ApprovalResolved>(&path, &ResolveApproval { decision })
+        .await
+    {
+        Ok(r) => {
+            println!("{}: {}", r.call_id, r.decision.as_str());
+            ExitCode::SUCCESS
+        }
+        Err(f) => f.report(&d.base),
     }
 }
 
@@ -348,6 +528,33 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
                 out.push_str(&format!("\n[failed: {class}: {message}]\n"))
             }
             EventKind::TurnStopped { .. } => out.push_str("\n[stopped]\n"),
+            EventKind::ToolCall { tool, args, .. } => {
+                out.push_str(&format!("\n[tool {tool} {}]\n", compact(args)))
+            }
+            EventKind::ToolResult {
+                tool,
+                content,
+                is_error,
+                original_bytes,
+                ..
+            } => {
+                let status = if *is_error { "error" } else { "ok" };
+                let first: String = content.chars().take(200).collect();
+                let more = if content.chars().count() > 200 || original_bytes.is_some() {
+                    "…"
+                } else {
+                    ""
+                };
+                out.push_str(&format!("[{tool} {status}: {first}{more}]\n"));
+            }
+            EventKind::ApprovalRequested { tool, risk, .. } => out.push_str(&format!(
+                "[approval requested: {tool} ({})]\n",
+                risk.as_str()
+            )),
+            EventKind::ApprovalResolved { tool, decision, .. } => {
+                out.push_str(&format!("[approval {tool}: {}]\n", decision.as_str()))
+            }
+            EventKind::SteerApplied { .. } => out.push_str("[delivered into the running turn]\n"),
         }
     }
     out
@@ -392,20 +599,30 @@ mod tests {
             model: "m".into(),
             user_seq: u,
         };
-        assert!(f.on("turn_started", &ev(4, started("mine", 3))).is_none());
+        let exits = |a: Action| matches!(a, Action::Exit(_));
+        assert!(!exits(f.on("turn_started", &ev(4, started("mine", 3)))));
         let other_end = EventKind::TurnStopped {
             turn_id: "other".into(),
         };
-        assert!(f.on("turn_stopped", &ev(5, other_end.clone())).is_none());
-        let fin = EventKind::TurnFinished {
-            turn_id: "mine".into(),
+        assert!(!exits(f.on("turn_stopped", &ev(5, other_end.clone()))));
+        let fin = |t: &str| EventKind::TurnFinished {
+            turn_id: t.into(),
             stop_reason: "end_turn".into(),
             usage: Default::default(),
         };
-        assert!(f.on("turn_finished", &ev(6, fin)).is_some());
+        assert!(exits(f.on("turn_finished", &ev(6, fin("mine")))));
         // still queued when the thread is stopped: our message is dropped
         let mut q = Follow::new(3);
-        assert!(q.on("turn_stopped", &ev(4, other_end)).is_some());
+        assert!(exits(q.on("turn_stopped", &ev(4, other_end))));
+        // steered into a running turn: that turn is ours
+        let mut s = Follow::new(5);
+        assert!(!exits(s.on("turn_started", &ev(2, started("running", 1)))));
+        let steer = EventKind::SteerApplied {
+            turn_id: "running".into(),
+            user_seq: 5,
+        };
+        assert!(!exits(s.on("steer_applied", &ev(7, steer))));
+        assert!(exits(s.on("turn_finished", &ev(9, fin("running")))));
     }
 
     #[test]

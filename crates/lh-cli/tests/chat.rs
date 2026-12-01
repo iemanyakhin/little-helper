@@ -24,6 +24,10 @@ struct Env {
 
 impl Env {
     fn start(script: Vec<Reply>) -> Env {
+        Env::start_with(script, lhd::tools::Registry::builtin())
+    }
+
+    fn start_with(script: Vec<Reply>, tools: lhd::tools::Registry) -> Env {
         let home = tempfile::tempdir().unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let mock = rt.block_on(MockServer::start(script));
@@ -41,11 +45,10 @@ impl Env {
         let models =
             lh_models::Client::new(registry, Arc::new(lh_platform::secrets::MemoryStore::new()));
         let addr = rt.block_on(async {
-            let d = lhd::Daemon::open(lhd::Options::new(
-                home.path().join("data"),
-                config.clone(),
-                Arc::new(models),
-            ))
+            let d = lhd::Daemon::open(
+                lhd::Options::new(home.path().join("data"), config.clone(), Arc::new(models))
+                    .with_tools(tools),
+            )
             .unwrap();
             let l = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
             let a = l.local_addr().unwrap();
@@ -205,4 +208,144 @@ fn cli_uses_the_token_transparently() {
         .assert()
         .success();
     drop(env.rt);
+}
+
+#[test]
+fn tool_call_shown() {
+    // the model says a sentence and calls time_now, then answers
+    let env = Env::start(vec![
+        Reply::sse_file(&fixture("tool_call.sse")),
+        Reply::sse_file(&fixture("text.sse")),
+    ]);
+    let out = env
+        .lh()
+        .args(["chat", "-m", "mock/gpt-test", "Который час в Москве?"])
+        .assert()
+        .success();
+    let o = out.get_output();
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(stdout, "Сейчас узнаю.\nПривет\n", "answer text only");
+    let call = stderr
+        .find("tool time_now {\"tz\":\"Europe/Moscow\"}")
+        .unwrap_or_else(|| panic!("{stderr}"));
+    let ok = stderr
+        .find("tool time_now ok")
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(call < ok, "{stderr}");
+    // the second model request carried the tool result
+    let reqs = env.mock.requests();
+    assert_eq!(reqs.len(), 2);
+    let body = reqs[1].json().to_string();
+    assert!(body.contains("function_call_output"), "{body}");
+    assert!(body.contains("+03:00"), "{body}");
+    // and the transcript shows the tool activity
+    let id = thread_id(&o.stderr);
+    env.lh()
+        .args(["thread", "show", &id])
+        .assert()
+        .success()
+        .stdout(contains("[tool time_now"))
+        .stdout(contains("[time_now ok:"));
+}
+
+/// A `write` tool that records its runs.
+struct NoteWrite(Arc<std::sync::atomic::AtomicUsize>);
+
+impl lhd::tools::Tool for NoteWrite {
+    fn name(&self) -> &str {
+        "note_write"
+    }
+    fn description(&self) -> &str {
+        "Save a note"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn risk(&self) -> lh_proto::Risk {
+        lh_proto::Risk::Write
+    }
+    fn call<'a>(
+        &'a self,
+        _args: serde_json::Value,
+        _ctx: &'a lhd::tools::ToolCtx,
+    ) -> futures::future::BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok("saved".to_string())
+        })
+    }
+}
+
+#[test]
+fn approve_from_another_terminal() {
+    use std::io::BufRead;
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let write_call = std::fs::read_to_string(fixture("tool_call.sse"))
+        .unwrap()
+        .replace("time_now", "note_write");
+    let env = Env::start_with(
+        vec![
+            Reply::sse(&write_call),
+            Reply::sse_file(&fixture("text.sse")),
+        ],
+        lhd::tools::Registry::builtin().with(Arc::new(NoteWrite(runs.clone()))),
+    );
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_lh"));
+    cmd.env("LH_HOME", env.home.path())
+        .env("LH_SECRET_STORE", "memory")
+        .env("LH_DAEMON", &env.url)
+        .env_remove(lh_proto::API_TOKEN_ENV)
+        .env_remove("XDG_CONFIG_HOME")
+        .args(["chat", "-m", "mock/gpt-test", "Запиши заметку"])
+        .stdin(std::process::Stdio::null()) // no terminal
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stderr = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut seen = Vec::new();
+    let approve = loop {
+        let line = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("no `lh approve` hint; stderr so far: {seen:#?}"));
+        seen.push(line.clone());
+        if let Some(cmd) = line.trim().strip_prefix("run: lh approve ") {
+            break cmd.to_string();
+        }
+    };
+    let parts: Vec<&str> = approve.split_whitespace().collect();
+    assert_eq!(parts[2], "allow|deny|allow-thread", "{approve}");
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0, "waits");
+    env.lh()
+        .args(["approve", parts[0], parts[1], "allow"])
+        .assert()
+        .success()
+        .stdout(contains("allow"));
+    // `lh chat` continues to the final answer
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{:?}", out.status);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Сейчас узнаю.\nПривет\n"
+    );
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "tool ran"
+    );
+    // a second answer to the same call is refused
+    env.lh()
+        .args(["approve", parts[0], parts[1], "deny"])
+        .assert()
+        .code(1)
+        .stderr(contains("not_found"));
 }

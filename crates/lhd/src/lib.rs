@@ -6,6 +6,7 @@ pub mod auth;
 pub mod settings;
 pub mod store;
 pub mod threads;
+pub mod tools;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -27,6 +28,8 @@ pub struct Options {
     pub data_dir: PathBuf,
     pub config_dir: PathBuf,
     pub models: Arc<dyn ModelClient>,
+    /// Tools offered to the model (the built-in ones unless a test injects others).
+    pub tools: Arc<tools::Registry>,
     pub clock: store::Clock,
 }
 
@@ -36,8 +39,15 @@ impl Options {
             data_dir,
             config_dir,
             models,
+            tools: Arc::new(tools::Registry::builtin()),
             clock: store::system_clock(),
         }
+    }
+
+    /// Replace the tool registry.
+    pub fn with_tools(mut self, tools: tools::Registry) -> Options {
+        self.tools = Arc::new(tools);
+        self
     }
 }
 
@@ -69,7 +79,7 @@ impl Daemon {
         }
         let settings = settings::Settings::load(&o.config_dir);
         Ok(Daemon {
-            threads: Threads::new(store, o.models, settings),
+            threads: Threads::new(store, o.models, o.tools, settings),
             token: Arc::from(token),
             started: Instant::now(),
         })

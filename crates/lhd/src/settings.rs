@@ -17,6 +17,31 @@ pub struct SettingsFile {
     /// Model address used when a message names no model, e.g. `chatgpt/gpt-6-luna`.
     #[serde(default)]
     pub default_model: Option<String>,
+    /// Agent loop limits (spec: agent-loop, "Turn limits").
+    #[serde(default)]
+    pub agent: AgentLimits,
+}
+
+/// `agent:` section of `settings.yaml`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AgentLimits {
+    /// Model calls per turn.
+    pub max_steps: u32,
+    /// Wall time of a turn in seconds, not counting time waiting for approvals.
+    pub max_turn_seconds: u64,
+    /// Input + output tokens over all model calls of a turn.
+    pub max_turn_tokens: u64,
+}
+
+impl Default for AgentLimits {
+    fn default() -> Self {
+        AgentLimits {
+            max_steps: 25,
+            max_turn_seconds: 600,
+            max_turn_tokens: 200_000,
+        }
+    }
 }
 
 type Stamp = Option<(SystemTime, u64)>;
@@ -89,6 +114,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_limits_default_and_partial() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        assert_eq!(s.current().agent, AgentLimits::default());
+        std::fs::write(t.path().join(FILE_NAME), "agent:\n  max_steps: 3\n").unwrap();
+        let a = s.current().agent;
+        assert_eq!(a.max_steps, 3);
+        assert_eq!(a.max_turn_seconds, 600);
+        assert_eq!(a.max_turn_tokens, 200_000);
+    }
 
     #[test]
     fn missing_file_means_no_default() {

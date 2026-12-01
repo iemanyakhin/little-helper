@@ -16,6 +16,7 @@ axum.workspace = true
 clap.workspace = true
 futures.workspace = true
 jiff.workspace = true
+jsonschema.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

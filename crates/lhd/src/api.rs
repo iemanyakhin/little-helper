@@ -13,8 +13,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures::Stream;
 use lh_proto::{
-    ApiError, CreateThread, EventList, MessagePosted, PostMessage, Stopped, TEXT_DELTA, TextDelta,
-    ThreadEvent, ThreadList,
+    ApiError, ApprovalResolved, CreateThread, EventList, MessagePosted, PostMessage,
+    ResolveApproval, Stopped, TEXT_DELTA, TextDelta, ThreadEvent, ThreadList,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -34,6 +34,7 @@ pub fn routes() -> Router<Arc<Threads>> {
         .route("/v1/threads/{id}/events", get(events))
         .route("/v1/threads/{id}/stream", get(stream))
         .route("/v1/threads/{id}/stop", post(stop))
+        .route("/v1/threads/{id}/approvals/{call_id}", post(approve))
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
@@ -43,7 +44,7 @@ fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response
 impl IntoResponse for ThreadsError {
     fn into_response(self) -> Response {
         match &self {
-            ThreadsError::NotFound(_) => {
+            ThreadsError::NotFound(_) | ThreadsError::ApprovalNotFound(_) => {
                 error(StatusCode::NOT_FOUND, "not_found", self.to_string())
             }
             ThreadsError::InvalidRequest(m) => {
@@ -113,6 +114,33 @@ async fn post_message(State(t): State<Arc<Threads>>, Path(id): Path<String>, b: 
 async fn stop(State(t): State<Arc<Threads>>, Path(id): Path<String>) -> Response {
     match t.stop(&id).await {
         Ok(stopped) => Json(Stopped { stopped }).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn approve(
+    State(t): State<Arc<Threads>>,
+    Path((id, call_id)): Path<(String, String)>,
+    b: Bytes,
+) -> Response {
+    let req: ResolveApproval = match serde_json::from_slice(&b) {
+        Ok(r) => r,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                format!(
+                    "invalid body: {e}; expected {{\"decision\": \"allow\" | \"deny\" | \"allow_thread\"}}"
+                ),
+            );
+        }
+    };
+    match t.approve(&id, &call_id, req.decision).await {
+        Ok(()) => Json(ApprovalResolved {
+            call_id,
+            decision: req.decision,
+        })
+        .into_response(),
         Err(e) => e.into_response(),
     }
 }

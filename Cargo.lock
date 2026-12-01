@@ -1500,6 +1500,7 @@ dependencies = [
  "clap",
  "futures",
  "jiff",
+ "jsonschema",
  "lh-core",
  "lh-models",
  "lh-platform",

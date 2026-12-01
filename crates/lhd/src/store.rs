@@ -99,11 +99,7 @@ fn row_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
     Ok(Thread {
         id: r.get(0)?,
         title: r.get(1)?,
-        status: if status == "running" {
-            ThreadStatus::Running
-        } else {
-            ThreadStatus::Idle
-        },
+        status: ThreadStatus::parse(&status).unwrap_or(ThreadStatus::Idle),
         created_at: r.get(3)?,
         updated_at: r.get(4)?,
     })
