@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod sse;
+
 /// Integer API version; bumped on incompatible changes.
 pub const API_VERSION: u32 = 1;
 

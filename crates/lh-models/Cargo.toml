@@ -13,6 +13,7 @@ mock = ["dep:axum"]
 [dependencies]
 lh-core.workspace = true
 lh-platform.workspace = true
+lh-proto.workspace = true
 axum = { workspace = true, optional = true }
 base64.workspace = true
 futures.workspace = true

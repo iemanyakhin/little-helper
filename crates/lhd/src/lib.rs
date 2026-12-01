@@ -7,6 +7,8 @@ pub mod logfile;
 pub mod models;
 pub mod settings;
 pub mod store;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod threads;
 pub mod tools;
 

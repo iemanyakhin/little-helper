@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# In-process daemon with a scripted offline model for client tests (lh-client, lh-desktop).
+testing = []
+
 [dependencies]
 lh-core.workspace = true
 lh-proto.workspace = true

@@ -12,7 +12,7 @@ mod error;
 pub mod mock;
 pub mod protocol;
 mod secret;
-pub mod sse;
+pub use lh_proto::sse;
 mod types;
 
 pub use client::{Client, KeyStatus, RetryPolicy, TokenSource, init_tls};

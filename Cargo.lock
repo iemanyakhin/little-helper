@@ -1573,6 +1573,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "futures",
+ "lh-client",
  "lh-core",
  "lh-models",
  "lh-platform",
@@ -1581,6 +1582,23 @@ dependencies = [
  "predicates",
  "reqwest",
  "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "lh-client"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "lh-platform",
+ "lh-proto",
+ "lhd",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
@@ -1605,6 +1623,7 @@ dependencies = [
  "lh-core",
  "lh-models",
  "lh-platform",
+ "lh-proto",
  "reqwest",
  "ring",
  "rustls",

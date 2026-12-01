@@ -3,132 +3,34 @@
 use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use futures::StreamExt;
 use lh_proto::{
-    ApiError, ApprovalResolved, Decision, EventKind, EventList, MessagePosted, PostMessage,
-    ResolveApproval, Risk, Stopped, TEXT_DELTA, TextDelta, Thread, ThreadEvent, ThreadList,
+    ApprovalResolved, Decision, EventKind, EventList, MessagePosted, PostMessage, ResolveApproval,
+    Risk, Stopped, Thread, ThreadEvent, ThreadList,
 };
-use serde::de::DeserializeOwned;
 
 /// Exit status when the daemon cannot be reached.
 const NOT_RUNNING: u8 = 2;
 /// Exit status after Ctrl-C (128 + SIGINT).
 const INTERRUPTED: u8 = 130;
 
-/// The API token: `LH_API_TOKEN`, else the `api-token` file in the data directory.
-pub fn token_from(env: Option<String>, data_dir: &std::path::Path) -> Option<String> {
-    if let Some(t) = env.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
-        return Some(t);
-    }
-    std::fs::read_to_string(data_dir.join(lh_proto::API_TOKEN_FILE))
-        .ok()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-}
+use lh_client::{Daemon, Error as Failure, StreamItem};
 
-enum Failure {
-    NotRunning,
-    Api(ApiError),
-    Other(String),
-}
-
-impl Failure {
-    fn report(self, base: &str) -> ExitCode {
-        match self {
-            Failure::NotRunning => {
-                eprintln!("lhd is not running at {base}. Start it with: lhd");
-                ExitCode::from(NOT_RUNNING)
-            }
-            Failure::Api(e) => {
-                eprintln!("error [{}]: {}", e.error.code, e.error.message);
-                ExitCode::from(1)
-            }
-            Failure::Other(m) => {
-                eprintln!("error: {m}");
-                ExitCode::from(1)
-            }
+fn report(f: Failure, base: &str) -> ExitCode {
+    match f {
+        Failure::NotRunning => {
+            eprintln!("lhd is not running at {base}. Start it with: lhd");
+            ExitCode::from(NOT_RUNNING)
         }
-    }
-}
-
-impl From<reqwest::Error> for Failure {
-    fn from(e: reqwest::Error) -> Self {
-        if e.is_connect() {
-            Failure::NotRunning
-        } else {
-            Failure::Other(e.to_string())
+        Failure::Api(e) => {
+            eprintln!("error [{}]: {}", e.error.code, e.error.message);
+            ExitCode::from(1)
         }
-    }
-}
-
-struct Daemon {
-    base: String,
-    token: Option<String>,
-    http: reqwest::Client,
-    stream_http: reqwest::Client,
-}
-
-impl Daemon {
-    fn new(base: &str) -> Daemon {
-        let data = lh_platform::paths::current().data;
-        Daemon {
-            base: base.trim_end_matches('/').to_string(),
-            token: token_from(std::env::var(lh_proto::API_TOKEN_ENV).ok(), &data),
-            http: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(2))
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("http client"),
-            // no total timeout: an answer may stream for minutes (keep-alives arrive every 15 s)
-            stream_http: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(2))
-                .read_timeout(Duration::from_secs(60))
-                .build()
-                .expect("http client"),
+        Failure::Other(m) => {
+            eprintln!("error: {m}");
+            ExitCode::from(1)
         }
-    }
-
-    fn req(&self, c: &reqwest::Client, m: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let r = c.request(m, format!("{}{path}", self.base));
-        match &self.token {
-            Some(t) => r.bearer_auth(t),
-            None => r,
-        }
-    }
-
-    async fn check(r: reqwest::Response) -> Result<reqwest::Response, Failure> {
-        if r.status().is_success() {
-            return Ok(r);
-        }
-        let status = r.status();
-        let text = r.text().await.unwrap_or_default();
-        Err(match serde_json::from_str::<ApiError>(&text) {
-            Ok(e) => Failure::Api(e),
-            Err(_) => Failure::Other(format!("daemon answered {status}: {text}")),
-        })
-    }
-
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Failure> {
-        let r = self
-            .req(&self.http, reqwest::Method::GET, path)
-            .send()
-            .await?;
-        Ok(Self::check(r).await?.json().await?)
-    }
-
-    async fn post<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &impl serde::Serialize,
-    ) -> Result<T, Failure> {
-        let r = self
-            .req(&self.http, reqwest::Method::POST, path)
-            .json(body)
-            .send()
-            .await?;
-        Ok(Self::check(r).await?.json().await?)
     }
 }
 
@@ -138,10 +40,10 @@ pub async fn chat(
     model: Option<String>,
     text: &str,
 ) -> ExitCode {
-    let d = Daemon::new(base);
+    let d = Daemon::from_env(base);
     match chat_inner(&d, thread, model, text).await {
         Ok(code) => code,
-        Err(f) => f.report(&d.base),
+        Err(f) => report(f, d.base()),
     }
 }
 
@@ -169,33 +71,38 @@ async fn chat_inner(
             },
         )
         .await?;
-    let r = d
-        .req(
-            &d.stream_http,
-            reqwest::Method::GET,
-            &format!("/v1/threads/{id}/stream?after={}", posted.seq),
-        )
-        .send()
-        .await?;
-    let mut body = Daemon::check(r).await?.bytes_stream();
-    let mut parser = lh_models::sse::SseParser::new();
+    let body = d.stream(&id, posted.seq).await?;
+    let mut body = std::pin::pin!(body);
     let mut follow = Follow::new(posted.seq);
     let interactive = std::io::stdin().is_terminal();
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
     loop {
-        let chunk = tokio::select! {
+        let item = tokio::select! {
             _ = &mut ctrl_c => return Ok(interrupted(d, &id, &mut follow).await),
             c = body.next() => c,
         };
-        let chunk = match chunk {
-            Some(Ok(c)) => c,
-            Some(Err(e)) => return Err(Failure::Other(format!("stream broken: {e}"))),
+        let item = match item {
+            Some(Ok(i)) => i,
+            Some(Err(e)) => return Err(e),
             None => return Err(Failure::Other("the daemon closed the stream".into())),
         };
+        // a chunk often carries several events; take what is already buffered as one batch
+        let mut batch = vec![item];
+        let mut broken = None;
+        loop {
+            match futures::FutureExt::now_or_never(body.next()) {
+                Some(Some(Ok(i))) => batch.push(i),
+                Some(Some(Err(e))) => {
+                    broken = Some(e);
+                    break;
+                }
+                _ => break,
+            }
+        }
         let mut asks = Vec::new();
-        for ev in parser.feed(&chunk) {
-            match follow.on(&ev.event, &ev.data) {
+        for item in batch {
+            match follow.on_item(item) {
                 Action::Continue => {}
                 Action::Exit(code) => return Ok(code),
                 Action::Ask(a) => asks.push(a),
@@ -232,6 +139,9 @@ async fn chat_inner(
                 }
                 Err(f) => return Err(f),
             }
+        }
+        if let Some(e) = broken {
+            return Err(e);
         }
     }
 }
@@ -353,18 +263,26 @@ impl Follow {
         self.turn.is_some() && self.turn.as_deref() == turn_id
     }
 
-    /// Handle one SSE event.
+    /// Handle one SSE event (tests).
+    #[cfg(test)]
     fn on(&mut self, name: &str, data: &str) -> Action {
-        if name == TEXT_DELTA {
-            if let Ok(d) = serde_json::from_str::<TextDelta>(data)
-                && self.mine(Some(&d.turn_id))
-            {
-                self.print(&d.text);
-            }
-            return Action::Continue;
+        match lh_client::parse_item(name, data) {
+            Some(item) => self.on_item(item),
+            None => Action::Continue,
         }
-        let Ok(e) = serde_json::from_str::<ThreadEvent>(data) else {
-            return Action::Continue;
+    }
+
+    /// Handle one stream item.
+    fn on_item(&mut self, item: StreamItem) -> Action {
+        let e = match item {
+            StreamItem::Delta(d) => {
+                if self.mine(Some(&d.turn_id)) {
+                    self.print(&d.text);
+                }
+                return Action::Continue;
+            }
+            StreamItem::Event(e) => e,
+            StreamItem::Reconnecting { .. } => return Action::Continue,
         };
         match &e.kind {
             EventKind::TurnStarted {
@@ -476,7 +394,7 @@ impl Follow {
 
 /// `lh approve <thread> <call_id> allow|deny|allow-thread`.
 pub async fn approve(base: &str, thread: &str, call_id: &str, decision: Decision) -> ExitCode {
-    let d = Daemon::new(base);
+    let d = Daemon::from_env(base);
     let path = format!("/v1/threads/{thread}/approvals/{call_id}");
     match d
         .post::<ApprovalResolved>(&path, &ResolveApproval { decision })
@@ -486,12 +404,12 @@ pub async fn approve(base: &str, thread: &str, call_id: &str, decision: Decision
             println!("{}: {}", r.call_id, r.decision.as_str());
             ExitCode::SUCCESS
         }
-        Err(f) => f.report(&d.base),
+        Err(f) => report(f, d.base()),
     }
 }
 
 pub async fn threads(base: &str) -> ExitCode {
-    let d = Daemon::new(base);
+    let d = Daemon::from_env(base);
     match d.get::<ThreadList>("/v1/threads").await {
         Ok(l) if l.threads.is_empty() => {
             println!("no threads yet; start one with: lh chat \"<text>\"");
@@ -509,7 +427,7 @@ pub async fn threads(base: &str) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Err(f) => f.report(&d.base),
+        Err(f) => report(f, d.base()),
     }
 }
 
@@ -580,7 +498,7 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
 }
 
 pub async fn show(base: &str, id: &str) -> ExitCode {
-    let d = Daemon::new(base);
+    let d = Daemon::from_env(base);
     let res = async {
         let t: Thread = d.get(&format!("/v1/threads/{id}")).await?;
         let e: EventList = d.get(&format!("/v1/threads/{id}/events")).await?;
@@ -592,7 +510,7 @@ pub async fn show(base: &str, id: &str) -> ExitCode {
             print!("{text}");
             ExitCode::SUCCESS
         }
-        Err(f) => f.report(&d.base),
+        Err(f) => report(f, d.base()),
     }
 }
 
@@ -642,22 +560,5 @@ mod tests {
         };
         assert!(!exits(s.on("steer_applied", &ev(7, steer))));
         assert!(exits(s.on("turn_finished", &ev(9, fin("running")))));
-    }
-
-    #[test]
-    fn env_token_overrides_file() {
-        let t = tempfile::tempdir().unwrap();
-        std::fs::write(t.path().join(lh_proto::API_TOKEN_FILE), "fromfile\n").unwrap();
-        assert_eq!(token_from(None, t.path()).as_deref(), Some("fromfile"));
-        assert_eq!(
-            token_from(Some("fromenv".into()), t.path()).as_deref(),
-            Some("fromenv")
-        );
-        assert_eq!(
-            token_from(Some(String::new()), t.path()).as_deref(),
-            Some("fromfile")
-        );
-        let empty = tempfile::tempdir().unwrap();
-        assert_eq!(token_from(None, empty.path()), None);
     }
 }

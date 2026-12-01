@@ -1,0 +1,450 @@
+//! Client of the Little Helper daemon API, shared by `lh` and the desktop app
+//! (add-desktop-shell design §2): token discovery, typed requests, the thread event stream with
+//! resume, and service installation.
+
+pub mod service;
+
+use std::fmt;
+use std::path::Path;
+use std::time::Duration;
+
+use futures::stream::BoxStream;
+use futures::{Stream, StreamExt};
+use lh_proto::sse::SseParser;
+use lh_proto::{
+    ApiError, ApprovalResolved, CreateThread, Decision, EventList, Health, MessagePosted,
+    ModelList, PostMessage, ResolveApproval, SettingsPatch, SettingsView, Stopped, TEXT_DELTA,
+    TextDelta, Thread, ThreadEvent, ThreadList,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+/// Install the `ring` crypto provider for rustls once per process (reqwest is built with
+/// `rustls-no-provider`); a provider installed earlier by someone else is kept.
+pub fn init_tls() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+/// The API token: `LH_API_TOKEN` (given as `env`), else the `api-token` file in `data_dir`.
+pub fn token_from(env: Option<String>, data_dir: &Path) -> Option<String> {
+    if let Some(t) = env.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        return Some(t);
+    }
+    std::fs::read_to_string(data_dir.join(lh_proto::API_TOKEN_FILE))
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// Why a request failed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Error {
+    /// Nothing listens at the daemon address.
+    NotRunning,
+    /// The daemon answered with an API error body.
+    Api(ApiError),
+    Other(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NotRunning => write!(f, "the daemon is not running"),
+            Error::Api(e) => write!(f, "[{}] {}", e.error.code, e.error.message),
+            Error::Other(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_connect() {
+            Error::NotRunning
+        } else {
+            Error::Other(e.to_string())
+        }
+    }
+}
+
+/// One item of a thread stream: a committed journal event or an ephemeral text delta.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamItem {
+    Event(ThreadEvent),
+    Delta(TextDelta),
+    /// The connection broke; [`Daemon::follow`] reconnects after this (not sent by `stream`).
+    Reconnecting {
+        error: String,
+    },
+}
+
+/// A daemon at `base` (e.g. `http://127.0.0.1:38470`). The token is never printed by `Debug`.
+#[derive(Clone)]
+pub struct Daemon {
+    base: String,
+    token: Option<String>,
+    http: reqwest::Client,
+    stream_http: reqwest::Client,
+}
+
+impl fmt::Debug for Daemon {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Daemon")
+            .field("base", &self.base)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+impl Daemon {
+    pub fn new(base: &str, token: Option<String>) -> Daemon {
+        init_tls();
+        Daemon {
+            base: base.trim_end_matches('/').to_string(),
+            token,
+            http: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(2))
+                .timeout(Duration::from_secs(30))
+                .build()
+                .expect("http client"),
+            // no total timeout: an answer may stream for minutes (keep-alives arrive every 15 s)
+            stream_http: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(2))
+                .read_timeout(Duration::from_secs(60))
+                .build()
+                .expect("http client"),
+        }
+    }
+
+    /// A daemon at `base` with the token from `LH_API_TOKEN` or the current data directory.
+    pub fn from_env(base: &str) -> Daemon {
+        let data = lh_platform::paths::current().data;
+        Daemon::new(
+            base,
+            token_from(std::env::var(lh_proto::API_TOKEN_ENV).ok(), &data),
+        )
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    /// Replace the token (e.g. after the service created it on first start).
+    pub fn set_token(&mut self, token: Option<String>) {
+        self.token = token;
+    }
+
+    fn req(&self, c: &reqwest::Client, m: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let r = c.request(m, format!("{}{path}", self.base));
+        match &self.token {
+            Some(t) => r.bearer_auth(t),
+            None => r,
+        }
+    }
+
+    async fn check(r: reqwest::Response) -> Result<reqwest::Response, Error> {
+        if r.status().is_success() {
+            return Ok(r);
+        }
+        let status = r.status();
+        let text = r.text().await.unwrap_or_default();
+        Err(match serde_json::from_str::<ApiError>(&text) {
+            Ok(e) => Error::Api(e),
+            Err(_) => Error::Other(format!("daemon answered {status}: {text}")),
+        })
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        let r = self
+            .req(&self.http, reqwest::Method::GET, path)
+            .send()
+            .await?;
+        Ok(Self::check(r).await?.json().await?)
+    }
+
+    pub async fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
+        self.send(reqwest::Method::POST, path, body).await
+    }
+
+    pub async fn patch<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
+        self.send(reqwest::Method::PATCH, path, body).await
+    }
+
+    async fn send<T: DeserializeOwned>(
+        &self,
+        m: reqwest::Method,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
+        let r = self.req(&self.http, m, path).json(body).send().await?;
+        Ok(Self::check(r).await?.json().await?)
+    }
+
+    pub async fn health(&self) -> Result<Health, Error> {
+        self.get("/v1/health").await
+    }
+
+    pub async fn threads(&self) -> Result<Vec<Thread>, Error> {
+        Ok(self.get::<ThreadList>("/v1/threads").await?.threads)
+    }
+
+    pub async fn create_thread(&self, title: Option<String>) -> Result<Thread, Error> {
+        self.post("/v1/threads", &CreateThread { title }).await
+    }
+
+    pub async fn thread(&self, id: &str) -> Result<Thread, Error> {
+        self.get(&format!("/v1/threads/{id}")).await
+    }
+
+    pub async fn events(&self, id: &str, after: u64) -> Result<Vec<ThreadEvent>, Error> {
+        Ok(self
+            .get::<EventList>(&format!("/v1/threads/{id}/events?after={after}"))
+            .await?
+            .events)
+    }
+
+    pub async fn post_message(
+        &self,
+        id: &str,
+        text: &str,
+        model: Option<String>,
+    ) -> Result<MessagePosted, Error> {
+        self.post(
+            &format!("/v1/threads/{id}/messages"),
+            &PostMessage {
+                text: text.to_string(),
+                model,
+            },
+        )
+        .await
+    }
+
+    pub async fn stop(&self, id: &str) -> Result<Stopped, Error> {
+        self.post(&format!("/v1/threads/{id}/stop"), &serde_json::json!({}))
+            .await
+    }
+
+    pub async fn approve(
+        &self,
+        id: &str,
+        call_id: &str,
+        decision: Decision,
+    ) -> Result<ApprovalResolved, Error> {
+        self.post(
+            &format!("/v1/threads/{id}/approvals/{call_id}"),
+            &ResolveApproval { decision },
+        )
+        .await
+    }
+
+    pub async fn models(&self) -> Result<ModelList, Error> {
+        self.get("/v1/models").await
+    }
+
+    pub async fn settings(&self) -> Result<SettingsView, Error> {
+        self.get("/v1/settings").await
+    }
+
+    pub async fn set_default_model(&self, model: &str) -> Result<SettingsView, Error> {
+        self.patch(
+            "/v1/settings",
+            &SettingsPatch {
+                default_model: Some(model.to_string()),
+            },
+        )
+        .await
+    }
+
+    /// One connection to `/v1/threads/{id}/stream?after=`: committed events after `after`, then
+    /// live events and deltas. Ends with an error item when the connection breaks.
+    pub async fn stream(
+        &self,
+        id: &str,
+        after: u64,
+    ) -> Result<impl Stream<Item = Result<StreamItem, Error>> + Send + 'static, Error> {
+        let r = self
+            .req(
+                &self.stream_http,
+                reqwest::Method::GET,
+                &format!("/v1/threads/{id}/stream?after={after}"),
+            )
+            .send()
+            .await?;
+        let body = Self::check(r).await?.bytes_stream();
+        let state = (
+            body,
+            SseParser::new(),
+            std::collections::VecDeque::new(),
+            false,
+        );
+        Ok(futures::stream::unfold(
+            state,
+            |(mut body, mut parser, mut queue, done)| async move {
+                loop {
+                    if let Some(item) = queue.pop_front() {
+                        return Some((Ok(item), (body, parser, queue, done)));
+                    }
+                    if done {
+                        return None;
+                    }
+                    match body.next().await {
+                        Some(Ok(chunk)) => {
+                            for ev in parser.feed(&chunk) {
+                                if let Some(item) = parse_item(&ev.event, &ev.data) {
+                                    queue.push_back(item);
+                                }
+                            }
+                        }
+                        Some(Err(e)) => {
+                            let err = Error::Other(format!("stream broken: {e}"));
+                            return Some((Err(err), (body, parser, queue, true)));
+                        }
+                        None => {
+                            let err = Error::Other("the daemon closed the stream".into());
+                            return Some((Err(err), (body, parser, queue, true)));
+                        }
+                    }
+                }
+            },
+        ))
+    }
+
+    /// Follow a thread forever: like [`Daemon::stream`], but when the connection breaks (e.g. the
+    /// daemon restarts) it yields [`StreamItem::Reconnecting`] and reconnects with backoff from
+    /// the last committed seq, so no event is lost or repeated. Ends when the thread is gone.
+    pub fn follow(&self, id: &str, after: u64) -> BoxStream<'static, StreamItem> {
+        follow_with(self.clone(), id.to_string(), after, Backoff::default())
+    }
+}
+
+/// Reconnect delays of [`Daemon::follow`].
+#[derive(Debug, Clone, Copy)]
+pub struct Backoff {
+    pub first: Duration,
+    pub max: Duration,
+}
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Backoff {
+            first: Duration::from_millis(250),
+            max: Duration::from_secs(5),
+        }
+    }
+}
+
+/// [`Daemon::follow`] with explicit delays.
+pub fn follow_with(
+    d: Daemon,
+    id: String,
+    after: u64,
+    backoff: Backoff,
+) -> BoxStream<'static, StreamItem> {
+    let (tx, rx) = futures::channel::mpsc::channel::<StreamItem>(64);
+    tokio::spawn(async move {
+        use futures::SinkExt;
+        let mut tx = tx;
+        let mut last = after;
+        let mut delay = backoff.first;
+        loop {
+            let err = match d.stream(&id, last).await {
+                Ok(s) => {
+                    let mut s = std::pin::pin!(s);
+                    let mut err = None;
+                    while let Some(item) = s.next().await {
+                        match item {
+                            Ok(item) => {
+                                if let StreamItem::Event(e) = &item {
+                                    if e.seq <= last {
+                                        continue; // never repeat
+                                    }
+                                    last = e.seq;
+                                }
+                                delay = backoff.first;
+                                if tx.send(item).await.is_err() {
+                                    return; // consumer gone
+                                }
+                            }
+                            Err(e) => {
+                                err = Some(e);
+                                break;
+                            }
+                        }
+                    }
+                    err.unwrap_or_else(|| Error::Other("stream ended".into()))
+                }
+                Err(Error::Api(e)) if e.error.code == "not_found" => return,
+                Err(e) => e,
+            };
+            let msg = StreamItem::Reconnecting {
+                error: err.to_string(),
+            };
+            if tx.send(msg).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(backoff.max);
+        }
+    });
+    rx.boxed()
+}
+
+/// Parse one SSE event of the thread stream (unknown or malformed events are skipped).
+pub fn parse_item(name: &str, data: &str) -> Option<StreamItem> {
+    if name == TEXT_DELTA {
+        serde_json::from_str::<TextDelta>(data)
+            .ok()
+            .map(StreamItem::Delta)
+    } else {
+        serde_json::from_str::<ThreadEvent>(data)
+            .ok()
+            .map(StreamItem::Event)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_token_overrides_file() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join(lh_proto::API_TOKEN_FILE), "fromfile\n").unwrap();
+        assert_eq!(token_from(None, t.path()).as_deref(), Some("fromfile"));
+        assert_eq!(
+            token_from(Some("fromenv".into()), t.path()).as_deref(),
+            Some("fromenv")
+        );
+        assert_eq!(
+            token_from(Some(String::new()), t.path()).as_deref(),
+            Some("fromfile")
+        );
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(token_from(None, empty.path()), None);
+    }
+
+    #[test]
+    fn debug_hides_token() {
+        let d = Daemon::new("http://127.0.0.1:1/", Some("s3cret-token".into()));
+        let s = format!("{d:?}");
+        assert!(!s.contains("s3cret"), "{s}");
+        assert_eq!(d.base(), "http://127.0.0.1:1");
+    }
+}

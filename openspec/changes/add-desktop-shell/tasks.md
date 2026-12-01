@@ -7,7 +7,7 @@
 
 ## 2. Client library
 
-- [ ] 2.1 Extract `lh-client` (token discovery, requests, SSE follow with resume) from `lh-cli`; CLI uses it; existing CLI tests pass unchanged
+- [x] 2.1 Extract `lh-client` (token discovery, requests, SSE follow with resume) from `lh-cli`; CLI uses it; existing CLI tests pass unchanged
 
 ## 3. Desktop app
 
