@@ -31,5 +31,11 @@
 
 ## 6. Verification
 
-- [ ] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 6.2 Live: run `lhd`, `lh chat -m chatgpt/gpt-6-luna "Привет"`, continue the thread, stop mid-answer, restart `lhd` and show the transcript
+- [x] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 6.2 Live: run `lhd`, `lh chat -m chatgpt/gpt-6-luna "Привет"`, continue the thread, stop mid-answer, restart `lhd` and show the transcript
+  - 2026-12-01, macOS (M3), real data dir, signed-in ChatGPT plan, debug build, 3 model requests:
+    `lh chat -m chatgpt/gpt-6-luna "Привет"` → "Привет! Чем могу помочь?", exit 0, ~10 s, tokens in 56/out 11, thread id on stderr;
+    `lh chat -t <id> … "что я написал в первом сообщении?"` → "Ты написал: «Привет».", exit 0 (history sent; in 86 tokens);
+    long story + SIGINT after the first ~0.5 KB → exit 130, partial `assistant_message` + `turn_stopped` journaled;
+    `lhd` stopped (SIGINT) and restarted → `lh threads` shows the thread idle, `lh thread show` prints all three exchanges with the partial answer marked and `[stopped]`.
+    `api-token` created 0600 in the data dir; no token in the `lhd` logs. `lhd` stopped afterwards.
