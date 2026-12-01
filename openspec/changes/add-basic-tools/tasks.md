@@ -29,4 +29,6 @@
 - [x] 5.0 Test `only_known_types` for the `threads` spec scenario "Only known types" (added when archiving add-agent-loop): a turn with tool calls and an approval yields only listed event types
 
 - [ ] 5.1 CI: install `bubblewrap` on Ubuntu; fmt, clippy, tests, `openspec validate --all --strict`
-- [ ] 5.2 Live: `lh chat` with a real model — "найди TODO в ~/Projects/little-helper и сохрани список в ~/Documents/lh-todo.md" (search + approved write), "прочитай https://openspec.dev и кратко перескажи" (web_fetch), "запусти `cargo --version` в ~/Projects/little-helper" (approved shell)
+- [x] 5.2 Live: `lh chat` with a real model — "найди TODO в ~/Projects/little-helper и сохрани список в ~/Documents/lh-todo.md" (search + approved write), "прочитай https://openspec.dev и кратко перескажи" (web_fetch), "запусти `cargo --version` в ~/Projects/little-helper" (approved shell)
+
+  - Result (2026-12-01, chatgpt/gpt-6-luna, real data dirs, debug `lhd`; 3 `lh chat` messages = 7 model calls): (1) `fs_search` found 9 `TODO` matches (all test fixtures/spec text), `fs_write` approval showed the new-file preview for `~/Documents/lh-todo.md`, approved with `lh approve`, file written (then deleted after the check). (2) `web_fetch https://openspec.dev` 200 in 364 ms, accurate Russian summary. (3) `shell_run` approval showed `command: cargo --version`, workdir, `network: denied`, `sandbox: Seatbelt`; approved once; exit 0, `cargo 1.100.1`. `lh threads` / `lh thread show` display the approval details. `lhd` stopped afterwards.
