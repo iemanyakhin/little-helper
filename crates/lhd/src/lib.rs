@@ -5,6 +5,8 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod backup_api;
+pub mod clarify;
+pub mod clarify_api;
 pub mod inbox;
 pub mod inbox_api;
 pub mod logfile;
@@ -79,6 +81,7 @@ pub struct Daemon {
     threads: Arc<Threads>,
     backup: Arc<backup::Backup>,
     inbox: Arc<inbox::Inbox>,
+    clarify: Arc<clarify::Clarify>,
     token: Arc<str>,
     started: Instant,
 }
@@ -128,6 +131,11 @@ impl Daemon {
             modules.clone(),
             o.data_dir.clone(),
         ));
+        let clarify = Arc::new(clarify::Clarify::new(
+            inbox.clone(),
+            store.clone(),
+            time.clone(),
+        ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -156,6 +164,21 @@ impl Daemon {
                             inbox::MODULE,
                             None,
                             Arc::new(tools::inbox::InboxAdd(inbox.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::clarify::InboxList(clarify.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::clarify::InboxClarify(clarify.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::clarify::InboxProcess(clarify.clone())),
                         ),
                     time.clone(),
                 ))
@@ -176,6 +199,7 @@ impl Daemon {
             threads,
             backup,
             inbox,
+            clarify,
             token: Arc::from(token),
             started: Instant::now(),
         })
@@ -198,6 +222,10 @@ impl Daemon {
         &self.inbox
     }
 
+    pub fn clarify(&self) -> &Arc<clarify::Clarify> {
+        &self.clarify
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
@@ -215,6 +243,7 @@ impl Daemon {
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))
             .merge(inbox_api::routes().with_state(self.inbox.clone()))
+            .merge(clarify_api::routes().with_state(self.clarify.clone()))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(

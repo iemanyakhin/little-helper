@@ -5,6 +5,7 @@ mod backup;
 mod capture;
 mod chat;
 mod chatgpt;
+mod clarify;
 mod doctor;
 mod eval;
 mod mcp;
@@ -153,7 +154,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Inbox items: list, show, remove.
+    /// Inbox items: list, show, remove, clarify (suggestion cards), accept, reject.
     Inbox {
         #[command(subcommand)]
         command: InboxCommand,
@@ -417,6 +418,54 @@ enum InboxCommand {
     },
     /// Delete an item and its files.
     Rm { id: String },
+    /// Go through the Inbox: a suggestion card per item (needs the productivity module and a
+    /// model); answer a/d/e/r/s/q per card.
+    Clarify {
+        /// Only these items (default: every item in the Inbox).
+        ids: Vec<String>,
+        /// Clarify all in one batch and print the cards as JSON; accepts nothing.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accept an item's suggestion, optionally with changes.
+    Accept {
+        id: String,
+        /// action, project, waiting, someday, reference or trash.
+        #[arg(long)]
+        kind: Option<String>,
+        /// The next action (verb first).
+        #[arg(long)]
+        action: Option<String>,
+        /// Project outcome (`-` clears).
+        #[arg(long)]
+        project: Option<String>,
+        /// Context, e.g. @дом (`-` clears).
+        #[arg(long)]
+        context: Option<String>,
+        /// Due date: ISO date/datetime or a phrase like "в пятницу" (`-` clears).
+        #[arg(long)]
+        due: Option<String>,
+        /// Person, for kind waiting (`-` clears).
+        #[arg(long)]
+        waiting_on: Option<String>,
+        /// low, medium or high (`-` clears).
+        #[arg(long)]
+        energy: Option<String>,
+        /// Minutes (0 clears).
+        #[arg(long)]
+        estimate: Option<u32>,
+        /// Already done (two-minute rule).
+        #[arg(long)]
+        done: bool,
+        /// Remember the chosen date of an ambiguous phrase as a time rule.
+        #[arg(long)]
+        remember_rule: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reject an item's suggestion; the item stays in the Inbox.
+    Reject { id: String },
 }
 
 #[derive(Subcommand)]
@@ -567,6 +616,41 @@ async fn main() -> ExitCode {
             }
             InboxCommand::Show { id, json } => capture::show(&cli.daemon, &id, json).await,
             InboxCommand::Rm { id } => capture::rm(&cli.daemon, &id).await,
+            InboxCommand::Clarify { ids, json } => clarify::clarify(&cli.daemon, &ids, json).await,
+            InboxCommand::Accept {
+                id,
+                kind,
+                action,
+                project,
+                context,
+                due,
+                waiting_on,
+                energy,
+                estimate,
+                done,
+                remember_rule,
+                json,
+            } => {
+                let clear = |v: Option<String>| v.map(|s| if s == "-" { String::new() } else { s });
+                let edit = lh_proto::ClarifyEdit {
+                    kind,
+                    next_action: action,
+                    project: clear(project),
+                    context: clear(context),
+                    due: clear(due),
+                    waiting_on: clear(waiting_on),
+                    energy: clear(energy),
+                    estimate_min: estimate,
+                };
+                let a = clarify::AcceptArgs {
+                    edit,
+                    done,
+                    remember_rule,
+                    json,
+                };
+                clarify::accept(&cli.daemon, &id, a).await
+            }
+            InboxCommand::Reject { id } => clarify::reject(&cli.daemon, &id).await,
         },
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,

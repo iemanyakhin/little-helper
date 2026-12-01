@@ -126,7 +126,8 @@ pub fn unique_names(names: &[String]) -> Vec<String> {
     out
 }
 
-fn suggestion(text: &str, res: &Resolution, lang: Lang) -> Option<SuggestedDate> {
+/// A resolved phrase as a suggested date (`None` for a duration).
+pub(crate) fn suggestion(text: &str, res: &Resolution, lang: Lang) -> Option<SuggestedDate> {
     let mut s = SuggestedDate {
         text: text.to_string(),
         ..SuggestedDate::default()
@@ -262,7 +263,7 @@ impl Inbox {
             .allows(MODULE, None)
     }
 
-    fn publish(&self, change: &str, id: &str, item: Option<InboxItem>) {
+    pub(crate) fn publish(&self, change: &str, id: &str, item: Option<InboxItem>) {
         let _ = self.events.send(InboxChanged {
             change: change.into(),
             id: id.into(),

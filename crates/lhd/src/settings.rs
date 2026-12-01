@@ -80,6 +80,9 @@ pub struct ProductivitySettings {
     pub goals: bool,
     /// Part `weekly_review`.
     pub weekly_review: bool,
+    /// Model that clarifies Inbox items (add-tasks-clarify); `default_model` when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarify_model: Option<String>,
 }
 
 impl Default for ProductivitySettings {
@@ -88,6 +91,7 @@ impl Default for ProductivitySettings {
             enabled: false,
             goals: true,
             weekly_review: true,
+            clarify_model: None,
         }
     }
 }

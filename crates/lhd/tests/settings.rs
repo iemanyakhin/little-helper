@@ -320,7 +320,17 @@ async fn modules_listed() {
         ids(&p.jobs),
         ["morning_brief", "weekly_review", "goal_nudges"]
     );
-    assert_eq!(ids(&p.tools), ["goal_add", "inbox_add", "task_add"]);
+    assert_eq!(
+        ids(&p.tools),
+        [
+            "goal_add",
+            "inbox_add",
+            "inbox_clarify",
+            "inbox_list",
+            "inbox_process",
+            "task_add"
+        ]
+    );
 }
 
 /// module-registry "Fresh install".
