@@ -793,6 +793,9 @@ async fn extended_screen_commands() {
     assert_eq!(e.core.inbox_list("inbox").await.unwrap().len(), 1);
     assert!(e.core.inbox_suggestions().await.unwrap().is_empty());
     assert!(e.core.tasks_list("next").await.unwrap().is_empty());
+    let now = e.core.tasks_now(Some(3)).await.unwrap();
+    assert!(now.actions.is_empty());
+    assert_eq!(now.filters.limit, 3);
     assert_eq!(
         e.core.tasks_list("bogus").await.unwrap_err().code,
         "invalid_request"

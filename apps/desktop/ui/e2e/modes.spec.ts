@@ -80,7 +80,7 @@ const DATA = {
 }
 
 const SCREENS: [string, string, (p: Page) => Promise<void>][] = [
-  ['today', 'Сегодня', async (p) => void (await expect(p.getByTestId('due-item')).toHaveCount(1))],
+  ['today', 'Сегодня', async (p) => void (await expect(p.getByTestId('now-item')).toHaveCount(2))],
   ['inbox', 'Входящие', async (p) => void (await expect(p.getByTestId('inbox-item')).toHaveCount(2))],
   ['actions', 'Действия', async (p) => void (await expect(p.getByTestId('action')).toHaveCount(2))],
   [

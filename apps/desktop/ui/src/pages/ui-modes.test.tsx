@@ -222,26 +222,42 @@ describe('today, inbox and actions', () => {
 
   it('today counts', async () => {
     const today = localDate(new Date())
-    renderApp(
+    const { fake } = renderApp(
       {
         inbox: [
           { id: 'i1', text: 'a' },
           { id: 'i2', text: 'b' },
         ],
         tasks: [
-          { id: 'k1', title: 'Отправить отчёт', contexts: ['@компьютер'], due: { text: 'сегодня', value: today, display: 'сегодня' } },
           { id: 'k2', title: 'Когда-нибудь потом', contexts: [] },
+          { id: 'k1', title: 'Отправить отчёт', contexts: ['@компьютер'], due: { text: 'сегодня', value: today, display: 'сегодня' } },
           { id: 'k3', title: 'Ответ от Олега', status: 'waiting', waiting_on: 'Олег' },
         ],
+        stalledProjects: [{ id: 'p1', outcome: 'Ремонт кухни' }],
       },
       { hash: '#/today' },
     )
     expect(await screen.findByText('Во входящих: 2')).toBeInTheDocument()
-    const due = screen.getAllByTestId('due-item')
-    expect(due).toHaveLength(1)
-    expect(due[0]).toHaveTextContent('Отправить отчёт')
+    // the order is the daemon's ranking (`tasks_now`), not picked by the page
+    expect(called(fake, 'tasks_now')).toEqual([{ limit: 5 }])
+    const now = screen.getAllByTestId('now-item')
+    expect(now).toHaveLength(2)
+    expect(now[0]).toHaveTextContent('Отправить отчёт')
+    expect(now[0]).toHaveTextContent('сегодня')
+    expect(now[1]).toHaveTextContent('Когда-нибудь потом')
+    expect(screen.getByRole('list', { name: 'Проекты без следующего шага' })).toHaveTextContent('Ремонт кухни')
     expect(screen.getByRole('list', { name: 'Ожидаю' })).toHaveTextContent('Олег — Ответ от Олега')
-    expect(screen.getByRole('note')).toHaveTextContent('Предварительно')
+    expect(screen.queryByText(/Предварительно/)).toBeNull()
+  })
+
+  it('extended today shows why an action is ranked', async () => {
+    renderApp(
+      { tasks: [{ id: 'k1', title: 'Сдать налоги', due: { text: 'вчера', value: '2020-01-01', display: '1 янв' } }] },
+      { mode: 'extended', hash: '#/today' },
+    )
+    const [item] = await screen.findAllByTestId('now-item')
+    expect(item).toHaveTextContent('просрочено: 1 янв')
+    expect(item).toHaveTextContent('Почему: срок прошёл 2020-01-01 · «вчера»')
   })
 
   it('actions as a table in Extended mode', async () => {

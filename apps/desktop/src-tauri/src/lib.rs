@@ -11,7 +11,8 @@ use lh_client::StreamItem;
 use lh_proto::{
     ActivityList, CandidateRejected, ClarifyCard, ClarifyOutcome, Decision, FactErased, FactHit,
     GrantRevoked, InboxItem, McpAccess, MemoryCandidate, MemoryFact, ModelList, ModuleList,
-    PermissionsView, Reindexed, Rejected, SettingsView, TaskItem, Thread, ThreadEvent, UsageReport,
+    NowAnswer, PermissionsView, Reindexed, Rejected, SettingsView, TaskItem, Thread, ThreadEvent,
+    UsageReport,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -267,6 +268,11 @@ async fn tasks_list(core: State<'_, Core>, status: String) -> Result<Vec<TaskIte
 }
 
 #[tauri::command]
+async fn tasks_now(core: State<'_, Core>, limit: Option<usize>) -> Result<NowAnswer> {
+    core.tasks_now(limit).await
+}
+
+#[tauri::command]
 async fn unfollow(window: tauri::Window, core: State<'_, Core>) -> Result<()> {
     core.unfollow(window.label());
     Ok(())
@@ -475,6 +481,7 @@ pub fn run() {
             inbox_accept,
             inbox_reject,
             tasks_list,
+            tasks_now,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

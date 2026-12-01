@@ -46,6 +46,7 @@
     "allow-inbox-clarify",
     "allow-inbox-accept",
     "allow-inbox-reject",
-    "allow-tasks-list"
+    "allow-tasks-list",
+    "allow-tasks-now"
   ]
 }

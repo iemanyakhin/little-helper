@@ -68,8 +68,12 @@ The app SHALL have a «Действия» screen in both modes listing next acti
 - **THEN** the Actions screen shows a table with both and their energy and estimate
 
 ### Requirement: Today screen
-The app SHALL have a «Сегодня» screen in both modes with the Inbox count, overdue and due-today next actions and waiting items. Until the lists API (`add-tasks-lists`) is on main, Today SHALL label its selection as preliminary.
+The app SHALL have a «Сегодня» screen in both modes with the Inbox count, the next actions ranked by the daemon (`GET /v1/now`, through the `tasks_now` command) in the daemon's order, stalled projects and waiting items; the app SHALL NOT rank actions itself. Extended mode SHALL show the daemon's reasons for each action.
 
 #### Scenario: Today counts
-- **WHEN** the Inbox has two items and one next action is due today
-- **THEN** Today shows «Во входящих: 2» and lists the due action
+- **WHEN** the Inbox has two items, one next action is due today, another has no date and a project is stalled
+- **THEN** Today shows «Во входящих: 2», calls `tasks_now`, lists the due action first and shows the stalled project
+
+#### Scenario: Extended today shows why an action is ranked
+- **WHEN** the mode is Extended and an overdue action is ranked
+- **THEN** its row shows «просрочено» and the reason «срок прошёл …»

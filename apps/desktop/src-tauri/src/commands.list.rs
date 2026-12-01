@@ -42,4 +42,5 @@ pub const COMMANDS: &[&str] = &[
     "inbox_accept",
     "inbox_reject",
     "tasks_list",
+    "tasks_now",
 ];

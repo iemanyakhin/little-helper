@@ -13,8 +13,8 @@ use lh_proto::{
     AcceptCandidate, AcceptRequest, ActivityList, CandidateList, CandidateRejected, ClarifyCard,
     ClarifyOutcome, Decision, EditFact, EraseFact, FactErased, FactHit, FactHits, FactList,
     GrantRevoked, InboxItem, McpAccess, McpLog, MemoryCandidate, MemoryFact, ModelList, ModuleList,
-    PermissionsView, Reindexed, Rejected, SetPinned, SetPrivate, SettingsView, TaskItem, Thread,
-    ThreadEvent, UsageReport,
+    NowAnswer, PermissionsView, Reindexed, Rejected, SetPinned, SetPrivate, SettingsView, TaskItem,
+    Thread, ThreadEvent, UsageReport,
 };
 use serde::{Deserialize, Serialize};
 
@@ -561,6 +561,11 @@ impl Core {
     /// Task items with a status (`next`, `waiting`, `someday`, …, `all`).
     pub async fn tasks_list(&self, status: &str) -> Result<Vec<TaskItem>> {
         Ok(self.daemon().tasks(path_segment(status)?).await?.items)
+    }
+
+    /// "What now": next actions ranked by the daemon (`GET /v1/now`, spec: tasks-lists).
+    pub async fn tasks_now(&self, limit: Option<usize>) -> Result<NowAnswer> {
+        Ok(self.daemon().what_now(&[], None, None, limit).await?)
     }
 
     /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false

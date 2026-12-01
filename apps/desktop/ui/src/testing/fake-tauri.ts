@@ -36,6 +36,8 @@ export interface FakeOptions {
   suggestions?: Record<string, Record<string, unknown>>
   /** Task items (`status` defaults to `next`). */
   tasks?: { id: string; title: string; status?: string; contexts?: string[]; [k: string]: unknown }[]
+  /** Active projects without a next action (`tasks_now` → `stalled_projects`). */
+  stalledProjects?: { id: string; outcome: string }[]
 }
 
 export interface FakeHandle {
@@ -602,6 +604,32 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         if (!['all', 'next', 'waiting', 'someday', 'reference', 'done', 'trashed'].includes(a.status as string))
           throw err('invalid_request', `unknown status ${a.status}`)
         return [...tasks.values()].filter((x) => a.status === 'all' || x.status === a.status)
+      case 'tasks_now': {
+        // a simplified daemon ranking: overdue, due today, dated, undated; then by age
+        const d0 = new Date()
+        const p2 = (k: number) => String(k).padStart(2, '0')
+        const today = `${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}`
+        const day = (x: Record<string, unknown>) => ((x.due as { value?: string } | undefined)?.value ?? '').slice(0, 10)
+        const rank = (x: Record<string, unknown>) => (!day(x) ? 3 : day(x) < today ? 0 : day(x) === today ? 1 : 2)
+        const why = (x: Record<string, unknown>) =>
+          !day(x) ? [] : day(x) < today ? [`overdue since ${day(x)}`] : day(x) === today ? ['due today'] : [`due ${day(x)}`]
+        const open = [...tasks.values()]
+          .filter((x) => x.status === 'next')
+          .sort((a, b) => rank(a) - rank(b) || day(a).localeCompare(day(b)) || String(a.created_at).localeCompare(String(b.created_at)))
+        const limit = (a.limit as number | null) ?? 5
+        return {
+          now: new Date().toISOString(),
+          filters: { limit },
+          actions: open.slice(0, limit).map((item) => ({ item, reasons: why(item) })),
+          total: open.length,
+          stalled_projects: (opts.stalledProjects ?? []).map((p) => ({
+            ...p,
+            status: 'active',
+            created_at: '2026-11-01T09:00:00Z',
+            updated_at: '2026-11-01T09:00:00Z',
+          })),
+        }
+      }
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }

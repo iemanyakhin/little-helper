@@ -264,6 +264,30 @@ export interface TaskItem {
   updated_at: string
 }
 
+export interface Project {
+  id: string
+  outcome: string
+  status: string
+  created_at: string
+  updated_at: string
+  completed_at?: string
+}
+
+/** One ranked next action with the daemon's reasons (`GET /v1/now`). */
+export interface RankedAction {
+  item: TaskItem
+  project?: Project
+  reasons: string[]
+}
+
+export interface NowAnswer {
+  now: string
+  filters: { contexts?: string[]; time_min?: number; energy?: string; limit: number }
+  actions: RankedAction[]
+  total: number
+  stalled_projects: Project[]
+}
+
 /** Error of a rejected command: `not_running`, an API error code, or `failed`. */
 export interface CmdError {
   code: string
@@ -313,6 +337,7 @@ export interface Commands {
   inbox_accept: [{ id: string }, { inbox: InboxItem; item?: TaskItem }]
   inbox_reject: [{ id: string }, { id: string }]
   tasks_list: [{ status: string }, TaskItem[]]
+  tasks_now: [{ limit: number | null }, NowAnswer]
 }
 
 export type WireDecision = 'allow' | 'deny' | 'allow_thread'

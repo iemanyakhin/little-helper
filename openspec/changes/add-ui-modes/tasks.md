@@ -7,7 +7,7 @@
 
 ## 2. App commands
 
-- [x] 2.1 `set_ui_mode`, `usage`, `activity`, `permissions`, `revoke_grant`, `mcp_log`, `memory_search`, `memory_reindex`, `inbox_list`, `inbox_suggestions`, `inbox_clarify`, `inbox_accept`, `inbox_reject`, `tasks_list` (core, commands list, capability)
+- [x] 2.1 `set_ui_mode`, `usage`, `activity`, `permissions`, `revoke_grant`, `mcp_log`, `memory_search`, `memory_reindex`, `inbox_list`, `inbox_suggestions`, `inbox_clarify`, `inbox_accept`, `inbox_reject`, `tasks_list`, `tasks_now` (core, commands list, capability; `tasks_now` added with 5.4)
 - [x] 2.2 Tests `switching_writes_the_setting`, `extended_screen_commands` (`src-tauri/tests/commands.rs`)
 
 ## 3. Screens
@@ -27,4 +27,4 @@
 - [x] 5.1 `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`
 - [x] 5.2 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 5.3 Manual, by the user (the app reads the Keychain): open the app, switch modes, check the Extended screens against real data; set `usage.prices` for paid models
-- [ ] 5.4 After `add-tasks-lists` is on main: Today uses `GET /v1/now` and drops the preliminary note
+- [x] 5.4 After `add-tasks-lists` is on main: Today uses `GET /v1/now` and drops the preliminary note (`tasks_now` command; Vitest: today counts, extended today shows why an action is ranked)

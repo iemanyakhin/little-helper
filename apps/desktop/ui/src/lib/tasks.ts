@@ -1,6 +1,6 @@
 // Small views over task items for Today and Actions (add-ui-modes). The "what now" ranking
-// belongs to the daemon (`GET /v1/now`, add-tasks-lists); until it is on main, Today shows
-// overdue and due-today items picked here and says so.
+// and its reasons come from the daemon (`GET /v1/now`, add-tasks-lists); here they are only
+// shown.
 
 import type { TaskItem } from '@/lib/api'
 
@@ -9,26 +9,27 @@ const pad = (n: number) => String(n).padStart(2, '0')
 /** Local date `YYYY-MM-DD` of `d`. */
 export const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
-/** The due date (`YYYY-MM-DD`) of an item, as computed by the daemon. */
-export const dueDate = (i: TaskItem) => i.due?.value?.slice(0, 10) ?? null
-
 export type Urgency = 'overdue' | 'today'
 
-export function urgency(i: TaskItem, today: string): Urgency | null {
-  const d = dueDate(i)
-  if (!d) return null
-  if (d < today) return 'overdue'
-  return d === today ? 'today' : null
+/** Urgency of a ranked action, from the daemon's reasons. */
+export function urgencyOf(reasons: string[]): Urgency | null {
+  if (reasons.some((r) => r.startsWith('overdue since '))) return 'overdue'
+  return reasons.includes('due today') ? 'today' : null
 }
 
-/** Overdue first, then due today; by due date, then age. */
-export function dueNow(items: TaskItem[], today: string): (TaskItem & { urgency: Urgency })[] {
-  return items
-    .flatMap((i) => {
-      const u = urgency(i, today)
-      return u ? [{ ...i, urgency: u }] : []
-    })
-    .sort((a, b) => (dueDate(a)! < dueDate(b)! ? -1 : dueDate(a)! > dueDate(b)! ? 1 : a.created_at < b.created_at ? -1 : 1))
+/** A daemon reason (`overdue since 2026-11-30`, `due today`, `fits 15 min`, …) in Russian; unknown ones as is. */
+export function reasonText(r: string): string {
+  const m = (re: RegExp) => r.match(re)?.[1]
+  let v: string | undefined
+  if ((v = m(/^overdue since (.+)$/))) return `срок прошёл ${v}`
+  if (r === 'due today') return 'срок сегодня'
+  if (r === 'due date to clarify') return 'срок уточнить'
+  if ((v = m(/^due (.+)$/))) return `срок ${v}`
+  if ((v = m(/^context (.+)$/))) return `контекст ${v}`
+  if ((v = m(/^fits (\d+) min$/))) return `успеть за ${v} мин`
+  if (r === 'no estimate') return 'без оценки времени'
+  if ((v = m(/^energy (.+)$/))) return `энергия ${v}`
+  return r
 }
 
 /** Items grouped by their first context (items without one last), groups sorted by name. */
