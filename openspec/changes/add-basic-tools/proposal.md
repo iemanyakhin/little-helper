@@ -22,7 +22,9 @@ Out of scope: office formats (Ф4/Ф6), web search (via MCP in Ф5), code-specif
 - `platform-sandbox`: the OS sandbox interface and its macOS/Linux implementations.
 
 ### Modified Capabilities
-None (the agent-loop registry and approval behavior are reused unchanged).
+- `cli-doctor`: the check set gains `sandbox` (the availability probe of `platform-sandbox`).
+
+The agent-loop registry and approval behavior are reused; `approval_requested` gains an optional `details` field (see design.md, Deviations).
 
 ## Impact
 

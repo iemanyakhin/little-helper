@@ -67,6 +67,63 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
     out.success();
 }
 
+/// cli-doctor "Models listed": a fake Ollama `/api/tags` answers with two models.
+#[test]
+fn models_listed() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let body = r#"{"models":[{"name":"qwen3.5:4b"},{"name":"llama3:8b"}]}"#;
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let home = tempfile::tempdir().unwrap();
+    let out = lh(&home)
+        .env("LH_OLLAMA_URL", &url)
+        .args(["doctor", "--json"])
+        .assert();
+    let v: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let c = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "local_model")
+        .unwrap()
+        .clone();
+    assert_eq!(c["status"], "ok", "{c}");
+    let msg = c["message"].as_str().unwrap();
+    assert!(
+        msg.contains("qwen3.5:4b") && msg.contains("llama3:8b"),
+        "{msg}"
+    );
+}
+
+/// cli-doctor "Sandbox check": `sandbox` comes after `office` and before `daemon`.
+#[test]
+fn sandbox_check() {
+    let home = tempfile::tempdir().unwrap();
+    let out = lh(&home).args(["doctor", "--json"]).assert();
+    let v: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let ids: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    let pos = |id: &str| ids.iter().position(|i| *i == id).unwrap();
+    assert_eq!(pos("sandbox"), pos("office") + 1, "{ids:?}");
+    assert_eq!(pos("daemon"), pos("sandbox") + 1, "{ids:?}");
+}
+
 /// platform-sandbox "Availability probe": `ok` with the mechanism name, or `warn` with what to
 /// install.
 #[test]
