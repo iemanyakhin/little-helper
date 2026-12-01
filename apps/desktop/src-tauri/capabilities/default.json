@@ -32,6 +32,20 @@
     "allow-memory-accept",
     "allow-memory-reject",
     "allow-list-modules",
-    "allow-set-module"
+    "allow-set-module",
+    "allow-set-ui-mode",
+    "allow-usage",
+    "allow-activity",
+    "allow-permissions",
+    "allow-revoke-grant",
+    "allow-mcp-log",
+    "allow-memory-search",
+    "allow-memory-reindex",
+    "allow-inbox-list",
+    "allow-inbox-suggestions",
+    "allow-inbox-clarify",
+    "allow-inbox-accept",
+    "allow-inbox-reject",
+    "allow-tasks-list"
   ]
 }

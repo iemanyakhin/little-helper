@@ -9,6 +9,8 @@ pub mod clarify;
 pub mod clarify_api;
 pub mod inbox;
 pub mod inbox_api;
+pub mod insights;
+pub mod insights_api;
 pub mod logfile;
 pub mod memory;
 pub mod memory_api;
@@ -240,6 +242,7 @@ impl Daemon {
             .merge(models::routes())
             .merge(settings_api::routes())
             .merge(memory_api::routes())
+            .merge(insights_api::routes())
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))
             .merge(inbox_api::routes().with_state(self.inbox.clone()))

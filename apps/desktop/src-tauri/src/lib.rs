@@ -9,8 +9,9 @@ use std::sync::Mutex;
 
 use lh_client::StreamItem;
 use lh_proto::{
-    CandidateRejected, Decision, FactErased, MemoryCandidate, MemoryFact, ModelList, ModuleList,
-    SettingsView, Thread, ThreadEvent,
+    ActivityList, CandidateRejected, ClarifyCard, ClarifyOutcome, Decision, FactErased, FactHit,
+    GrantRevoked, InboxItem, McpAccess, MemoryCandidate, MemoryFact, ModelList, ModuleList,
+    PermissionsView, Reindexed, Rejected, SettingsView, TaskItem, Thread, ThreadEvent, UsageReport,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -184,6 +185,85 @@ async fn memory_accept(
 #[tauri::command]
 async fn memory_reject(core: State<'_, Core>, id: String) -> Result<CandidateRejected> {
     core.memory_reject(&id).await
+}
+
+#[tauri::command]
+async fn set_ui_mode(core: State<'_, Core>, mode: String) -> Result<SettingsView> {
+    core.set_ui_mode(&mode).await
+}
+
+#[tauri::command]
+async fn usage(core: State<'_, Core>, days: u32) -> Result<UsageReport> {
+    core.usage(days).await
+}
+
+#[tauri::command]
+async fn activity(core: State<'_, Core>, limit: usize) -> Result<ActivityList> {
+    core.activity(limit).await
+}
+
+#[tauri::command]
+async fn permissions(core: State<'_, Core>) -> Result<PermissionsView> {
+    core.permissions().await
+}
+
+#[tauri::command]
+async fn revoke_grant(
+    core: State<'_, Core>,
+    thread_id: String,
+    tool: String,
+) -> Result<GrantRevoked> {
+    core.revoke_grant(&thread_id, &tool).await
+}
+
+#[tauri::command]
+async fn mcp_log(core: State<'_, Core>, limit: usize) -> Result<Vec<McpAccess>> {
+    core.mcp_log(limit).await
+}
+
+#[tauri::command]
+async fn memory_search(
+    core: State<'_, Core>,
+    q: String,
+    limit: usize,
+    history: bool,
+) -> Result<Vec<FactHit>> {
+    core.memory_search(&q, limit, history).await
+}
+
+#[tauri::command]
+async fn memory_reindex(core: State<'_, Core>) -> Result<Reindexed> {
+    core.memory_reindex().await
+}
+
+#[tauri::command]
+async fn inbox_list(core: State<'_, Core>, status: String) -> Result<Vec<InboxItem>> {
+    core.inbox_list(&status).await
+}
+
+#[tauri::command]
+async fn inbox_suggestions(core: State<'_, Core>) -> Result<Vec<ClarifyCard>> {
+    core.inbox_suggestions().await
+}
+
+#[tauri::command]
+async fn inbox_clarify(core: State<'_, Core>, id: String) -> Result<ClarifyCard> {
+    core.inbox_clarify(&id).await
+}
+
+#[tauri::command]
+async fn inbox_accept(core: State<'_, Core>, id: String) -> Result<ClarifyOutcome> {
+    core.inbox_accept(&id).await
+}
+
+#[tauri::command]
+async fn inbox_reject(core: State<'_, Core>, id: String) -> Result<Rejected> {
+    core.inbox_reject(&id).await
+}
+
+#[tauri::command]
+async fn tasks_list(core: State<'_, Core>, status: String) -> Result<Vec<TaskItem>> {
+    core.tasks_list(&status).await
 }
 
 #[tauri::command]
@@ -381,6 +461,20 @@ pub fn run() {
             memory_reject,
             list_modules,
             set_module,
+            set_ui_mode,
+            usage,
+            activity,
+            permissions,
+            revoke_grant,
+            mcp_log,
+            memory_search,
+            memory_reindex,
+            inbox_list,
+            inbox_suggestions,
+            inbox_clarify,
+            inbox_accept,
+            inbox_reject,
+            tasks_list,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

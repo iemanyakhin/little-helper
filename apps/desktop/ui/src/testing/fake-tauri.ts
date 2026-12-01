@@ -25,6 +25,17 @@ export interface FakeOptions {
   }[]
   /** Threads with their journals, oldest first. */
   threads?: { id: string; title: string; events: { type: string; [k: string]: unknown }[] }[]
+  /** `ui.mode` in the daemon settings (absent: the key is not reported). */
+  uiMode?: 'simple' | 'extended'
+  /** `usage` result (default: an empty report). */
+  usage?: Record<string, unknown>
+  /** `mcp_log` entries, newest first. */
+  mcpLog?: { time: string; client: string; tool: string; query: string; results: number }[]
+  /** Inbox items (`status: inbox`) and suggestions by item id. */
+  inbox?: { id: string; text: string; channel?: string; created_at?: string }[]
+  suggestions?: Record<string, Record<string, unknown>>
+  /** Task items (`status` defaults to `next`). */
+  tasks?: { id: string; title: string; status?: string; contexts?: string[]; [k: string]: unknown }[]
 }
 
 export interface FakeHandle {
@@ -36,6 +47,9 @@ export interface FakeHandle {
   threads: Map<string, { id: string; title: string; created_at: string; updated_at: string; status: string }>
   events: Map<string, Record<string, unknown>[]>
   running: boolean
+  inbox: Map<string, Record<string, unknown>>
+  suggestions: Map<string, Record<string, unknown>>
+  tasks: Map<string, Record<string, unknown>>
 }
 
 export function installFakeTauri(opts: FakeOptions = {}) {
@@ -58,6 +72,24 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     default_model: opts.defaultModel === undefined ? 'fake/echo' : opts.defaultModel,
     values: { modules: { productivity: { enabled: false, goals: true, weekly_review: true } } },
   }
+  if (opts.uiMode) settings.values.ui = { mode: opts.uiMode }
+  const inbox: FakeHandle['inbox'] = new Map()
+  const suggestions: FakeHandle['suggestions'] = new Map()
+  const tasks: FakeHandle['tasks'] = new Map()
+  for (const i of opts.inbox ?? [])
+    inbox.set(i.id, {
+      id: i.id,
+      text: i.text,
+      status: 'inbox',
+      source: { channel: i.channel ?? 'app' },
+      created_at: i.created_at ?? '2026-11-01T09:00:00Z',
+      updated_at: i.created_at ?? '2026-11-01T09:00:00Z',
+      attachments: [],
+    })
+  for (const [k, v] of Object.entries(opts.suggestions ?? {}))
+    suggestions.set(k, { inbox_id: k, kind: 'action', model: 'fake/echo', created_at: '2026-11-01T09:00:00Z', ...v })
+  for (const x of opts.tasks ?? [])
+    tasks.set(x.id, { status: 'next', contexts: [], created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', ...x })
   let shortcut = { shortcut: 'Alt+Shift+Space', registered: true, error: null as string | null }
   let follower: { threadId: string; ch: { onmessage: (i: unknown) => void } } | null = null
   const turns = new Map<string, { stop: boolean; allowThread: Set<string>; thread: string }>()
@@ -287,6 +319,53 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     }
   }
 
+  // ---- add-ui-modes: activity, permissions and search folded from the fake's state ----
+  const TOOLS = [
+    { name: 'fs_write', risk: 'write', always_ask: false, active: true },
+    { name: 'inbox_add', risk: 'write', always_ask: false, module: 'productivity', active: false },
+    { name: 'memory_remember', risk: 'write', always_ask: false, active: true },
+    { name: 'memory_search', risk: 'read', always_ask: false, active: true },
+    { name: 'settings_change', risk: 'write', always_ask: true, active: true },
+    { name: 'time_now', risk: 'read', always_ask: false, active: true },
+  ]
+  const grantsOf = (threadId: string) => {
+    const out: { tool: string; seq: number; ts: string }[] = []
+    for (const e of events.get(threadId) ?? []) {
+      if (e.type === 'approval_resolved' && e.decision === 'allow_thread' && !out.some((g) => g.tool === e.tool))
+        out.push({ tool: e.tool as string, seq: e.seq as number, ts: e.ts as string })
+      if (e.type === 'grant_revoked') out.splice(0, out.length, ...out.filter((g) => g.tool !== e.tool))
+    }
+    return out
+  }
+  const activity = () => {
+    const out: Record<string, unknown>[] = []
+    for (const [tid, list] of events) {
+      const title = threads.get(tid)?.title ?? null
+      for (const e of list) {
+        if (e.type !== 'turn_started') continue
+        const mine = list.filter((x) => x.turn_id === e.turn_id)
+        const end = mine.find((x) => ['turn_finished', 'turn_failed', 'turn_stopped'].includes(x.type as string))
+        const usage = (end?.usage ?? {}) as { input_tokens?: number; output_tokens?: number }
+        out.push({
+          thread_id: tid,
+          thread_title: title,
+          turn_id: e.turn_id,
+          model: e.model,
+          started_at: e.ts,
+          finished_at: end?.ts ?? null,
+          status: !end ? 'running' : end.type === 'turn_finished' ? 'finished' : end.type === 'turn_failed' ? 'failed' : 'stopped',
+          ...(end?.type === 'turn_failed' ? { error_class: end.class, error: end.message } : {}),
+          tool_calls: mine.filter((x) => x.type === 'tool_call').length,
+          approvals: mine.filter((x) => x.type === 'approval_requested').length,
+          input_tokens: usage.input_tokens ?? null,
+          output_tokens: usage.output_tokens ?? null,
+          cost_usd: null,
+        })
+      }
+    }
+    return out.sort((a, b) => ((a.started_at as string) < (b.started_at as string) ? 1 : -1))
+  }
+
   const need = () => {
     if (!handle.running) throw err('not_running', 'the daemon is not running')
   }
@@ -432,6 +511,97 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         p[key] = a.enabled as boolean
         return view()
       }
+      case 'set_ui_mode':
+        if (a.mode !== 'simple' && a.mode !== 'extended') throw err('invalid_request', `unknown mode ${a.mode}`)
+        settings.values.ui = { mode: a.mode }
+        return view()
+      case 'usage':
+        return (
+          opts.usage ?? {
+            days: a.days,
+            from: '2026-10-03',
+            to: '2026-11-01',
+            models: [],
+            per_day: [],
+            total: { turns: 0, input_tokens: 0, output_tokens: 0, cost_usd: null },
+            unpriced: [],
+          }
+        )
+      case 'activity':
+        return { turns: activity().slice(0, a.limit as number) }
+      case 'permissions': {
+        const grants = [...threads.values()].flatMap((th) =>
+          grantsOf(th.id).map((g) => ({ thread_id: th.id, thread_title: th.title, tool: g.tool, granted_at: g.ts, seq: g.seq })),
+        )
+        return { tools: TOOLS, grants }
+      }
+      case 'revoke_grant': {
+        const tid = a.threadId as string
+        if (!grantsOf(tid).some((g) => g.tool === a.tool)) throw err('not_found', `${a.tool} is not allowed for the thread`)
+        const e = push(tid, { type: 'grant_revoked', tool: a.tool })
+        return { thread_id: tid, tool: a.tool, seq: e.seq }
+      }
+      case 'mcp_log':
+        return (opts.mcpLog ?? []).slice(0, a.limit as number)
+      case 'memory_search': {
+        const words = String(a.q ?? '')
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w.slice(0, 5))
+        return [...facts.values()]
+          .filter((f) => a.history || !f.valid_to)
+          .map((f) => {
+            const text = String(f.text).toLowerCase()
+            const hits = words.filter((w) => text.includes(w)).length
+            return { ...f, current: !f.valid_to, score: hits ? hits / 60 : 0 }
+          })
+          .filter((f) => f.score > 0)
+          .sort((x, y) => y.score - x.score)
+          .slice(0, a.limit as number)
+      }
+      case 'memory_reindex':
+        return { facts: facts.size }
+      case 'inbox_list':
+        return [...inbox.values()].filter((i) => a.status === 'all' || i.status === a.status)
+      case 'inbox_suggestions':
+        return [...suggestions.entries()]
+          .filter(([k]) => inbox.get(k)?.status === 'inbox')
+          .map(([k, s]) => ({ item: inbox.get(k), suggestion: s }))
+      case 'inbox_clarify': {
+        const item = inbox.get(a.id as string)
+        if (!item) throw err('not_found', 'no such item')
+        await sleep(delay)
+        const s = { inbox_id: item.id, kind: 'action', next_action: item.text, model: 'fake/echo', created_at: now(), reason: 'Одно действие' }
+        suggestions.set(item.id as string, s)
+        return { item, suggestion: s }
+      }
+      case 'inbox_accept': {
+        const item = inbox.get(a.id as string)
+        const s = suggestions.get(a.id as string)
+        if (!item || !s) throw err('not_found', 'no suggestion')
+        item.status = 'processed'
+        suggestions.delete(a.id as string)
+        const task = {
+          id: id('task'),
+          title: s.next_action ?? item.text,
+          status: s.kind === 'waiting' ? 'waiting' : 'next',
+          contexts: s.context ? [s.context] : [],
+          ...(s.due ? { due: s.due } : {}),
+          inbox_id: item.id,
+          created_at: now(),
+          updated_at: now(),
+        }
+        tasks.set(task.id, task)
+        return { inbox: item, item: task }
+      }
+      case 'inbox_reject':
+        if (!suggestions.delete(a.id as string)) throw err('not_found', 'no suggestion')
+        return { id: a.id }
+      case 'tasks_list':
+        if (!['all', 'next', 'waiting', 'someday', 'reference', 'done', 'trashed'].includes(a.status as string))
+          throw err('invalid_request', `unknown status ${a.status}`)
+        return [...tasks.values()].filter((x) => a.status === 'all' || x.status === a.status)
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }
@@ -444,6 +614,9 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     settings,
     threads,
     events,
+    inbox,
+    suggestions,
+    tasks,
     running: opts.running ?? true,
     emit(name, payload) {
       for (const cb of listeners.get(name) ?? []) cb({ payload })

@@ -715,3 +715,86 @@ async fn toggle_the_productivity_module() {
         .unwrap_err();
     assert_eq!(err.code, "invalid_request", "{err:?}");
 }
+
+/// ui-modes "Switching writes the setting" (command side): `set_ui_mode` patches only
+/// `ui.mode` and rejects other values.
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_writes_the_setting() {
+    let e = Env::running().await;
+    let v = e.core.set_ui_mode("extended").await.unwrap();
+    assert_eq!(v.values["ui"]["mode"], "extended");
+    assert_eq!(
+        e.core.get_settings().await.unwrap().values["ui"]["mode"],
+        "extended"
+    );
+    let err = e.core.set_ui_mode("expert").await.unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+}
+
+/// ui-modes "Revoke allow-for-thread" and the Extended screens' commands against lhd:
+/// activity, usage, permissions, revoke, MCP log, memory search and reindex, Inbox, tasks.
+#[tokio::test(flavor = "multi_thread")]
+async fn extended_screen_commands() {
+    let e = Env::running().await;
+    let sent = e.core.send_message(None, "write:one", None).await.unwrap();
+    let id = sent.thread.id;
+    let sink = Sink::default();
+    sink.attach(&e.core, "main", &id, 0).await;
+    sink.wait(|k| matches!(k, EventKind::ApprovalRequested { .. }))
+        .await;
+    e.core
+        .resolve_approval(&id, "call-1", Decision::AllowThread)
+        .await
+        .unwrap();
+    sink.wait(is_end).await;
+    e.core.unfollow("main");
+
+    let a = e.core.activity(10).await.unwrap();
+    assert_eq!(a.turns.len(), 1);
+    assert_eq!(a.turns[0].thread_id, id);
+    assert_eq!(a.turns[0].approvals, 1);
+    let u = e.core.usage(7).await.unwrap();
+    assert_eq!(u.total.turns, 1);
+    let p = e.core.permissions().await.unwrap();
+    assert_eq!(p.grants.len(), 1);
+    assert_eq!(p.grants[0].tool, "note_write");
+    e.core.revoke_grant(&id, "note_write").await.unwrap();
+    assert!(e.core.permissions().await.unwrap().grants.is_empty());
+    let err = e.core.revoke_grant(&id, "../x").await.unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+
+    assert!(e.core.mcp_log(50).await.unwrap().is_empty());
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let _: lh_proto::MemoryFact = d
+        .post(
+            "/v1/memory/facts",
+            &serde_json::json!({"text": "Собаку зовут Шарик", "kind": "person"}),
+        )
+        .await
+        .unwrap();
+    let hits = e
+        .core
+        .memory_search("Шарик собака", 10, false)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].score > 0.0);
+    assert_eq!(e.core.memory_reindex().await.unwrap().facts, 1);
+    // the search from the app is not an MCP request
+    assert!(e.core.mcp_log(50).await.unwrap().is_empty());
+
+    let _: lh_proto::InboxItem = d
+        .post(
+            "/v1/inbox",
+            &serde_json::json!({"text": "Позвонить в банк"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(e.core.inbox_list("inbox").await.unwrap().len(), 1);
+    assert!(e.core.inbox_suggestions().await.unwrap().is_empty());
+    assert!(e.core.tasks_list("next").await.unwrap().is_empty());
+    assert_eq!(
+        e.core.tasks_list("bogus").await.unwrap_err().code,
+        "invalid_request"
+    );
+}

@@ -132,6 +132,138 @@ export interface ModuleList {
   modules: ModuleInfo[]
 }
 
+// ---- add-ui-modes ----
+
+export type UiMode = 'simple' | 'extended'
+
+export interface UsageTotals {
+  turns: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number | null
+}
+
+export interface UsageReport {
+  days: number
+  from: string
+  to: string
+  models: (UsageTotals & { model: string })[]
+  per_day: (UsageTotals & { date: string })[]
+  total: UsageTotals
+  unpriced: string[]
+}
+
+export interface TurnSummary {
+  thread_id: string
+  thread_title: string | null
+  turn_id: string
+  model: string
+  started_at: string
+  finished_at: string | null
+  status: 'running' | 'finished' | 'failed' | 'stopped' | 'interrupted'
+  error_class?: string
+  error?: string
+  tool_calls: number
+  approvals: number
+  input_tokens: number | null
+  output_tokens: number | null
+  cost_usd: number | null
+}
+
+export interface ActivityList {
+  turns: TurnSummary[]
+}
+
+export interface ToolPermission {
+  name: string
+  risk: 'read' | 'write' | 'external'
+  always_ask: boolean
+  module?: string
+  part?: string
+  active: boolean
+}
+
+export interface ThreadGrant {
+  thread_id: string
+  thread_title: string | null
+  tool: string
+  granted_at: string
+  seq: number
+}
+
+export interface PermissionsView {
+  tools: ToolPermission[]
+  grants: ThreadGrant[]
+}
+
+export interface McpAccess {
+  time: string
+  client: string
+  tool: string
+  query: string
+  results: number
+}
+
+export type FactHit = MemoryFact & { current: boolean; score: number }
+
+export interface SuggestedDate {
+  text: string
+  value?: string
+  end?: string
+  granularity?: string
+  display?: string
+  candidates?: string[]
+  question?: string
+}
+
+export interface InboxItem {
+  id: string
+  text: string
+  status: string
+  source: { channel: string; ref?: string }
+  created_at: string
+  updated_at: string
+  suggested_due?: SuggestedDate
+}
+
+export interface ClarifySuggestion {
+  inbox_id: string
+  kind: string
+  next_action?: string
+  project?: string
+  context?: string
+  due_phrase?: string
+  due?: SuggestedDate
+  waiting_on?: string
+  energy?: string
+  estimate_min?: number
+  two_minute?: boolean
+  reason?: string
+  warnings?: string[]
+  model: string
+  created_at: string
+}
+
+export interface ClarifyCard {
+  item: InboxItem
+  suggestion: ClarifySuggestion
+}
+
+export interface TaskItem {
+  id: string
+  title: string
+  notes?: string
+  status: string
+  contexts: string[]
+  project_id?: string
+  energy?: string
+  estimate_min?: number
+  due?: SuggestedDate
+  waiting_on?: string
+  created_at: string
+  updated_at: string
+}
+
 /** Error of a rejected command: `not_running`, an API error code, or `failed`. */
 export interface CmdError {
   code: string
@@ -167,6 +299,20 @@ export interface Commands {
   memory_reject: [{ id: string }, { rejected: string }]
   list_modules: [undefined, ModuleList]
   set_module: [{ id: string; part: string | null; enabled: boolean }, SettingsView]
+  set_ui_mode: [{ mode: UiMode }, SettingsView]
+  usage: [{ days: number }, UsageReport]
+  activity: [{ limit: number }, ActivityList]
+  permissions: [undefined, PermissionsView]
+  revoke_grant: [{ threadId: string; tool: string }, { thread_id: string; tool: string; seq: number }]
+  mcp_log: [{ limit: number }, McpAccess[]]
+  memory_search: [{ q: string; limit: number; history: boolean }, FactHit[]]
+  memory_reindex: [undefined, { facts: number }]
+  inbox_list: [{ status: string }, InboxItem[]]
+  inbox_suggestions: [undefined, ClarifyCard[]]
+  inbox_clarify: [{ id: string }, ClarifyCard]
+  inbox_accept: [{ id: string }, { inbox: InboxItem; item?: TaskItem }]
+  inbox_reject: [{ id: string }, { id: string }]
+  tasks_list: [{ status: string }, TaskItem[]]
 }
 
 export type WireDecision = 'allow' | 'deny' | 'allow_thread'

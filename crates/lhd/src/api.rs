@@ -44,7 +44,9 @@ fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response
 impl IntoResponse for ThreadsError {
     fn into_response(self) -> Response {
         match &self {
-            ThreadsError::NotFound(_) | ThreadsError::ApprovalNotFound(_) => {
+            ThreadsError::NotFound(_)
+            | ThreadsError::ApprovalNotFound(_)
+            | ThreadsError::GrantNotFound(_) => {
                 error(StatusCode::NOT_FOUND, "not_found", self.to_string())
             }
             ThreadsError::InvalidRequest(m) => {

@@ -61,6 +61,83 @@ pub struct SettingsFile {
     /// Goal reminders (spec: settings, "Nudge settings schema"; behavior comes later).
     #[serde(default)]
     pub nudges: NudgeSettings,
+    /// Desktop app view (spec: daemon-insights, "UI mode setting").
+    #[serde(default)]
+    pub ui: UiSettings,
+    /// Cost of model usage (spec: daemon-insights, "Usage report").
+    #[serde(default)]
+    pub usage: UsageSettings,
+}
+
+/// `ui:` section: how the desktop app shows itself.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    pub mode: UiMode,
+}
+
+/// Simple or Extended mode of the desktop app (docs/design/ui-research.md §5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiMode {
+    #[default]
+    Simple,
+    Extended,
+}
+
+/// `usage:` section.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsageSettings {
+    /// Prices per model address, USD per million tokens:
+    /// `{"openrouter/mistral-nemo": {"input": 0.02, "output": 0.04}}`.
+    pub prices: Option<serde_json::Value>,
+}
+
+/// USD per million input and output tokens of one model.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+}
+
+impl UsageSettings {
+    /// The valid prices (invalid entries are rejected by [`validate`] before they are saved).
+    pub fn price_table(&self) -> std::collections::HashMap<String, Price> {
+        self.prices
+            .as_ref()
+            .and_then(|v| v.as_object())
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| parse_price(v).ok().map(|p| (k.clone(), p)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn parse_price(v: &serde_json::Value) -> Result<Price, String> {
+    let o = v
+        .as_object()
+        .ok_or("expected {\"input\": <USD per 1M tokens>, \"output\": <USD per 1M tokens>}")?;
+    if let Some(k) = o.keys().find(|k| *k != "input" && *k != "output") {
+        return Err(format!(
+            "unknown price field `{k}`; expected input and output"
+        ));
+    }
+    let num = |k: &str| -> Result<f64, String> {
+        match o.get(k) {
+            None => Ok(0.0),
+            Some(x) => x
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .ok_or_else(|| format!("`{k}` must be a number ≥ 0 (USD per million tokens)")),
+        }
+    };
+    Ok(Price {
+        input: num("input")?,
+        output: num("output")?,
+    })
 }
 
 /// `modules:` section. Each module is `{enabled, <part>: bool...}` (read generically by
@@ -711,6 +788,30 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
             bad(k, format!("bad time `{v}`, expected HH:MM (00:00-23:59)"));
         }
     }
+    if let Some(p) = &s.usage.prices {
+        match p.as_object() {
+            None => bad(
+                "usage.prices",
+                "must be a map of model address to {input, output}".into(),
+            ),
+            Some(o) => {
+                for (k, v) in o {
+                    if !k
+                        .split_once('/')
+                        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
+                    {
+                        bad(
+                            "usage.prices",
+                            format!("invalid model address `{k}`; expected <provider>/<model>"),
+                        );
+                    }
+                    if let Err(m) = parse_price(v) {
+                        bad("usage.prices", format!("{k}: {m}"));
+                    }
+                }
+            }
+        }
+    }
     let c = n.reflection.cadence.trim();
     if c != "framework" && !c.starts_with("FREQ=") {
         bad(
@@ -1229,6 +1330,57 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(t.path().join(FILE_NAME)).unwrap(),
             "modules:\n  productivity:\n    enabled: true\n"
+        );
+    }
+
+    /// daemon-insights "Mode saved".
+    #[test]
+    fn mode_saved() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        assert_eq!(s.current().ui.mode, UiMode::Simple);
+        assert_eq!(
+            get_path(&s.effective(), "ui.mode"),
+            Some(&serde_json::json!("simple"))
+        );
+        s.patch(&serde_json::json!({"ui": {"mode": "extended"}}), &ok)
+            .unwrap();
+        assert_eq!(s.current().ui.mode, UiMode::Extended);
+        let m = invalid(&s, serde_json::json!({"ui": {"mode": "expert"}}));
+        assert!(m.contains("expert") || m.contains("ui"), "{m}");
+        assert_eq!(Settings::load(t.path()).current().ui.mode, UiMode::Extended);
+    }
+
+    /// daemon-insights "Invalid prices rejected"; addresses with `/` survive the YAML edit.
+    #[test]
+    fn invalid_prices_rejected() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        let s = Settings::load(t.path());
+        s.patch(
+            &serde_json::json!({"usage": {"prices": {"openrouter/mistral-nemo": {"input": 0.02, "output": 0.04}}}}),
+            &ok,
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&p).unwrap();
+        for bad in [
+            serde_json::json!({"usage": {"prices": {"fake/a": {"input": -1}}}}),
+            serde_json::json!({"usage": {"prices": {"fake/a": {"input": "cheap"}}}}),
+            serde_json::json!({"usage": {"prices": {"fake/a": {"inptu": 1}}}}),
+            serde_json::json!({"usage": {"prices": {"noslash": {"input": 1}}}}),
+            serde_json::json!({"usage": {"prices": [1]}}),
+        ] {
+            let m = invalid(&s, bad.clone());
+            assert!(m.contains("usage.prices"), "{bad}: {m}");
+        }
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), before);
+        let again = Settings::load(t.path()).current().usage.price_table();
+        assert_eq!(
+            again.get("openrouter/mistral-nemo"),
+            Some(&Price {
+                input: 0.02,
+                output: 0.04
+            })
         );
     }
 

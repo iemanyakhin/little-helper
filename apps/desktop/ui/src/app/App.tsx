@@ -1,5 +1,21 @@
-import { Blocks, Brain, History, MessageSquare, Plus, Search, Settings } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Activity,
+  Blocks,
+  Brain,
+  Cpu,
+  History,
+  Inbox,
+  ListChecks,
+  MessageSquare,
+  Plug,
+  Plus,
+  ScanSearch,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sun,
+} from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Sidebar, SidebarItem, SidebarLayout, SidebarSection, SidebarSpacer, StatusBar } from '@/components/lh/sidebar-layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -13,16 +29,24 @@ import { openUrl } from '@/lib/nav'
 import type { Store } from '@/lib/store'
 import { LEGACY, listen } from '@/lib/tauri'
 import type { Command } from '@/lib/types'
+import { ActionsPage } from '@/pages/actions-page'
+import { ActivityPage } from '@/pages/activity-page'
 import { ChatPage } from '@/pages/chat-page'
+import { InboxPage } from '@/pages/inbox-page'
+import { McpLogPage } from '@/pages/mcp-log-page'
+import { MemoryDebugPage } from '@/pages/memory-debug-page'
+import { ModelsPage } from '@/pages/models-page'
+import { PermissionsPage } from '@/pages/permissions-page'
+import { TodayPage } from '@/pages/today-page'
 import { MemoryPage } from '@/pages/memory-page'
 import { ModelChoiceDialog } from '@/pages/model-choice'
 import { ServiceScreen } from '@/pages/service-screen'
 import { SettingsPage } from '@/pages/settings-page'
 import { t } from '@/strings'
 import { DataContext, isNotRunning, type AppData, type Banner } from './data'
-import { ModeProvider, useMode, type Mode } from './mode'
+import { ModeProvider, useMode, useModeSync, type Mode } from './mode'
 import { CommandPalette } from './palette'
-import { navigate, useRoute, type Route } from './route'
+import { navigate, useRoute, type Page, type Route } from './route'
 import { ThemeProvider, useTheme, type Theme } from './theme'
 
 // The gallery is a dev page: loaded only when opened.
@@ -96,6 +120,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   const [settings, setSettings] = useState<SettingsView>({ default_model: null })
   const [banner, setBanner] = useState<Banner | null>(null)
   const [choosing, setChoosing] = useState(false)
+  // ui.mode in the daemon settings wins over the local copy; every change is written back
+  useModeSync(settings, setSettings)
   // The chat stays mounted (it keeps following its thread) while other pages are shown.
   const [lastChat, setLastChat] = useState<Route>(route.page === 'chat' ? route : { page: 'chat' })
   if (route.page === 'chat' && route !== lastChat) setLastChat(route)
@@ -205,6 +231,22 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         return navigate({ page: 'settings' })
       case 'go.components':
         return navigate({ page: 'components' })
+      case 'go.today':
+        return navigate({ page: 'today' })
+      case 'go.inbox':
+        return navigate({ page: 'inbox' })
+      case 'go.actions':
+        return navigate({ page: 'actions' })
+      case 'go.activity':
+        return navigate({ page: 'activity' })
+      case 'go.models':
+        return navigate({ page: 'models' })
+      case 'go.permissions':
+        return navigate({ page: 'permissions' })
+      case 'go.mcp':
+        return navigate({ page: 'mcp' })
+      case 'go.memdebug':
+        return navigate({ page: 'memdebug' })
       case 'go.legacy':
         return openUrl(LEGACY.chat)
       case 'view.mode':
@@ -247,6 +289,15 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         <Plus aria-hidden />
         {t.newThread}
       </Button>
+      <SidebarItem href="#/today" current={route.page === 'today'} icon={<Sun aria-hidden />}>
+        {t.navToday}
+      </SidebarItem>
+      <SidebarItem href="#/inbox" current={route.page === 'inbox'} icon={<Inbox aria-hidden />}>
+        {t.navInbox}
+      </SidebarItem>
+      <SidebarItem href="#/actions" current={route.page === 'actions'} icon={<ListChecks aria-hidden />}>
+        {t.navActions}
+      </SidebarItem>
       <SidebarItem
         href="#/chat"
         current={route.page === 'chat' && !route.threadId}
@@ -269,6 +320,15 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
       <SidebarItem href="#/settings" current={route.page === 'settings'} icon={<Settings aria-hidden />}>
         {t.navSettings}
       </SidebarItem>
+      {mode === 'extended' && (
+        <SidebarSection title={t.navExtended}>
+          {EXTENDED_NAV.map(([page, label, icon]) => (
+            <SidebarItem key={page} href={`#/${page}`} current={route.page === page} icon={icon}>
+              {label}
+            </SidebarItem>
+          ))}
+        </SidebarSection>
+      )}
       <SidebarSection title={t.navThreads}>
         <ThreadList threads={threads} current={chatRoute.threadId} active={route.page === 'chat'} />
       </SidebarSection>
@@ -301,6 +361,14 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         <ChatPage active={route.page === 'chat'} threadId={chatRoute.threadId} focusSeq={chatRoute.seq} />
         {route.page === 'memory' && <MemoryPage highlight={route.factId ?? null} />}
         {route.page === 'settings' && <SettingsPage />}
+        {route.page === 'today' && <TodayPage />}
+        {route.page === 'inbox' && <InboxPage />}
+        {route.page === 'actions' && <ActionsPage />}
+        {route.page === 'activity' && <ActivityPage />}
+        {route.page === 'models' && <ModelsPage />}
+        {route.page === 'permissions' && <PermissionsPage />}
+        {route.page === 'mcp' && <McpLogPage />}
+        {route.page === 'memdebug' && <MemoryDebugPage />}
         {route.page === 'components' && (
           <Suspense fallback={null}>
             <ComponentsPage />
@@ -312,6 +380,15 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
     </DataContext>
   )
 }
+
+/** Extended-only screens (ui-research §5); ⌘K opens them in both modes. */
+const EXTENDED_NAV: [Page, string, ReactNode][] = [
+  ['activity', t.navActivity, <Activity aria-hidden key="i" />],
+  ['models', t.navModels, <Cpu aria-hidden key="i" />],
+  ['permissions', t.navPermissions, <ShieldCheck aria-hidden key="i" />],
+  ['mcp', t.navMcp, <Plug aria-hidden key="i" />],
+  ['memdebug', t.navMemDebug, <ScanSearch aria-hidden key="i" />],
+]
 
 function ThreadList({ threads, current, active }: { threads: Thread[] | null; current?: string; active: boolean }) {
   if (!threads) return null

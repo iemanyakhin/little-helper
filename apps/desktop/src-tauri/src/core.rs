@@ -10,9 +10,11 @@ use futures::StreamExt;
 use lh_client::service::{self, Ctx};
 use lh_client::{Daemon, StreamItem};
 use lh_proto::{
-    AcceptCandidate, CandidateList, CandidateRejected, Decision, EditFact, EraseFact, FactErased,
-    FactList, MemoryCandidate, MemoryFact, ModelList, ModuleList, SetPinned, SetPrivate,
-    SettingsView, Thread, ThreadEvent,
+    AcceptCandidate, AcceptRequest, ActivityList, CandidateList, CandidateRejected, ClarifyCard,
+    ClarifyOutcome, Decision, EditFact, EraseFact, FactErased, FactHit, FactHits, FactList,
+    GrantRevoked, InboxItem, McpAccess, McpLog, MemoryCandidate, MemoryFact, ModelList, ModuleList,
+    PermissionsView, Reindexed, Rejected, SetPinned, SetPrivate, SettingsView, TaskItem, Thread,
+    ThreadEvent, UsageReport,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +107,19 @@ fn path_segment(id: &str) -> Result<&str> {
             format!("invalid id `{id}`"),
         ))
     }
+}
+
+/// Percent-encode a query value (everything but unreserved characters).
+pub fn query_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// `<config>/desktop.json`.
@@ -439,6 +454,115 @@ impl Core {
             .await?)
     }
 
+    // ---- add-ui-modes: mode, Extended screens, productivity screens ----
+
+    /// Simple or Extended mode: `PATCH /v1/settings` with `ui.mode` only.
+    pub async fn set_ui_mode(&self, mode: &str) -> Result<SettingsView> {
+        if mode != "simple" && mode != "extended" {
+            return Err(CmdError::new(
+                "invalid_request",
+                format!("unknown mode `{mode}`; expected simple or extended"),
+            ));
+        }
+        let patch = serde_json::json!({ "ui": { "mode": mode } });
+        Ok(self.daemon().patch_settings(&patch).await?)
+    }
+
+    /// Tokens and cost per model and day (`GET /v1/usage`).
+    pub async fn usage(&self, days: u32) -> Result<UsageReport> {
+        Ok(self.daemon().get(&format!("/v1/usage?days={days}")).await?)
+    }
+
+    /// Recent turns of all threads (`GET /v1/activity`).
+    pub async fn activity(&self, limit: usize) -> Result<ActivityList> {
+        Ok(self
+            .daemon()
+            .get(&format!("/v1/activity?limit={limit}"))
+            .await?)
+    }
+
+    /// Tools and thread-wide approvals (`GET /v1/permissions`).
+    pub async fn permissions(&self) -> Result<PermissionsView> {
+        Ok(self.daemon().get("/v1/permissions").await?)
+    }
+
+    /// Revoke `allow_thread` for a tool in a thread.
+    pub async fn revoke_grant(&self, thread_id: &str, tool: &str) -> Result<GrantRevoked> {
+        let id = path_segment(thread_id)?;
+        let tool = path_segment(tool)?;
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/threads/{id}/grants/{tool}/revoke"),
+                &serde_json::json!({}),
+            )
+            .await?)
+    }
+
+    /// Requests of external clients to the memory (`GET /v1/mcp/log`), newest first.
+    pub async fn mcp_log(&self, limit: usize) -> Result<Vec<McpAccess>> {
+        Ok(self
+            .daemon()
+            .get::<McpLog>(&format!("/v1/mcp/log?limit={limit}"))
+            .await?
+            .entries)
+    }
+
+    /// Memory search with fused scores, as the agent sees it (an internal caller: not logged
+    /// as an MCP request).
+    pub async fn memory_search(
+        &self,
+        q: &str,
+        limit: usize,
+        history: bool,
+    ) -> Result<Vec<FactHit>> {
+        let path = format!(
+            "/v1/memory/search?q={}&limit={limit}&history={history}",
+            query_escape(q.trim())
+        );
+        Ok(self.daemon().get::<FactHits>(&path).await?.facts)
+    }
+
+    /// Rebuild the memory search index; returns the number of indexed facts.
+    pub async fn memory_reindex(&self) -> Result<Reindexed> {
+        Ok(self
+            .daemon()
+            .post("/v1/memory/reindex", &serde_json::json!({}))
+            .await?)
+    }
+
+    /// Inbox items with a status (`inbox`, `processed`, `trashed`, `all`).
+    pub async fn inbox_list(&self, status: &str) -> Result<Vec<InboxItem>> {
+        Ok(self.daemon().inbox(path_segment(status)?).await?.items)
+    }
+
+    /// Inbox items with a fresh clarify suggestion.
+    pub async fn inbox_suggestions(&self) -> Result<Vec<ClarifyCard>> {
+        Ok(self.daemon().cards().await?.cards)
+    }
+
+    /// Ask the model for a suggestion for one item.
+    pub async fn inbox_clarify(&self, id: &str) -> Result<ClarifyCard> {
+        Ok(self.daemon().clarify(path_segment(id)?).await?)
+    }
+
+    /// Accept an item's suggestion as it is.
+    pub async fn inbox_accept(&self, id: &str) -> Result<ClarifyOutcome> {
+        Ok(self
+            .daemon()
+            .accept_card(path_segment(id)?, &AcceptRequest::default())
+            .await?)
+    }
+
+    pub async fn inbox_reject(&self, id: &str) -> Result<Rejected> {
+        Ok(self.daemon().reject_card(path_segment(id)?).await?)
+    }
+
+    /// Task items with a status (`next`, `waiting`, `someday`, …, `all`).
+    pub async fn tasks_list(&self, status: &str) -> Result<Vec<TaskItem>> {
+        Ok(self.daemon().tasks(path_segment(status)?).await?.items)
+    }
+
     /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false
     /// or the follow under the same `key` (a window) is replaced or stopped. Returns once the
     /// daemon has subscribed this follow, so nothing sent afterwards is missed.
@@ -540,6 +664,15 @@ pub fn title_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_values_escaped() {
+        assert_eq!(
+            query_escape("Шарик & co"),
+            "%D0%A8%D0%B0%D1%80%D0%B8%D0%BA%20%26%20co"
+        );
+        assert_eq!(query_escape("a-b_c.d~"), "a-b_c.d~");
+    }
 
     #[test]
     fn titles() {

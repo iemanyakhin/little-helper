@@ -5,7 +5,20 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/chat/<id>[/<seq>]'      a thread (scrolled to event <seq>, from a fact's source link)
 //   '#/memory[/<factId>]'      Memory (the fact highlighted)
 //   '#/settings', '#/components'
-export type Page = 'chat' | 'memory' | 'settings' | 'components'
+//   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
+//   '#/activity', '#/models', '#/permissions', '#/mcp', '#/memdebug'   (Extended screens)
+export const SIMPLE_PAGES = ['today', 'inbox', 'actions'] as const
+export const EXTENDED_PAGES = ['activity', 'models', 'permissions', 'mcp', 'memdebug'] as const
+export type ExtendedPage = (typeof EXTENDED_PAGES)[number]
+export type Page =
+  | 'chat'
+  | 'memory'
+  | 'settings'
+  | 'components'
+  | (typeof SIMPLE_PAGES)[number]
+  | ExtendedPage
+
+const PLAIN: readonly string[] = ['settings', 'components', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
 
 export interface Route {
   page: Page
@@ -29,10 +42,6 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case 'memory':
       return parts[1] ? { page: 'memory', factId: parts[1] } : { page: 'memory' }
-    case 'settings':
-      return { page: 'settings' }
-    case 'components':
-      return { page: 'components' }
     case 'chat': {
       if (!parts[1]) return { page: 'chat' }
       const seq = Number(parts[2])
@@ -41,7 +50,7 @@ export function parseRoute(hash: string): Route {
         : { page: 'chat', threadId: parts[1] }
     }
     default:
-      return { page: 'chat' }
+      return PLAIN.includes(parts[0]) ? { page: parts[0] as Page } : { page: 'chat' }
   }
 }
 

@@ -13,6 +13,7 @@ use lh_proto::{
 use rusqlite::{Connection, OptionalExtension, params};
 
 mod inbox;
+pub mod insights;
 pub mod tasks;
 
 /// File name of the database in the data directory.

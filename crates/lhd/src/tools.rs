@@ -230,6 +230,22 @@ impl Registry {
         self.get(name).map_or(Risk::Read, |t| t.risk())
     }
 
+    /// Every tool with its risk, approval rule, module scope and whether it is offered now,
+    /// sorted by name (spec: daemon-insights, "Permissions view").
+    pub fn permissions(&self, active: &Active) -> Vec<lh_proto::ToolPermission> {
+        self.tools
+            .iter()
+            .map(|(name, e)| lh_proto::ToolPermission {
+                name: name.clone(),
+                risk: e.tool.risk(),
+                always_ask: e.tool.always_ask(),
+                module: e.scope.as_ref().map(|s| s.0.clone()),
+                part: e.scope.as_ref().and_then(|s| s.1.clone()),
+                active: self.active_in(e, active),
+            })
+            .collect()
+    }
+
     /// Specs of every tool, sorted by name.
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.specs_for(&Active::all())
