@@ -2,8 +2,8 @@
 
 ## 1. Daemon API
 
-- [ ] 1.1 `GET /v1/models`, `GET/PATCH /v1/settings` in `lhd`
-- [ ] 1.2 Tests: missing key shown, change default model, unknown provider rejected
+- [x] 1.1 `GET /v1/models`, `GET/PATCH /v1/settings` in `lhd`
+- [x] 1.2 Tests: missing key shown, change default model, unknown provider rejected
 
 ## 2. Client library
 

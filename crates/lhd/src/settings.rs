@@ -172,6 +172,74 @@ impl Settings {
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty())
     }
+
+    /// Write `default_model` into `settings.yaml`, keeping the rest of the file (comments
+    /// included) as it is: the top-level `default_model:` line is replaced, or added first.
+    /// The write is atomic (temp file + rename). An existing file that is not valid settings
+    /// YAML is not touched.
+    pub fn set_default_model(&self, model: &str) -> Result<(), String> {
+        let mut s = self.state.lock().expect("settings");
+        let old = match std::fs::read_to_string(&self.path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("cannot read {}: {e}", self.path.display())),
+        };
+        if !old.trim().is_empty()
+            && let Err(e) = serde_norway::from_str::<SettingsFile>(&old)
+        {
+            return Err(format!(
+                "{} is not valid settings YAML ({e}); fix it first",
+                self.path.display()
+            ));
+        }
+        let text = with_default_model(&old, model);
+        let parsed: SettingsFile = serde_norway::from_str(&text)
+            .map_err(|e| format!("cannot update {}: {e}", self.path.display()))?;
+        if parsed.default_model.as_deref() != Some(model) {
+            return Err(format!(
+                "cannot update {}: default_model did not round-trip",
+                self.path.display()
+            ));
+        }
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        lh_platform::fs::write_private(&self.path, text.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
+        *s = (stamp(&self.path), parsed);
+        tracing::info!(file = %self.path.display(), default_model = model, "default model changed");
+        Ok(())
+    }
+}
+
+/// `text` with its top-level `default_model:` line set to `model` (added first when absent).
+fn with_default_model(text: &str, model: &str) -> String {
+    let line = format!(
+        "default_model: {}",
+        serde_json::to_string(model).expect("json string")
+    );
+    let mut found = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if !found
+                && l.strip_prefix("default_model")
+                    .is_some_and(|r| r.trim_start().starts_with(':'))
+            {
+                found = true;
+                line.clone()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !found {
+        out.insert(0, line);
+    }
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
 }
 
 #[cfg(test)]
@@ -222,6 +290,31 @@ mod tests {
         assert_eq!(s.default_model().as_deref(), Some("a/b"));
         std::fs::write(t.path().join(FILE_NAME), "default_model: c/longer\n").unwrap();
         assert_eq!(s.default_model().as_deref(), Some("c/longer"));
+    }
+
+    #[test]
+    fn set_default_model_keeps_the_rest() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        s.set_default_model("a/b").unwrap();
+        assert_eq!(s.default_model().as_deref(), Some("a/b"));
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(
+            &p,
+            "# my settings\nagent:\n  max_steps: 3\ndefault_model: x/y # old\n",
+        )
+        .unwrap();
+        s.set_default_model("chatgpt/gpt-6-luna").unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(
+            text,
+            "# my settings\nagent:\n  max_steps: 3\ndefault_model: \"chatgpt/gpt-6-luna\"\n"
+        );
+        assert_eq!(s.current().agent.max_steps, 3);
+        // an invalid file is left alone
+        std::fs::write(&p, "default_model: [").unwrap();
+        assert!(s.set_default_model("a/b").is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "default_model: [");
     }
 
     #[test]

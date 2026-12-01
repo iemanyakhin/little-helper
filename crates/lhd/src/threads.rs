@@ -7,9 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use lh_models::{ChatRequest, Event, Message, Part, Role, ToolCall};
-use lh_proto::{Decision, EventKind, Risk, Thread, ThreadEvent, ThreadStatus, TokenUsage};
+use lh_proto::{
+    Decision, EventKind, ProviderInfo, Risk, Thread, ThreadEvent, ThreadStatus, TokenUsage,
+};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -21,11 +24,31 @@ use crate::tools::{self, Outcome, Registry, ToolCtx};
 /// scripted fake in tests.
 pub trait ModelClient: Send + Sync {
     fn stream(&self, req: ChatRequest) -> BoxStream<'static, Event>;
+
+    /// Configured providers with key status and account catalogs, for `GET /v1/models`
+    /// (spec: daemon-models). Test fakes list none unless they override it.
+    fn providers(&self) -> BoxFuture<'static, Vec<ProviderInfo>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    /// Whether `provider` is configured (validates `default_model` writes).
+    fn has_provider(&self, provider: &str) -> bool {
+        let _ = provider;
+        false
+    }
 }
 
 impl ModelClient for lh_models::Client {
     fn stream(&self, req: ChatRequest) -> BoxStream<'static, Event> {
         lh_models::Client::stream(self, req)
+    }
+
+    fn providers(&self) -> BoxFuture<'static, Vec<ProviderInfo>> {
+        Box::pin(crate::models::providers(self.clone()))
+    }
+
+    fn has_provider(&self, provider: &str) -> bool {
+        self.registry().get(provider).is_some()
     }
 }
 
@@ -139,6 +162,14 @@ impl Threads {
 
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn models(&self) -> &Arc<dyn ModelClient> {
+        &self.models
     }
 
     /// The runner of a thread, started on first use (the thread must exist).

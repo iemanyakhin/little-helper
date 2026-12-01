@@ -1,9 +1,10 @@
 //! Little Helper daemon library: HTTP API router and server startup
-//! (specs: daemon-health, daemon-auth, threads).
+//! (specs: daemon-health, daemon-auth, threads, daemon-models).
 
 pub mod api;
 pub mod auth;
 pub mod logfile;
+pub mod models;
 pub mod settings;
 pub mod store;
 pub mod threads;
@@ -101,6 +102,7 @@ impl Daemon {
             .route("/v1/health", get(health))
             .with_state(self.started);
         api::routes()
+            .merge(models::routes())
             .with_state(self.threads.clone())
             .merge(health)
             .fallback(not_found)

@@ -117,6 +117,11 @@ impl lhd::ModelClient for FakeModel {
         futures::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|e| (e, rx)) })
             .boxed()
     }
+
+    /// The presets plus `fake`.
+    fn has_provider(&self, provider: &str) -> bool {
+        provider == "fake" || lh_models::Registry::presets().get(provider).is_some()
+    }
 }
 
 pub struct Calls(Mutex<mpsc::UnboundedReceiver<Call>>);
@@ -415,8 +420,18 @@ pub async fn start_with(
     home: tempfile::TempDir,
     registry: impl FnOnce(&TestTools) -> Registry,
 ) -> Harness {
-    lh_models::init_tls();
     let (model, calls) = fake_model();
+    start_full(home, registry, model, calls).await
+}
+
+/// A daemon with the given model client (`calls` is the fake's call queue, if any).
+pub async fn start_full(
+    home: tempfile::TempDir,
+    registry: impl FnOnce(&TestTools) -> Registry,
+    model: Arc<dyn lhd::ModelClient>,
+    calls: Calls,
+) -> Harness {
+    lh_models::init_tls();
     let tools = TestTools::default();
     let d = lhd::Daemon::open(
         lhd::Options::new(home.path().join("data"), home.path().join("config"), model)

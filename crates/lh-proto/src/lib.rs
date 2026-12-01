@@ -339,6 +339,68 @@ pub struct TextDelta {
 /// SSE event name of [`TextDelta`].
 pub const TEXT_DELTA: &str = "text_delta";
 
+/// Credential state of a provider (spec: daemon-models). Never carries the key itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyState {
+    /// A static key is stored.
+    Ok,
+    /// A static key is needed but not stored (or cannot be read).
+    Missing,
+    /// The provider needs no key (local models).
+    NotNeeded,
+    /// OAuth provider with a signed-in account.
+    SignedIn,
+    /// OAuth provider without a usable sign-in.
+    SignedOut,
+}
+
+/// A model of a provider's account catalog (e.g. the ChatGPT plan's visible models).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CatalogEntry {
+    pub id: String,
+    pub display_name: String,
+}
+
+/// One configured provider in `GET /v1/models`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderInfo {
+    pub id: String,
+    /// Wire protocol, e.g. `openai-responses`.
+    pub protocol: String,
+    /// Model ids listed in the configuration.
+    pub models: Vec<String>,
+    pub key: KeyState,
+    /// Why the key state is `missing`/`signed_out` when it could not be read (no secrets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_error: Option<String>,
+    /// The signed-in account's catalog (ChatGPT plan), when the provider has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<Vec<CatalogEntry>>,
+    /// Why the catalog could not be fetched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_error: Option<String>,
+}
+
+/// `GET /v1/models` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelList {
+    pub providers: Vec<ProviderInfo>,
+}
+
+/// `GET /v1/settings` response (the subset of `settings.yaml` clients may read).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SettingsView {
+    pub default_model: Option<String>,
+}
+
+/// `PATCH /v1/settings` body; absent fields are left unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SettingsPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+}
+
 /// Result of one environment check (`lh doctor`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
