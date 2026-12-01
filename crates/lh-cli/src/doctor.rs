@@ -16,6 +16,7 @@ fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> Check {
 pub async fn run(daemon: &str, json: bool) -> ExitCode {
     let ollama = std::env::var("LH_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
     let (model, daemon_check) = tokio::join!(local_model(&ollama), daemon_reachable(daemon));
+    let service_status = crate::service::status(&crate::service::Ctx::system());
     let report = DoctorReport::new(vec![
         os(),
         data_dir(),
@@ -24,7 +25,8 @@ pub async fn run(daemon: &str, json: bool) -> ExitCode {
         office(),
         sandbox(),
         daemon_check,
-        service(),
+        service_check(service_status.as_ref()),
+        signing(service_status.as_ref().ok()),
     ]);
     if json {
         println!(
@@ -185,11 +187,9 @@ async fn daemon_reachable(base: &str) -> Check {
 }
 
 /// spec: service-autostart, "Doctor service check".
-fn service() -> Check {
-    service_check(crate::service::status(&crate::service::Ctx::system()))
-}
-
-pub(crate) fn service_check(status: anyhow::Result<lh_platform::autostart::Status>) -> Check {
+pub(crate) fn service_check(
+    status: Result<&lh_platform::autostart::Status, &anyhow::Error>,
+) -> Check {
     use lh_platform::autostart::State;
     match status {
         Ok(s) if !s.installed => check(
@@ -205,6 +205,7 @@ pub(crate) fn service_check(status: anyhow::Result<lh_platform::autostart::Statu
                     "{} ({})",
                     crate::service::state_text(s.state),
                     s.program
+                        .as_ref()
                         .map(|p| p.display().to_string())
                         .unwrap_or_default()
                 ),
@@ -222,36 +223,147 @@ pub(crate) fn service_check(status: anyhow::Result<lh_platform::autostart::Statu
     }
 }
 
+/// spec: dev-signing, "Doctor signing check". Inspects the `lhd` the service runs, else the one
+/// next to `lh`.
+fn signing(service: Option<&lh_platform::autostart::Status>) -> Check {
+    use lh_platform::paths::Os;
+    let os = Os::current();
+    if os != Os::Macos {
+        return signing_check(os, None, false);
+    }
+    let installed = service.is_some_and(|s| s.installed);
+    let lhd = service.and_then(|s| s.program.clone()).or_else(|| {
+        let exe = std::env::current_exe().ok()?;
+        crate::service::find_lhd(None, &exe).ok()
+    });
+    let inspected = lhd
+        .as_deref()
+        .map(|p| (p, lh_platform::signing::inspect(p)));
+    signing_check(os, inspected, installed)
+}
+
+pub(crate) fn signing_check(
+    os: lh_platform::paths::Os,
+    lhd: Option<(&Path, Result<lh_platform::signing::Signature, String>)>,
+    service_installed: bool,
+) -> Check {
+    use lh_platform::signing::Signature;
+    const FIX: &str =
+        "run `scripts/dev-sign.sh` (once: `scripts/dev-cert.sh`), then `lh service restart`";
+    if os != lh_platform::paths::Os::Macos {
+        return check(
+            "signing",
+            CheckStatus::Ok,
+            "not applicable (the Linux secret store does not bind access to binaries)",
+        );
+    }
+    let Some((path, sig)) = lhd else {
+        return check(
+            "signing",
+            CheckStatus::Ok,
+            "lhd not found next to lh; nothing to check",
+        );
+    };
+    let p = path.display();
+    match sig {
+        Ok(Signature::Certificate { identifier }) => check(
+            "signing",
+            CheckStatus::Ok,
+            format!("lhd signed as {identifier} ({p})"),
+        ),
+        Ok(s) => {
+            let kind = if s == Signature::Unsigned {
+                "unsigned"
+            } else {
+                "only ad-hoc signed"
+            };
+            if service_installed {
+                check(
+                    "signing",
+                    CheckStatus::Warn,
+                    format!(
+                        "lhd ({p}) is {kind} and runs as a service: after each rebuild macOS asks again for Keychain access and requests wait for the dialog; {FIX}"
+                    ),
+                )
+            } else {
+                check(
+                    "signing",
+                    CheckStatus::Ok,
+                    format!(
+                        "lhd ({p}) is {kind}; fine without the service, before `lh service install` use `scripts/build-dev.sh`"
+                    ),
+                )
+            }
+        }
+        Err(e) if service_installed => check(
+            "signing",
+            CheckStatus::Warn,
+            format!("cannot check the signature of lhd: {e}"),
+        ),
+        Err(e) => check(
+            "signing",
+            CheckStatus::Ok,
+            format!("cannot check the signature of lhd ({e}); not needed without the service"),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lh_platform::autostart::{State, Status};
 
-    fn status(installed: bool, state: State) -> anyhow::Result<Status> {
-        Ok(Status {
+    fn status(installed: bool, state: State) -> Status {
+        Status {
             definition: "/x/dev.littlehelper.lhd.plist".into(),
             installed,
             program: installed.then(|| "/x/lhd".into()),
             state,
-        })
+        }
     }
 
     /// service-autostart "Doctor without service" (check logic; `doctor --json` itself is
     /// covered in tests/cli.rs).
     #[test]
     fn doctor_without_service() {
-        let c = service_check(status(false, State::NotLoaded));
+        let c = service_check(Ok(&status(false, State::NotLoaded)));
         assert_eq!((c.id.as_str(), c.status), ("service", CheckStatus::Warn));
         assert!(c.message.contains("lh service install"), "{}", c.message);
     }
 
     #[test]
     fn doctor_service_states() {
-        let c = service_check(status(true, State::Running { pid: Some(7) }));
+        let c = service_check(Ok(&status(true, State::Running { pid: Some(7) })));
         assert_eq!(c.status, CheckStatus::Ok);
         assert!(c.message.contains("pid 7") && c.message.contains("/x/lhd"));
-        let c = service_check(status(true, State::Stopped));
+        let c = service_check(Ok(&status(true, State::Stopped)));
         assert_eq!(c.status, CheckStatus::Warn);
         assert!(c.message.contains("lh service restart"), "{}", c.message);
+    }
+
+    /// dev-signing "Ad-hoc daemon as a service" (check logic with fake codesign output; the
+    /// `lh doctor --json` path is covered in tests/cli.rs).
+    #[test]
+    fn signing_check_states() {
+        use lh_platform::paths::Os;
+        use lh_platform::signing::parse_codesign_display;
+        let lhd = Path::new("/x/lhd");
+        let adhoc = || Ok(parse_codesign_display("Identifier=lhd\nSignature=adhoc\n"));
+        let c = signing_check(Os::Macos, Some((lhd, adhoc())), true);
+        assert_eq!((c.id.as_str(), c.status), ("signing", CheckStatus::Warn));
+        assert!(c.message.contains("scripts/dev-sign.sh"), "{}", c.message);
+        let c = signing_check(Os::Macos, Some((lhd, adhoc())), false);
+        assert_eq!(c.status, CheckStatus::Ok, "{}", c.message);
+        assert!(c.message.contains("ad-hoc"), "{}", c.message);
+        let signed =
+            parse_codesign_display("Identifier=dev.littlehelper.lhd\nSignature size=1683\n");
+        let c = signing_check(Os::Macos, Some((lhd, Ok(signed))), true);
+        assert_eq!(c.status, CheckStatus::Ok);
+        assert!(c.message.contains("dev.littlehelper.lhd"), "{}", c.message);
+        let c = signing_check(Os::Linux, None, true);
+        assert_eq!(c.status, CheckStatus::Ok);
+        assert!(c.message.contains("not applicable"), "{}", c.message);
+        let c = signing_check(Os::Macos, Some((lhd, Err("boom".into()))), true);
+        assert_eq!(c.status, CheckStatus::Warn);
     }
 }

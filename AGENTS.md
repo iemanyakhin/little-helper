@@ -20,6 +20,8 @@ cargo test --workspace
 openspec validate --all --strict
 ```
 
+On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + `scripts/dev-sign.sh`): ad-hoc signed builds trigger a Keychain dialog after every rebuild, which blocks `lhd` running as a service. One-time setup by the user: `scripts/dev-cert.sh`, then "Always Allow" once per Keychain item. Never run `dev-cert.sh` or trigger Keychain dialogs from an agent. `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test dev_signing` exercises the scripts in a throwaway keychain (no dialogs).
+
 On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.
 
 ## Rules
@@ -37,7 +39,7 @@ On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_
 
 ```
 crates/lh-core      shared types, version, errors
-crates/lh-platform  OS differences (paths, secrets; sandbox, OCR later)
+crates/lh-platform  OS differences (paths, secrets, autostart, sandbox, code signatures; OCR later)
 crates/lh-models    model providers: one streaming chat contract over 3 wire protocols
 crates/lh-proto     HTTP API types
 crates/lhd          daemon (lib + bin)
@@ -45,4 +47,5 @@ crates/lh-cli       `lh` CLI
 openspec/               specs and changes
 docs/                   concept and ADRs
 spikes/                 Ф0 experiments
+scripts/                dev-cert.sh, dev-sign.sh, build-dev.sh (macOS dev signing)
 ```

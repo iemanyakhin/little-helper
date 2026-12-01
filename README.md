@@ -20,6 +20,17 @@ cargo build
 ./target/debug/lh ask -m chatgpt/<model> "Hello"
 ```
 
+### Development builds on macOS
+
+Every `cargo build` gets a new ad-hoc signature, so macOS treats it as a new program and asks again for Keychain access to the stored keys (a daemon running as a service then waits on that dialog). Sign development builds with a local identity instead:
+
+```sh
+scripts/dev-cert.sh     # once: creates the "Little Helper Dev" code-signing identity in your login keychain
+scripts/build-dev.sh    # cargo build -p lh-cli -p lhd, then scripts/dev-sign.sh
+```
+
+After switching to signed builds, answer the next Keychain dialog for each stored item with **Always Allow** once; it then survives rebuilds. A secret-store call that waits longer than 30 s (`LH_SECRET_TIMEOUT_S`) fails with an error naming the dialog instead of hanging. `lh doctor` warns (`signing`) when the installed service runs an ad-hoc signed `lhd`. Linux needs none of this.
+
 ## Where it is going
 
 Local-first memory with provenance and git backup, project templates, skills (SKILL.md, MCP), an opt-in GTD and goals module, office documents (search and editing), a deterministic date/time engine for local models. Full concept and plan (in Russian): [`docs/concept.md`](docs/concept.md). Decisions: [`docs/adr/`](docs/adr/). Market research: [`docs/research/competitive-and-career.md`](docs/research/competitive-and-career.md).

@@ -49,7 +49,8 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
             "office",
             "sandbox",
             "daemon",
-            "service"
+            "service",
+            "signing"
         ]
     );
     let model = v["checks"]
@@ -148,6 +149,63 @@ fn doctor_without_service() {
         "{c}"
     );
     assert!(!home.path().join("service").exists());
+}
+
+fn doctor_check(home: &tempfile::TempDir, id: &str) -> serde_json::Value {
+    let out = lh(home).args(["doctor", "--json"]).assert();
+    let v: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("{id} check in {v}"))
+        .clone()
+}
+
+/// dev-signing "Ad-hoc daemon as a service": a service definition in `$LH_HOME/service` runs an
+/// ad-hoc signed `lhd` (a copy of the cargo-built `lh`), so `signing` warns with the fix. Only
+/// reads the OS service state; nothing is loaded. On Linux the check is "not applicable".
+#[test]
+fn ad_hoc_daemon_as_a_service() {
+    use lh_platform::autostart::{ServiceConfig, definition, file_name};
+    use lh_platform::paths::Os;
+    let home = tempfile::tempdir().unwrap();
+    let lhd = home.path().join("bin/lhd");
+    std::fs::create_dir_all(lhd.parent().unwrap()).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_lh"), &lhd).unwrap();
+    let os = Os::current();
+    let cfg = ServiceConfig {
+        lhd: lhd.clone(),
+        logs: home.path().join("logs"),
+        home: home.path().to_path_buf(),
+        log_level: "info".into(),
+        lh_home: Some(home.path().to_path_buf()),
+    };
+    let dir = home.path().join("service");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(file_name(os)), definition(os, &cfg)).unwrap();
+    let c = doctor_check(&home, "signing");
+    let msg = c["message"].as_str().unwrap();
+    if os == Os::Macos {
+        assert_eq!(c["status"], "warn", "{c}");
+        assert!(msg.contains("scripts/dev-sign.sh"), "{msg}");
+        assert!(
+            msg.contains(&lhd.display().to_string()) || msg.contains("lhd"),
+            "{msg}"
+        );
+    } else {
+        assert_eq!(c["status"], "ok", "{c}");
+        assert!(msg.contains("not applicable"), "{msg}");
+    }
+}
+
+/// Without the service the `signing` check never warns.
+#[test]
+fn signing_check_without_service_is_ok() {
+    let home = tempfile::tempdir().unwrap();
+    let c = doctor_check(&home, "signing");
+    assert_eq!(c["status"], "ok", "{c}");
 }
 
 /// service-autostart "Not installed", through the binary.
