@@ -16,4 +16,6 @@
 
 - [x] 3.1 AGENTS.md / README: dev build on macOS uses `scripts/build-dev.sh`; one-time `dev-cert.sh` and "Always Allow"
 - [x] 3.2 fmt, clippy, tests, `openspec validate --all --strict`
-- [ ] 3.3 Live with the user: run `dev-cert.sh` (user enters password), `build-dev.sh`, `lh service install`, `lh chat` via the service (allow once), rebuild + re-sign, `lh service restart`, `lh chat` again without a prompt; then finish add-service-autostart task 4.2 and uninstall
+- [x] 3.3 Live with the user: run `dev-cert.sh` (user enters password), `build-dev.sh`, `lh service install`, `lh chat` via the service (allow once), rebuild + re-sign, `lh service restart`, `lh chat` again without a prompt; then finish add-service-autostart task 4.2 and uninstall
+
+  - 2026-12-01 live with the user: dev identity created, lh/lhd signed (DR `identifier "dev.littlehelper.lhd" and certificate leaf = H"7780d65f…"`), service installed, `lh chat` via the service answered; after a real recompile of lhd + re-sign + `lh service restart`, `lh chat` answered in 7 s with no Keychain prompt; `lh doctor`: service ok, signing ok. Service uninstalled afterwards.
