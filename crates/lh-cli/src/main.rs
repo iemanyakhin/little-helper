@@ -1,9 +1,10 @@
-//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat).
+//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart).
 
 mod chat;
 mod chatgpt;
 mod doctor;
 mod models;
+mod service;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -113,6 +114,33 @@ enum Command {
         #[command(subcommand)]
         command: ThreadCommand,
     },
+    /// Run the daemon as a per-user service that starts at login (launchd / systemd --user).
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceCommand {
+    /// Install (or update) the service and start it now.
+    Install {
+        /// The `lhd` binary to run (default: the `lhd` next to `lh`).
+        #[arg(long)]
+        lhd: Option<PathBuf>,
+    },
+    /// Stop and remove the service (your data is kept).
+    Uninstall,
+    /// Show whether the service is installed and running.
+    Status,
+    /// Restart the daemon.
+    Restart,
+    /// Print the last 200 lines of the daemon log.
+    Logs {
+        /// Keep printing new lines.
+        #[arg(short, long)]
+        follow: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -205,6 +233,78 @@ async fn main() -> ExitCode {
         Command::Thread {
             command: ThreadCommand::Show { id },
         } => chat::show(&cli.daemon, &id).await,
+        Command::Service { command } => service_command(&cli.daemon, command).await,
+    }
+}
+
+async fn service_command(daemon: &str, command: ServiceCommand) -> ExitCode {
+    let ctx = service::Ctx::system();
+    let res = match command {
+        ServiceCommand::Install { lhd } => {
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lh"));
+            match service::install(&ctx, lhd.as_deref(), &exe) {
+                Ok(def) => {
+                    println!("service installed: {}", def.display());
+                    return wait_for_daemon(daemon, &ctx).await;
+                }
+                Err(e) => Err(e),
+            }
+        }
+        ServiceCommand::Uninstall => service::uninstall(&ctx).map(|m| println!("{m}")),
+        ServiceCommand::Restart => match service::restart(&ctx) {
+            Ok(()) => {
+                println!("service restarted");
+                return wait_for_daemon(daemon, &ctx).await;
+            }
+            Err(e) => Err(e),
+        },
+        ServiceCommand::Status => match service::status(&ctx) {
+            Ok(s) => {
+                print!("{}", service::status_text(&s));
+                match fetch_health(daemon).await {
+                    Ok(h) if s.installed => println!("daemon:  lhd {} at {daemon}", h.version),
+                    Ok(h) => println!(
+                        "note: a daemon not managed by the service (lhd {}) answers at {daemon}",
+                        h.version
+                    ),
+                    Err(_) if s.installed => println!("daemon:  not reachable at {daemon}"),
+                    Err(_) => {}
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        },
+        ServiceCommand::Logs { follow } => service::logs(&ctx.log_file(), follow),
+    };
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lh: {e:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// After install/restart: wait up to 15 s for the daemon to answer.
+async fn wait_for_daemon(daemon: &str, ctx: &service::Ctx) -> ExitCode {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    // A restarted daemon may still be the old process for a moment; wait for a new start.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    loop {
+        if let Ok(h) = fetch_health(daemon).await {
+            let state = service::status(ctx)
+                .map(|s| service::state_text(s.state))
+                .unwrap_or_default();
+            println!("lhd {} is up at {daemon}, {state}", h.version);
+            return ExitCode::SUCCESS;
+        }
+        if std::time::Instant::now() > deadline {
+            eprintln!(
+                "lh: the service did not answer at {daemon} within 15 s; see `lh service logs` and `lh service status`"
+            );
+            return ExitCode::from(1);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
 
@@ -237,7 +337,9 @@ async fn status(base: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(_) => {
-            println!("lhd is not running at {base}. Start it with: lhd");
+            println!(
+                "lhd is not running at {base}. Start it with: lhd (or run it at login: lh service install)"
+            );
             ExitCode::from(2)
         }
     }

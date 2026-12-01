@@ -20,9 +20,18 @@ fn log_rotation() {
     }
     f.flush().unwrap();
     assert_eq!(read(&log), "line 0010\nline 0011\n");
-    assert_eq!(read(&t.path().join("logs/lhd.log.1")), "line 0008\nline 0009\n");
-    assert_eq!(read(&t.path().join("logs/lhd.log.2")), "line 0006\nline 0007\n");
-    assert_eq!(read(&t.path().join("logs/lhd.log.3")), "line 0004\nline 0005\n");
+    assert_eq!(
+        read(&t.path().join("logs/lhd.log.1")),
+        "line 0008\nline 0009\n"
+    );
+    assert_eq!(
+        read(&t.path().join("logs/lhd.log.2")),
+        "line 0006\nline 0007\n"
+    );
+    assert_eq!(
+        read(&t.path().join("logs/lhd.log.3")),
+        "line 0004\nline 0005\n"
+    );
     assert!(!t.path().join("logs/lhd.log.4").exists());
     let n = std::fs::read_dir(t.path().join("logs")).unwrap().count();
     assert_eq!(n, 4, "the log and 3 old files");

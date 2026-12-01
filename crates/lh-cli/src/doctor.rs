@@ -24,6 +24,7 @@ pub async fn run(daemon: &str, json: bool) -> ExitCode {
         office(),
         sandbox(),
         daemon_check,
+        service(),
     ]);
     if json {
         println!(
@@ -180,5 +181,77 @@ async fn daemon_reachable(base: &str) -> Check {
             CheckStatus::Warn,
             format!("lhd not running at {base}"),
         ),
+    }
+}
+
+/// spec: service-autostart, "Doctor service check".
+fn service() -> Check {
+    service_check(crate::service::status(&crate::service::Ctx::system()))
+}
+
+pub(crate) fn service_check(status: anyhow::Result<lh_platform::autostart::Status>) -> Check {
+    use lh_platform::autostart::State;
+    match status {
+        Ok(s) if !s.installed => check(
+            "service",
+            CheckStatus::Warn,
+            "not installed; run `lh service install` to start lhd at login",
+        ),
+        Ok(s) => match s.state {
+            State::Running { .. } => check(
+                "service",
+                CheckStatus::Ok,
+                format!(
+                    "{} ({})",
+                    crate::service::state_text(s.state),
+                    s.program
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                ),
+            ),
+            st => check(
+                "service",
+                CheckStatus::Warn,
+                format!(
+                    "installed but {}; run `lh service restart` (see `lh service logs`)",
+                    crate::service::state_text(st)
+                ),
+            ),
+        },
+        Err(e) => check("service", CheckStatus::Warn, format!("cannot query: {e:#}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lh_platform::autostart::{State, Status};
+
+    fn status(installed: bool, state: State) -> anyhow::Result<Status> {
+        Ok(Status {
+            definition: "/x/dev.littlehelper.lhd.plist".into(),
+            installed,
+            program: installed.then(|| "/x/lhd".into()),
+            state,
+        })
+    }
+
+    /// service-autostart "Doctor without service" (check logic; `doctor --json` itself is
+    /// covered in tests/cli.rs).
+    #[test]
+    fn doctor_without_service() {
+        let c = service_check(status(false, State::NotLoaded));
+        assert_eq!((c.id.as_str(), c.status), ("service", CheckStatus::Warn));
+        assert!(c.message.contains("lh service install"), "{}", c.message);
+    }
+
+    #[test]
+    fn doctor_service_states() {
+        let c = service_check(status(true, State::Running { pid: Some(7) }));
+        assert_eq!(c.status, CheckStatus::Ok);
+        assert!(c.message.contains("pid 7") && c.message.contains("/x/lhd"));
+        let c = service_check(status(true, State::Stopped));
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.message.contains("lh service restart"), "{}", c.message);
     }
 }

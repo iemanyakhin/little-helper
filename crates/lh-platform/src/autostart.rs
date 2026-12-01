@@ -211,7 +211,9 @@ pub enum State {
     NotLoaded,
     /// Loaded but no process (crashed and waiting, or stopped).
     Stopped,
-    Running { pid: Option<u32> },
+    Running {
+        pid: Option<u32>,
+    },
 }
 
 /// The OS service manager.
@@ -366,7 +368,10 @@ impl ServiceManager for Launchd {
 
     fn state(&self) -> Result<State> {
         let target = self.target();
-        let out = run(self.runner.as_ref(), &["launchctl", "print", target.as_str()])?;
+        let out = run(
+            self.runner.as_ref(),
+            &["launchctl", "print", target.as_str()],
+        )?;
         Ok(if out.success {
             launchd_state(&out.stdout)
         } else {
@@ -505,19 +510,19 @@ pub fn install(dir: &Path, mgr: &dyn ServiceManager, cfg: &ServiceConfig) -> Res
 }
 
 /// Stop and unregister the service and delete its definition. User data is not touched.
-/// Returns whether anything was installed.
+/// Returns whether it was installed. Without a definition file in `dir` nothing is done, so
+/// an `LH_HOME` install never stops the user's real service of the same label.
 pub fn uninstall(dir: &Path, mgr: &dyn ServiceManager) -> Result<bool> {
     let path = dir.join(file_name(mgr.os()));
-    let loaded = mgr.state()? != State::NotLoaded;
-    if loaded {
+    if !path.exists() {
+        return Ok(false);
+    }
+    if mgr.state()? != State::NotLoaded {
         mgr.unload()?;
     }
-    let existed = path.exists();
-    if existed {
-        std::fs::remove_file(&path).map_err(io_err("cannot remove", &path))?;
-        mgr.removed()?;
-    }
-    Ok(loaded || existed)
+    std::fs::remove_file(&path).map_err(io_err("cannot remove", &path))?;
+    mgr.removed()?;
+    Ok(true)
 }
 
 /// Whether the service is installed and running. Without a definition file the OS manager is
@@ -616,7 +621,10 @@ pub mod fake {
             Ok(match args.as_slice() {
                 ["launchctl", "print", t] if t.ends_with(LABEL) => {
                     if s.loaded {
-                        ok(format!("{t} = {{\n\tstate = running\n\tpid = {}\n}}\n", s.pid))
+                        ok(format!(
+                            "{t} = {{\n\tstate = running\n\tpid = {}\n}}\n",
+                            s.pid
+                        ))
                     } else {
                         fail("Could not find service")
                     }
@@ -687,7 +695,10 @@ mod tests {
         ] {
             assert!(u.contains(needle), "missing {needle:?} in\n{u}");
         }
-        assert_eq!(program_of(Os::Linux, &u), Some(PathBuf::from("/opt/lh/lhd")));
+        assert_eq!(
+            program_of(Os::Linux, &u),
+            Some(PathBuf::from("/opt/lh/lhd"))
+        );
     }
 
     #[test]
@@ -800,7 +811,8 @@ mod tests {
         let m = Systemd::new(Box::new(r.clone()));
         let path = install(t.path(), &m, &c).unwrap();
         assert_eq!(path, t.path().join("little-helper.service"));
-        let show = "systemctl --user show little-helper.service -p LoadState -p ActiveState -p MainPID";
+        let show =
+            "systemctl --user show little-helper.service -p LoadState -p ActiveState -p MainPID";
         assert_eq!(
             r.calls(),
             [

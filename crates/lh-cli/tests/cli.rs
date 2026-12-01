@@ -48,7 +48,8 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
             "local_model",
             "office",
             "sandbox",
-            "daemon"
+            "daemon",
+            "service"
         ]
     );
     let model = v["checks"]
@@ -122,6 +123,57 @@ fn sandbox_check() {
     let pos = |id: &str| ids.iter().position(|i| *i == id).unwrap();
     assert_eq!(pos("sandbox"), pos("office") + 1, "{ids:?}");
     assert_eq!(pos("daemon"), pos("sandbox") + 1, "{ids:?}");
+}
+
+/// service-autostart "Doctor without service": with `LH_HOME` the service directory is
+/// `$LH_HOME/service`, empty here, so the check warns and points to `lh service install`.
+#[test]
+fn doctor_without_service() {
+    let home = tempfile::tempdir().unwrap();
+    let out = lh(&home).args(["doctor", "--json"]).assert();
+    let v: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let c = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "service")
+        .expect("service check")
+        .clone();
+    assert_eq!(c["status"], "warn", "{c}");
+    assert!(
+        c["message"]
+            .as_str()
+            .unwrap()
+            .contains("lh service install"),
+        "{c}"
+    );
+    assert!(!home.path().join("service").exists());
+}
+
+/// service-autostart "Not installed", through the binary.
+#[test]
+fn service_status_not_installed() {
+    let home = tempfile::tempdir().unwrap();
+    lh(&home)
+        .args(["service", "status"])
+        .assert()
+        .success()
+        .stdout(contains("not installed"))
+        .stdout(contains("lh service install"));
+}
+
+/// `lh service install --lhd <missing>` fails naming the path and writes nothing.
+#[test]
+fn service_install_missing_lhd_writes_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let missing = home.path().join("nope/lhd");
+    lh(&home)
+        .args(["service", "install", "--lhd"])
+        .arg(&missing)
+        .assert()
+        .failure()
+        .stderr(contains(missing.display().to_string()));
+    assert!(!home.path().join("service").exists());
 }
 
 /// platform-sandbox "Availability probe": `ok` with the mechanism name, or `warn` with what to

@@ -13,11 +13,11 @@
 
 ## 3. CLI
 
-- [ ] 3.1 `lh service install|uninstall|status|restart|logs [-f]`, `--lhd` override, lhd discovery next to `lh`
-- [ ] 3.2 `lh doctor` `service` check
-- [ ] 3.3 Tests (fake manager): install on macOS (commands + file), reinstall updates, missing lhd binary, uninstall keeps data, not installed status, doctor without service
+- [x] 3.1 `lh service install|uninstall|status|restart|logs [-f]`, `--lhd` override, lhd discovery next to `lh`
+- [x] 3.2 `lh doctor` `service` check
+- [x] 3.3 Tests (fake manager): install on macOS (commands + file), reinstall updates, missing lhd binary, uninstall keeps data, not installed status, doctor without service
 
 ## 4. Verification
 
-- [ ] 4.1 fmt, clippy, tests, `openspec validate --all --strict`
+- [x] 4.1 fmt, clippy, tests, `openspec validate --all --strict`
 - [ ] 4.2 Live on macOS: `lh service install` → `lh status` → `lh chat` works → `lh service restart` → `lh service logs` → `lh service uninstall`
