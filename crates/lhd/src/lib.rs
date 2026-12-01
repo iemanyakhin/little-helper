@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod logfile;
 pub mod settings;
 pub mod store;
 pub mod threads;

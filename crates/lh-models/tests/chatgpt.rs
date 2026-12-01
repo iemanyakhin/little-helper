@@ -37,6 +37,7 @@ fn paths(home: &Path) -> Paths {
         data: home.join("data"),
         config: home.join("config"),
         cache: home.join("cache"),
+        logs: home.join("logs"),
     }
 }
 

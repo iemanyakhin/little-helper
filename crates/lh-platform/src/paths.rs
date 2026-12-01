@@ -10,6 +10,8 @@ pub struct Paths {
     pub data: PathBuf,
     pub config: PathBuf,
     pub cache: PathBuf,
+    /// Daemon log files (spec: service-autostart).
+    pub logs: PathBuf,
 }
 
 /// OS family used for path resolution. Separate from `cfg` so both are testable everywhere.
@@ -37,6 +39,7 @@ pub struct Env {
     pub xdg_data_home: Option<String>,
     pub xdg_config_home: Option<String>,
     pub xdg_cache_home: Option<String>,
+    pub xdg_state_home: Option<String>,
 }
 
 impl Env {
@@ -52,6 +55,7 @@ impl Env {
             xdg_data_home: std::env::var("XDG_DATA_HOME").ok(),
             xdg_config_home: std::env::var("XDG_CONFIG_HOME").ok(),
             xdg_cache_home: std::env::var("XDG_CACHE_HOME").ok(),
+            xdg_state_home: std::env::var("XDG_STATE_HOME").ok(),
         }
     }
 }
@@ -67,6 +71,7 @@ pub fn resolve(os: Os, env: &Env) -> Paths {
             data: root.join("data"),
             config: root.join("config"),
             cache: root.join("cache"),
+            logs: root.join("logs"),
         };
     }
     match os {
@@ -76,6 +81,7 @@ pub fn resolve(os: Os, env: &Env) -> Paths {
                 data: support.clone(),
                 config: support,
                 cache: env.home.join("Library/Caches/Little Helper"),
+                logs: env.home.join("Library/Logs/Little Helper"),
             }
         }
         Os::Linux => {
@@ -88,6 +94,7 @@ pub fn resolve(os: Os, env: &Env) -> Paths {
                 data: xdg(&env.xdg_data_home, ".local/share"),
                 config: xdg(&env.xdg_config_home, ".config"),
                 cache: xdg(&env.xdg_cache_home, ".cache"),
+                logs: xdg(&env.xdg_state_home, ".local/state"),
             }
         }
     }
@@ -96,6 +103,22 @@ pub fn resolve(os: Os, env: &Env) -> Paths {
 /// Directories for the current process.
 pub fn current() -> Paths {
     resolve(Os::current(), &Env::from_process())
+}
+
+/// Where the per-user service definition lives (spec: service-autostart, "OS service
+/// mechanisms"): `~/Library/LaunchAgents` on macOS, `$XDG_CONFIG_HOME/systemd/user` (fallback
+/// `~/.config/systemd/user`) on Linux. With `LH_HOME` it is `$LH_HOME/service`, so tests and
+/// portable installs never touch the user's real service directory.
+pub fn service_dir(os: Os, env: &Env) -> PathBuf {
+    if let Some(root) = non_empty(&env.lh_home) {
+        return root.join("service");
+    }
+    match os {
+        Os::Macos => env.home.join("Library/LaunchAgents"),
+        Os::Linux => non_empty(&env.xdg_config_home)
+            .unwrap_or_else(|| env.home.join(".config"))
+            .join("systemd/user"),
+    }
 }
 
 /// Home directory of the current user.
@@ -190,6 +213,44 @@ mod tests {
             p.cache,
             PathBuf::from("/Users/u/Library/Caches/Little Helper")
         );
+        assert_eq!(p.logs, PathBuf::from("/Users/u/Library/Logs/Little Helper"));
+    }
+
+    #[test]
+    fn logs_dir_per_os() {
+        let mut e = env("/home/u");
+        assert_eq!(
+            resolve(Os::Linux, &e).logs,
+            PathBuf::from("/home/u/.local/state/little-helper")
+        );
+        e.xdg_state_home = Some("/tmp/state".into());
+        assert_eq!(
+            resolve(Os::Linux, &e).logs,
+            PathBuf::from("/tmp/state/little-helper")
+        );
+        e.lh_home = Some("/tmp/h1".into());
+        assert_eq!(resolve(Os::Linux, &e).logs, PathBuf::from("/tmp/h1/logs"));
+        assert_eq!(resolve(Os::Macos, &e).logs, PathBuf::from("/tmp/h1/logs"));
+    }
+
+    #[test]
+    fn service_dir_per_os() {
+        let mut e = env("/home/u");
+        assert_eq!(
+            service_dir(Os::Macos, &e),
+            PathBuf::from("/home/u/Library/LaunchAgents")
+        );
+        assert_eq!(
+            service_dir(Os::Linux, &e),
+            PathBuf::from("/home/u/.config/systemd/user")
+        );
+        e.xdg_config_home = Some("/tmp/cfg".into());
+        assert_eq!(
+            service_dir(Os::Linux, &e),
+            PathBuf::from("/tmp/cfg/systemd/user")
+        );
+        e.lh_home = Some("/tmp/h1".into());
+        assert_eq!(service_dir(Os::Macos, &e), PathBuf::from("/tmp/h1/service"));
     }
 
     #[test]

@@ -2,14 +2,14 @@
 
 ## 1. Platform
 
-- [ ] 1.1 `lh-platform::paths` logs directory (macOS `~/Library/Logs/Little Helper`, Linux XDG state) with tests
-- [ ] 1.2 `lh-platform::autostart`: pure plist/unit generators, `ServiceManager` trait, launchctl/systemctl implementations, fake for tests
-- [ ] 1.3 Tests: Linux unit text, macOS plist keys (RunAtLoad, KeepAlive, ThrottleInterval, no secrets)
+- [x] 1.1 `lh-platform::paths` logs directory (macOS `~/Library/Logs/Little Helper`, Linux XDG state) with tests
+- [x] 1.2 `lh-platform::autostart`: pure plist/unit generators, `ServiceManager` trait, launchctl/systemctl implementations, fake for tests
+- [x] 1.3 Tests: Linux unit text, macOS plist keys (RunAtLoad, KeepAlive, ThrottleInterval, no secrets)
 
 ## 2. Daemon logs
 
-- [ ] 2.1 `lhd --log-file` with size rotation (10 MiB, 3 files)
-- [ ] 2.2 Test: log rotation
+- [x] 2.1 `lhd --log-file` with size rotation (10 MiB, 3 files)
+- [x] 2.2 Test: log rotation
 
 ## 3. CLI
 

@@ -9,17 +9,36 @@ struct Args {
     /// Address to listen on (loopback only).
     #[arg(long, env = "LH_LISTEN", default_value = lh_proto::DEFAULT_LISTEN)]
     listen: String,
+    /// Write logs to this file (rotated at 10 MiB, 3 old files kept) instead of stderr.
+    #[arg(long)]
+    log_file: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("LH_LOG").unwrap_or_else(|_| "info".into()),
-        )
-        .init();
+    let args = Args::parse();
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_env("LH_LOG").unwrap_or_else(|_| "info".into());
+    let to_file = args.log_file.is_some();
+    match &args.log_file {
+        Some(path) => match lhd::logfile::RotatingFile::open(path) {
+            Ok(file) => tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(file))
+                .init(),
+            Err(e) => {
+                eprintln!("lhd: cannot open log file {}: {e}", path.display());
+                std::process::exit(1);
+            }
+        },
+        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
     lh_models::init_tls();
-    if let Err(e) = run(Args::parse()).await {
+    if let Err(e) = run(args).await {
+        if to_file {
+            tracing::error!("lhd: {e:#}");
+        }
         eprintln!("lhd: {e:#}");
         std::process::exit(1);
     }

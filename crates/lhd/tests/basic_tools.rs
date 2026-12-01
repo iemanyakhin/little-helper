@@ -57,6 +57,7 @@ impl Home {
             data: self.home.join("data"),
             config: self.home.join("config"),
             cache: self.home.join("cache"),
+            logs: self.home.join("logs"),
         };
         Arc::new(ToolEnv {
             home: self.home.clone(),
