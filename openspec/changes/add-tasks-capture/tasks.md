@@ -2,24 +2,24 @@
 
 ## 1. Storage and suggestion
 
-- [ ] 1.1 Migration `0004_inbox.sql`; `Db` inbox queries (insert, get, list by status, update, delete); `lh-proto` inbox types
-- [ ] 1.2 `lhd::inbox::Inbox`: capture (validation, attachments with safe names and all-or-nothing write, suggestion by `lh-time` rules anchored at `created_at`, uncovered spans), update (re-suggest), delete (files), broadcast events
-- [ ] 1.3 Unit tests (`crates/lhd/src/inbox.rs`): `weekday_deadline`, `time_of_day`, `no_time_phrase`, `uncovered_phrase`, `edit_keeps_the_capture_anchor`, safe-name cases
+- [x] 1.1 Migration `0004_inbox.sql`; `Db` inbox queries (insert, get, list by status, update, delete); `lh-proto` inbox types
+- [x] 1.2 `lhd::inbox::Inbox`: capture (validation, attachments with safe names and all-or-nothing write, suggestion by `lh-time` rules anchored at `created_at`, uncovered spans), update (re-suggest), delete (files), broadcast events
+- [x] 1.3 Unit tests (`crates/lhd/src/inbox.rs`, `store/inbox.rs`): `weekday_deadline`, `time_of_day`, `no_time_phrase`, `uncovered_phrase`, `edit_keeps_the_capture_anchor`, `duration_is_not_a_date`, `ambiguous_keeps_candidates`, `safe_names`, `inbox_rows_round_trip`
 
 ## 2. API and events
 
-- [ ] 2.1 Routes `POST|GET /v1/inbox`, `GET|PATCH|DELETE /v1/inbox/{id}`, `GET /v1/inbox/events` (SSE `inbox_changed`), body limit; `lh-client` calls
-- [ ] 2.2 HTTP tests (`crates/lhd/tests/inbox.rs`): `item_survives_a_restart`, `capture_with_no_model_configured`, `capture_is_fast`, `create_list_update_delete`, `empty_capture_refused`, `forged_thread_channel_refused`, `file_attached`, `too_large_refused`, `delete_removes_files`, `event_after_a_capture`, `captured_while_off_listed_when_on`
+- [x] 2.1 Routes `POST|GET /v1/inbox`, `GET|PATCH|DELETE /v1/inbox/{id}`, `GET /v1/inbox/events` (SSE `inbox_changed`), body limit; `lh-client` calls
+- [x] 2.2 HTTP tests (`crates/lhd/tests/inbox.rs`): `item_survives_a_restart`, `capture_with_no_model_configured`, `capture_is_fast`, `create_list_update_delete`, `empty_capture_refused`, `forged_thread_channel_refused`, `file_attached`, `too_large_refused`, `delete_removes_files`, `event_after_a_capture`, `captured_while_off_listed_when_on`, `edit_keeps_the_capture_anchor`, `suggestions_use_the_settings_zone`
 
 ## 3. Agent tool
 
-- [ ] 3.1 `inbox_add` (risk `write`, approval text with the suggested date, source `thread`), registered with `Registry::with_in("productivity", None, …)`
-- [ ] 3.2 Tests (fake model): `tool_hidden_while_off`, `tool_adds_an_approved_item`
+- [x] 3.1 `inbox_add` (risk `write`, approval text with the suggested date, source `thread`), registered with `Registry::with_in("productivity", None, …)`
+- [x] 3.2 Tests (fake model): `tool_hidden_while_off`, `tool_adds_an_approved_item`
 
 ## 4. CLI
 
-- [ ] 4.1 `lh capture [TEXT]... [--file PATH]... [--json]` (stdin, module-off hint), `lh inbox list|show|rm`
-- [ ] 4.2 Tests (`crates/lh-cli/tests/capture.rs`): `capture_text`, `capture_from_stdin`, `capture_with_a_file`, `nothing_to_capture`, `module_off_hint`, `list_and_remove`
+- [x] 4.1 `lh capture [TEXT]... [--file PATH]... [--json]` (stdin, module-off hint), `lh inbox list|show|rm`
+- [x] 4.2 Tests (`crates/lh-cli/tests/capture.rs`): `capture_text`, `capture_from_stdin`, `capture_with_a_file`, `nothing_to_capture`, `module_off_hint`, `list_and_remove`
 
 ## 5. Not in this change (left open on purpose)
 
@@ -29,7 +29,7 @@
 
 ## 6. Verification
 
-- [ ] 6.1 fmt, clippy, tests, `openspec validate --all --strict`
+- [x] 6.1 fmt, clippy, tests, `openspec validate --all --strict`
 - [ ] 6.2 Live check with the user (morning; needs the real daemon). Steps:
   1. `scripts/build-dev.sh`, then `lh service restart` (the daemon must run the new code; the migration runs on start).
   2. Module off: `lh capture "купить подарок маме до пятницы"` → prints the id, `suggested: пт, 4 дек 2026 ("до пятницы")` (the date depends on the day) and the hint to enable the module. `lh inbox list` shows it.

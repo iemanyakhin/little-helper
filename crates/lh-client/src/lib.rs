@@ -298,6 +298,38 @@ impl Daemon {
         self.get("/v1/modules").await
     }
 
+    /// `POST /v1/inbox` (spec: tasks-capture). Large attachments get a longer timeout.
+    pub async fn capture(
+        &self,
+        item: &lh_proto::NewInboxItem,
+    ) -> Result<lh_proto::InboxItem, Error> {
+        self.post_with_timeout("/v1/inbox", item, Duration::from_secs(120))
+            .await
+    }
+
+    /// `GET /v1/inbox?status=` (`inbox`, `processed`, `trashed` or `all`).
+    pub async fn inbox(&self, status: &str) -> Result<lh_proto::InboxList, Error> {
+        self.get(&format!("/v1/inbox?status={status}")).await
+    }
+
+    /// `GET /v1/inbox/{id}`.
+    pub async fn inbox_item(&self, id: &str) -> Result<lh_proto::InboxItem, Error> {
+        self.get(&format!("/v1/inbox/{id}")).await
+    }
+
+    /// `DELETE /v1/inbox/{id}`.
+    pub async fn delete_inbox_item(&self, id: &str) -> Result<lh_proto::InboxDeleted, Error> {
+        let r = self
+            .req(
+                &self.http,
+                reqwest::Method::DELETE,
+                &format!("/v1/inbox/{id}"),
+            )
+            .send()
+            .await?;
+        Ok(Self::check(r).await?.json().await?)
+    }
+
     /// One connection to `/v1/threads/{id}/stream?after=`: committed events after `after`, then
     /// live events and deltas. Ends with an error item when the connection breaks.
     pub async fn stream(

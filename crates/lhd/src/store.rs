@@ -12,6 +12,8 @@ use lh_proto::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+mod inbox;
+
 /// File name of the database in the data directory.
 pub const DB_FILE: &str = "lh.db";
 
@@ -20,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_threads.sql"),
     include_str!("../migrations/0002_memory_candidates.sql"),
     include_str!("../migrations/0003_mcp.sql"),
+    include_str!("../migrations/0004_inbox.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

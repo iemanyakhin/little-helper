@@ -2,6 +2,7 @@
 //! memory-facts, memory-review, git-backup, memory-mcp-server, temporal, cli-settings).
 
 mod backup;
+mod capture;
 mod chat;
 mod chatgpt;
 mod doctor;
@@ -139,6 +140,23 @@ enum Command {
     Module {
         #[command(subcommand)]
         command: ModuleCommand,
+    },
+    /// Put a thought into the Inbox at once: `lh capture "купить молоко завтра"` (text from
+    /// stdin when none is given), with files via --file.
+    Capture {
+        /// The text (words are joined with spaces); none or `-`: read stdin.
+        text: Vec<String>,
+        /// Attach a file (copied into the data directory); repeatable.
+        #[arg(short, long = "file")]
+        files: Vec<PathBuf>,
+        /// Print the stored item as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Inbox items: list, show, remove.
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
     },
     /// Backup of your memory to git: status, commit now, remote.
     Backup {
@@ -377,6 +395,31 @@ enum ModuleCommand {
 }
 
 #[derive(Subcommand)]
+enum InboxCommand {
+    /// Items waiting in the Inbox, oldest first.
+    List {
+        /// Items of every status.
+        #[arg(long, conflicts_with = "status")]
+        all: bool,
+        /// Items with this status: inbox, processed, trashed.
+        #[arg(long)]
+        status: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// One item with its source, suggested date and files.
+    Show {
+        id: String,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete an item and its files.
+    Rm { id: String },
+}
+
+#[derive(Subcommand)]
 enum ThreadCommand {
     /// Print the thread as a transcript.
     Show { id: String },
@@ -509,6 +552,21 @@ async fn main() -> ExitCode {
             ModuleCommand::Disable { id, part } => {
                 settings::module_switch(&cli.daemon, &id, part.as_deref(), false).await
             }
+        },
+        Command::Capture { text, files, json } => {
+            capture::capture(&cli.daemon, &text, &files, json).await
+        }
+        Command::Inbox { command } => match command {
+            InboxCommand::List { all, status, json } => {
+                let s = if all {
+                    "all".to_string()
+                } else {
+                    status.unwrap_or_else(|| "inbox".into())
+                };
+                capture::list(&cli.daemon, &s, json).await
+            }
+            InboxCommand::Show { id, json } => capture::show(&cli.daemon, &id, json).await,
+            InboxCommand::Rm { id } => capture::rm(&cli.daemon, &id).await,
         },
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,

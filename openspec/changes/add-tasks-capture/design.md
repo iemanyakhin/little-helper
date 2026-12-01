@@ -27,3 +27,10 @@ Concept §5.13 step 1 "Capture": the user throws a thought anywhere (⌥Space, p
 - Base64 adds a third to the request size; fine for the 25 MiB limit on loopback.
 - Rule coverage decides suggestion quality; uncovered phrases only get a suggestion after B4. The temporal eval (≥ 98% pipeline) covers the rule side.
 - The 100 ms budget is checked by a test on the in-process API (median of 10 captures with prefs read from memory) and in the live check; attachments are excluded from the budget (copy time grows with size).
+
+## Implementation notes
+
+- Store queries live in `crates/lhd/src/store/inbox.rs` (a child module of `store`, so it uses the single writer); `Db::stamp()` gives the strictly increasing capture time used both as `created_at` and as the anchor of the suggestion.
+- When the rules find a date but also leave a temporal word uncovered (`в пятницу вечерком`), there is no suggestion and the whole span (`Parsed::model_span`) is stored as `uncovered`: the rules saw only part of the expression, exactly the case the temporal engine sends to the model.
+- The approval card of `inbox_add` previews the date with default preferences (`prepare` is synchronous); the stored suggestion uses the user's preferences and time rules. They differ only for users with custom part-of-day times or ambiguity rules.
+- Ambiguity questions come from `lh-time` in English for now (e.g. "This coming one or the one in next calendar week?"); B4 asks the user in their language.

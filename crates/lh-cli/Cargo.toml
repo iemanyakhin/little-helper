@@ -18,6 +18,7 @@ lh-models.workspace = true
 lh-client.workspace = true
 lh-time.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 clap.workspace = true
 futures.workspace = true
 rpassword.workspace = true
