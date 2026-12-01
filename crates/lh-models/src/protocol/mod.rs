@@ -95,6 +95,34 @@ pub(crate) fn reasoning(req: &ChatRequest, model: &str, cfg: &ProviderConfig) ->
     req.reasoning.or_else(|| cfg.reasoning_for(model))
 }
 
+/// Top-level body field that carries the reasoning level on `kind`; `None` where the adapter
+/// sends none.
+pub(crate) fn reasoning_field(kind: ProtocolKind) -> Option<&'static str> {
+    match kind {
+        ProtocolKind::ChatCompletions => Some("reasoning_effort"),
+        ProtocolKind::OpenaiResponses => Some("reasoning"),
+        ProtocolKind::AnthropicMessages => None,
+    }
+}
+
+/// Whether an `invalid_request` error says the provider or model does not accept the reasoning
+/// field or its value (e.g. "Unsupported parameter: 'reasoning_effort'",
+/// "Unsupported value: 'none' … reasoning.effort").
+pub(crate) fn rejects_reasoning(err: &ModelError) -> bool {
+    if err.kind != ErrorKind::InvalidRequest {
+        return false;
+    }
+    let m = err.message.to_lowercase();
+    [
+        "reasoning",
+        "effort",
+        "unsupported parameter",
+        "unsupported_parameter",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
+}
+
 /// Merge `extra` into the top level of a request body (extra wins).
 pub(crate) fn merge_extra(body: &mut Value, extra: &Map<String, Value>) {
     if let Value::Object(map) = body {

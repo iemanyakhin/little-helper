@@ -1,7 +1,7 @@
 //! `Client`: provider registry + key resolution + retries + timeouts + structured output.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Once};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -12,7 +12,10 @@ use lh_platform::secrets::SecretStore;
 use serde_json::Value;
 
 use crate::config::{KeySource, ProviderConfig, Registry};
-use crate::protocol::{HttpRequest, Protocol, StreamParser, protocol, siwc};
+use crate::protocol::{
+    HttpRequest, Protocol, StreamParser, protocol, reasoning, reasoning_field, rejects_reasoning,
+    siwc,
+};
 use crate::sse::SseParser;
 use crate::{Answer, CatalogModel, ChatRequest, ErrorKind, Event, ModelError, Secret};
 
@@ -100,6 +103,9 @@ pub struct Client {
     http: reqwest::Client,
     retry: RetryPolicy,
     tokens: Arc<BTreeMap<String, Arc<dyn TokenSource>>>,
+    /// `(provider id, model)` pairs that rejected the reasoning field; it is omitted for them
+    /// for the life of this client (spec: model-providers, "Reasoning control").
+    no_reasoning: Arc<Mutex<HashSet<(String, String)>>>,
 }
 
 impl Client {
@@ -116,6 +122,7 @@ impl Client {
             http,
             retry: RetryPolicy::default(),
             tokens: Arc::new(BTreeMap::new()),
+            no_reasoning: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -337,10 +344,19 @@ impl Client {
             if p.siwc {
                 siwc::apply_policy(&mut http.body);
             }
-            Ok::<_, ModelError>((p.clone(), proto, http, key, validator))
+            // The reasoning field this adapter put into the body (not one set through `extra`,
+            // which is the user's explicit choice and is never removed).
+            let mut field = reasoning_field(p.protocol)
+                .filter(|f| reasoning(&req, model, p).is_some() && !req.extra.contains_key(*f))
+                .filter(|f| http.body.get(*f).is_some());
+            let pair = (p.id.clone(), model.to_string());
+            if field.is_some() && self.reasoning_unsupported(&pair) {
+                strip(&mut http.body, field.take());
+            }
+            Ok::<_, ModelError>((p.clone(), proto, http, key, validator, field, pair))
         }
         .await;
-        let (p, proto, http, key, validator) = match prepared {
+        let (p, proto, mut http, key, validator, mut field, pair) = match prepared {
             Ok(v) => v,
             Err(e) => {
                 let _ = tx.send(Event::Error(e)).await;
@@ -348,6 +364,8 @@ impl Client {
             }
         };
         let mut attempt = 0;
+        // Set after the reasoning field was dropped because the provider rejected it.
+        let mut stripped = false;
         loop {
             let mut out = Output {
                 tx,
@@ -360,12 +378,28 @@ impl Client {
                 .attempt(&req, &p, proto, &http, key.as_ref(), &mut out)
                 .await
             {
-                None => return,
+                None => {
+                    if stripped {
+                        self.remember_no_reasoning(pair);
+                    }
+                    return;
+                }
                 Some(err) => {
                     let err = match &key {
                         Some(k) => err.redact(k.expose()),
                         None => err,
                     };
+                    if !out.emitted && field.is_some() && rejects_reasoning(&err) {
+                        // Retry once at once without the field: the model does not take it.
+                        strip(&mut http.body, field.take());
+                        stripped = true;
+                        continue;
+                    }
+                    if stripped && err.kind != ErrorKind::InvalidRequest {
+                        // The request got past validation without the field.
+                        self.remember_no_reasoning(pair.clone());
+                        stripped = false;
+                    }
                     if out.emitted || !err.is_retryable() || attempt >= self.retry.max_retries {
                         out.send(Event::Error(err)).await;
                         return;
@@ -374,6 +408,19 @@ impl Client {
                     attempt += 1;
                 }
             }
+        }
+    }
+
+    fn reasoning_unsupported(&self, pair: &(String, String)) -> bool {
+        self.no_reasoning
+            .lock()
+            .map(|s| s.contains(pair))
+            .unwrap_or(false)
+    }
+
+    fn remember_no_reasoning(&self, pair: (String, String)) {
+        if let Ok(mut s) = self.no_reasoning.lock() {
+            s.insert(pair);
         }
     }
 
@@ -509,6 +556,13 @@ fn classify(
         siwc::classify_http(status, headers, body)
     } else {
         proto.classify(status, headers, body)
+    }
+}
+
+/// Remove the reasoning field `field` from a request body.
+fn strip(body: &mut Value, field: Option<&str>) {
+    if let (Value::Object(b), Some(f)) = (body, field) {
+        b.remove(f);
     }
 }
 
