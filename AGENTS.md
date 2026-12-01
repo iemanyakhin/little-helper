@@ -37,7 +37,8 @@ On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_
 
 ```
 crates/lh-core      shared types, version, errors
-crates/lh-platform  OS differences (paths now; secrets, sandbox, OCR later)
+crates/lh-platform  OS differences (paths, secrets; sandbox, OCR later)
+crates/lh-models    model providers: one streaming chat contract over 3 wire protocols
 crates/lh-proto     HTTP API types
 crates/lhd          daemon (lib + bin)
 crates/lh-cli       `lh` CLI

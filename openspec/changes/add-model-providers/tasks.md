@@ -30,15 +30,15 @@
 
 ## 5. CLI
 
-- [ ] 5.1 `lh secret set|delete` (hidden prompt / stdin, never argv)
-- [ ] 5.2 `lh models [--json]` with key status
-- [ ] 5.3 `lh ask -m <provider/model> [--system] [--json-schema <file>] <prompt>` streaming, usage to stderr, exit codes
-- [ ] 5.5 `lh models <provider> --remote [--filter]` (OpenAI-compatible `/models`), test against mock
-- [ ] 5.4 Tests: `lh models` shows missing key; `secret set` from stdin does not echo value (in-memory store via env switch); `ask` against mock server streams text; `ask` with missing key exits 1 with hint
+- [x] 5.1 `lh secret set|delete` (hidden prompt / stdin, never argv)
+- [x] 5.2 `lh models [--json]` with key status
+- [x] 5.3 `lh ask -m <provider/model> [--system] [--json-schema <file>] <prompt>` streaming, usage to stderr, exit codes
+- [x] 5.5 `lh models <provider> --remote [--filter]` (OpenAI-compatible `/models`), test against mock
+- [x] 5.4 Tests: `lh models` shows missing key; `secret set` from stdin does not echo value (in-memory store via env switch); `ask` against mock server streams text; `ask` with missing key exits 1 with hint
 
 ## 6. Verification
 
-- [ ] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 6.2 Live smoke per provider once keys exist (`lh ask` text + tool call + schema), re-record fixtures with `LH_RECORD=1`, note results in the change
 
 ## Workflow follow-up

@@ -1,6 +1,8 @@
 use std::net::SocketAddr;
 
 async fn spawn() -> SocketAddr {
+    // reqwest is built with `rustls-no-provider` workspace-wide; install ring first.
+    lh_models::init_tls();
     let listener = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(lhd::serve(listener, std::future::pending()));

@@ -18,6 +18,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+lh-models.workspace = true
 reqwest.workspace = true
 assert_cmd.workspace = true
 predicates.workspace = true

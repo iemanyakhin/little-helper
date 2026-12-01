@@ -1,7 +1,9 @@
-//! `lh` CLI (spec: cli-doctor).
+//! `lh` CLI (specs: cli-doctor, cli-models).
 
 mod doctor;
+mod models;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -32,14 +34,74 @@ enum Command {
     },
     /// Show whether the daemon is running.
     Status,
+    /// List configured model providers and key status, or a provider's remote catalog.
+    Models {
+        /// Only this provider.
+        provider: Option<String>,
+        /// Fetch the provider's model list from its `/models` endpoint.
+        #[arg(long, requires = "provider")]
+        remote: bool,
+        /// With --remote: only ids containing this text (case-insensitive).
+        #[arg(long, requires = "remote")]
+        filter: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// One-shot question to a model; the answer streams to stdout.
+    Ask {
+        /// Model address `<provider>/<model>`, e.g. `kimi/kimi-k3`.
+        #[arg(short, long)]
+        model: String,
+        /// System prompt.
+        #[arg(long)]
+        system: Option<String>,
+        /// JSON schema file: request structured output and print the validated JSON.
+        #[arg(long)]
+        json_schema: Option<PathBuf>,
+        prompt: String,
+    },
+    /// Manage secrets (API keys) in the OS secret store.
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum SecretCommand {
+    /// Store a secret, read from a hidden prompt or from stdin (never from arguments).
+    Set { account: String },
+    /// Delete a secret.
+    Delete { account: String },
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    lh_models::init_tls();
     let cli = Cli::parse();
     match cli.command {
         Command::Doctor { json } => doctor::run(&cli.daemon, json).await,
         Command::Status => status(&cli.daemon).await,
+        Command::Models {
+            provider,
+            remote,
+            filter,
+            json,
+        } => match (remote, provider.as_deref()) {
+            (true, Some(p)) => models::remote_models(p, filter.as_deref(), json).await,
+            (_, p) => models::models(p, json).await,
+        },
+        Command::Ask {
+            model,
+            system,
+            json_schema,
+            prompt,
+        } => models::ask(&model, system, json_schema.as_deref(), &prompt).await,
+        Command::Secret { command } => match command {
+            SecretCommand::Set { account } => models::secret_set(&account).await,
+            SecretCommand::Delete { account } => models::secret_delete(&account).await,
+        },
     }
 }
 
