@@ -1,6 +1,7 @@
 //! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart,
-//! memory-facts, memory-review).
+//! memory-facts, memory-review, git-backup).
 
+mod backup;
 mod chat;
 mod chatgpt;
 mod doctor;
@@ -121,6 +122,19 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
+    /// Backup of your memory to git: status, commit now, remote.
+    Backup {
+        #[command(subcommand)]
+        command: BackupCommand,
+    },
+    /// Restore memory from a backup repository (git URL or path) on a machine without memory.
+    Restore {
+        /// Git URL or path of the backup repository.
+        source: String,
+        /// Replace existing memory (a copy of the old memory is kept).
+        #[arg(long)]
+        replace: bool,
+    },
     /// Run the daemon as a per-user service that starts at login (launchd / systemd --user).
     Service {
         #[command(subcommand)]
@@ -148,6 +162,36 @@ enum ServiceCommand {
         #[arg(short, long)]
         follow: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BackupCommand {
+    /// Last commit, pending changes, remote and push state.
+    Status {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export memory and commit now.
+    Now,
+    /// Set or clear the git remote the backup is pushed to.
+    Remote {
+        #[command(subcommand)]
+        command: RemoteCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum RemoteCommand {
+    /// Push the backup to this git URL (use a PRIVATE repository).
+    Set {
+        url: String,
+        /// Do not ask when the repository is public.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Stop pushing; the backup stays local.
+    Clear,
 }
 
 #[derive(Subcommand)]
@@ -317,6 +361,19 @@ async fn main() -> ExitCode {
         } => chat::show(&cli.daemon, &id).await,
         Command::Memory { command } => memory_command(&cli.daemon, command).await,
         Command::Service { command } => service_command(&cli.daemon, command).await,
+        Command::Backup { command } => match command {
+            BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,
+            BackupCommand::Now => backup::now(&cli.daemon).await,
+            BackupCommand::Remote {
+                command: RemoteCommand::Set { url, yes },
+            } => backup::remote_set(&cli.daemon, &url, yes).await,
+            BackupCommand::Remote {
+                command: RemoteCommand::Clear,
+            } => backup::remote_clear(&cli.daemon).await,
+        },
+        Command::Restore { source, replace } => {
+            backup::restore(&cli.daemon, &source, replace).await
+        }
     }
 }
 

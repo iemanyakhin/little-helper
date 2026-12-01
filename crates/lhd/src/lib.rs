@@ -3,6 +3,8 @@
 
 pub mod api;
 pub mod auth;
+pub mod backup;
+pub mod backup_api;
 pub mod logfile;
 pub mod memory;
 pub mod memory_api;
@@ -70,6 +72,7 @@ impl Options {
 /// An opened daemon: database recovered, API token ready.
 pub struct Daemon {
     threads: Arc<Threads>,
+    backup: Arc<backup::Backup>,
     token: Arc<str>,
     started: Instant,
 }
@@ -116,8 +119,16 @@ impl Daemon {
                 shared
             }
         };
+        let threads = Threads::new(store, o.models, tools, settings, memory);
+        let backup = backup::Backup::new(threads.clone(), o.data_dir.clone(), o.config_dir.clone());
+        if tokio::runtime::Handle::try_current().is_ok() {
+            backup.spawn();
+        } else {
+            tracing::warn!("no async runtime: automatic memory backup is off");
+        }
         Ok(Daemon {
-            threads: Threads::new(store, o.models, tools, settings, memory),
+            threads,
+            backup,
             token: Arc::from(token),
             started: Instant::now(),
         })
@@ -132,6 +143,15 @@ impl Daemon {
         &self.threads
     }
 
+    pub fn backup(&self) -> &Arc<backup::Backup> {
+        &self.backup
+    }
+
+    /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
+    pub async fn shutdown(&self) {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
+    }
+
     /// The HTTP router with authentication.
     pub fn router(&self) -> Router {
         let health = Router::new()
@@ -141,6 +161,7 @@ impl Daemon {
             .merge(models::routes())
             .merge(memory_api::routes())
             .with_state(self.threads.clone())
+            .merge(backup_api::routes().with_state(self.backup.clone()))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(

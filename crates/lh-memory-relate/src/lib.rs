@@ -351,6 +351,26 @@ impl MemoryGraph for RelateGraph {
         })?;
         get(&mut c, id)?.ok_or_else(|| Error::NotFound(id.into()))
     }
+
+    fn import(&self, facts: &[Fact]) -> Result<()> {
+        let mut c = self.c();
+        lh_memory::check_import(facts, |id| Ok(get(&mut c, id)?.is_some()))?;
+        tx(&mut c, |c| {
+            for f in facts {
+                insert(c, f)?;
+            }
+            for f in facts {
+                if let Some(old) = &f.supersedes {
+                    c.query_with_params(
+                        "MATCH (n:Fact {name: $new}), (o:Fact {name: $old}) MERGE (n)-[:SUPERSEDES]->(o)",
+                        params(vec![("new", s(&f.id)), ("old", s(old))]),
+                    )
+                    .map_err(err)?;
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

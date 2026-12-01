@@ -29,6 +29,7 @@ pub fn run_all(open: Open<'_>) {
         ("about_entity", about_entity),
         ("survives_reopen", survives_reopen),
         ("second_open_is_locked", second_open_is_locked),
+        ("import_keeps_everything", import_keeps_everything),
     ];
     for (name, t) in tests {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -333,4 +334,56 @@ fn second_open_is_locked(open: Open<'_>, dir: &Path) {
         Err(e) => panic!("expected Locked, got {e}"),
         Ok(_) => panic!("a second open of the same store must fail while the first is open"),
     }
+}
+
+fn import_keeps_everything(open: Open<'_>, dir: &Path) {
+    let all = |g: &dyn crate::MemoryGraph| {
+        let mut v = g
+            .list(&Filter {
+                include_history: true,
+                ..Filter::default()
+            })
+            .unwrap();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    };
+    let src = open(&dir.join("src")).expect("open");
+    let old = src
+        .add(
+            NewFact::manual("Живу в Москве", Kind::Fact).with_entities(&["город"]),
+            T1,
+        )
+        .unwrap();
+    src.supersede(
+        &old.id,
+        NewFact {
+            source: Source::Thread {
+                thread_id: "th".into(),
+                seq: 4,
+            },
+            confidence: 0.75,
+            ..NewFact::manual("Живу в Казани", Kind::Fact).with_entities(&["город", "казань"])
+        },
+        T2,
+    )
+    .unwrap();
+    let p = src.add(NewFact::manual("Пин", Kind::Rule), T2).unwrap();
+    src.set_flags(&p.id, Some(true), Some(true)).unwrap();
+    let gone = src.add(NewFact::manual("Ушёл", Kind::Other), T1).unwrap();
+    src.end(&gone.id, T3).unwrap();
+    let facts = all(src.as_ref());
+    let dst = open(&dir.join("dst")).expect("open");
+    dst.import(&facts).unwrap();
+    assert_eq!(all(dst.as_ref()), facts);
+    assert_eq!(dst.history(&old.id).unwrap().len(), 2);
+    assert_eq!(dst.about("казань").unwrap().len(), 1);
+    // a second import of the same ids fails and changes nothing
+    assert!(matches!(dst.import(&facts), Err(Error::Invalid(_))));
+    assert_eq!(all(dst.as_ref()), facts);
+    // a link to a fact that is nowhere is refused
+    let mut orphan = facts[0].clone();
+    orphan.id = "orphan".into();
+    orphan.supersedes = Some("missing".into());
+    assert!(matches!(dst.import(&[orphan]), Err(Error::Invalid(_))));
+    assert!(dst.get("orphan").unwrap().is_none());
 }

@@ -26,6 +26,35 @@ pub struct SettingsFile {
     /// Long-term memory (specs: memory-graph-store, memory-review).
     #[serde(default)]
     pub memory: MemorySettings,
+    /// Memory backup to git (spec: git-backup).
+    #[serde(default)]
+    pub backup: BackupSettings,
+}
+
+/// `backup:` section of `settings.yaml`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct BackupSettings {
+    /// Commit memory changes automatically (default on; the repository stays local until a
+    /// remote is set).
+    pub enabled: bool,
+    /// Quiet period after the last memory change before the commit, in seconds.
+    pub debounce_s: u64,
+    /// Export private facts too (default off).
+    pub include_private: bool,
+    /// Retry a failed push after this many seconds.
+    pub retry_s: u64,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        BackupSettings {
+            enabled: true,
+            debounce_s: 300,
+            include_private: false,
+            retry_s: 600,
+        }
+    }
 }
 
 /// Memory storage engine (read at daemon start).
@@ -338,6 +367,23 @@ mod tests {
         assert_eq!(m.engine, MemoryEngine::Sqlite);
         assert!(!m.extract);
         assert_eq!(m.extract_model, None);
+    }
+
+    #[test]
+    fn backup_settings_default_and_partial() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        let b = s.current().backup;
+        assert!(b.enabled && !b.include_private);
+        assert_eq!((b.debounce_s, b.retry_s), (300, 600));
+        std::fs::write(
+            t.path().join(FILE_NAME),
+            "backup:\n  debounce_s: 5\n  include_private: true\n",
+        )
+        .unwrap();
+        let b = s.current().backup;
+        assert!(b.enabled && b.include_private);
+        assert_eq!((b.debounce_s, b.retry_s), (5, 600));
     }
 
     #[test]

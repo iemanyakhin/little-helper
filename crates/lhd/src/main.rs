@@ -82,7 +82,9 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let shutdown = shutdown_signal()?;
     let listener = lhd::bind(addr).await?;
     tracing::info!(%addr, version = lh_core::VERSION, data = %paths.data.display(), "lhd listening");
-    lhd::serve(listener, daemon.router(), shutdown).await
+    lhd::serve(listener, daemon.router(), shutdown).await?;
+    daemon.shutdown().await;
+    Ok(())
 }
 
 /// Ctrl-C, or SIGTERM on Unix (sent by launchd/systemd when stopping the service).

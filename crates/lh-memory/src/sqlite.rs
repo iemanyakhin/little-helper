@@ -299,6 +299,26 @@ impl MemoryGraph for SqliteGraph {
             .map_err(db)?
             .ok_or_else(|| Error::NotFound(id.into()))
     }
+
+    fn import(&self, facts: &[Fact]) -> Result<()> {
+        let mut c = self.c();
+        crate::check_import(facts, |id| Ok(get(&c, id).map_err(db)?.is_some()))?;
+        let tx = c.transaction().map_err(db)?;
+        for f in facts {
+            insert(&tx, f).map_err(db)?;
+        }
+        for f in facts {
+            if let Some(old) = &f.supersedes {
+                tx.execute(
+                    "INSERT OR IGNORE INTO supersedes (new_id, old_id) VALUES (?1, ?2)",
+                    params![f.id, old],
+                )
+                .map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

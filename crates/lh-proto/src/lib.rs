@@ -579,6 +579,85 @@ pub struct CandidateRejected {
     pub rejected: String,
 }
 
+/// A commit of the memory backup repository (spec: git-backup).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackupCommit {
+    pub id: String,
+    pub message: String,
+    /// RFC 3339.
+    pub time: String,
+}
+
+/// `GET /v1/backup` response: the state of the memory backup.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackupStatus {
+    /// The backup repository (`<data>/backup`).
+    pub dir: String,
+    /// Whether the repository exists yet (it is created by the first commit).
+    pub initialized: bool,
+    pub last_commit: Option<BackupCommit>,
+    /// Memory or settings differ from the last commit.
+    pub pending: bool,
+    /// Seconds until the debounced commit runs (when one is scheduled).
+    pub commit_in_s: Option<u64>,
+    /// The remote URL with any credentials removed.
+    pub remote: Option<String>,
+    /// Commits not on the remote yet.
+    pub unpushed: u64,
+    /// Error of the last push attempt (cleared by a successful push).
+    pub push_error: Option<String>,
+    /// RFC 3339 time of the last successful push.
+    pub last_push: Option<String>,
+    /// Error of the last export or commit (e.g. git missing).
+    pub error: Option<String>,
+    pub include_private: bool,
+}
+
+/// `POST /v1/backup/now` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BackupDone {
+    /// A new commit was made (false: nothing changed).
+    pub committed: bool,
+    pub commit: Option<BackupCommit>,
+    /// Exported facts (current and past) and entities.
+    pub facts: usize,
+    pub entities: usize,
+    /// Facts left out as private.
+    pub private_excluded: usize,
+    /// A push to the remote was started in the background.
+    pub pushing: bool,
+}
+
+/// `POST /v1/backup/remote` body: set the remote, or clear it with `null`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SetBackupRemote {
+    pub url: Option<String>,
+}
+
+/// `POST /v1/backup/restore` body.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RestoreBackup {
+    /// Git URL or absolute path of a backup repository.
+    pub source: String,
+    /// Replace existing memory (a copy of the old store is kept).
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// `POST /v1/backup/restore` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Restored {
+    /// Restored facts (current and past) and how many of them are current.
+    pub facts: usize,
+    pub current: usize,
+    /// Where the previous memory and backup were moved (with `replace`).
+    pub previous: Option<String>,
+    /// The remote of the new backup repository (credentials removed).
+    pub remote: Option<String>,
+    /// `settings.yaml` was restored too (only when none existed).
+    pub settings_restored: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -187,6 +187,22 @@ impl Daemon {
         self.send(reqwest::Method::PATCH, path, body).await
     }
 
+    /// `post` with its own total timeout (for slow operations such as a restore that clones).
+    pub async fn post_with_timeout<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+        timeout: Duration,
+    ) -> Result<T, Error> {
+        let r = self
+            .req(&self.http, reqwest::Method::POST, path)
+            .timeout(timeout)
+            .json(body)
+            .send()
+            .await?;
+        Ok(Self::check(r).await?.json().await?)
+    }
+
     async fn send<T: DeserializeOwned>(
         &self,
         m: reqwest::Method,

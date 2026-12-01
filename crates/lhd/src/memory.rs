@@ -117,6 +117,8 @@ pub struct Memory {
     store: Store,
     clock: Clock,
     last_us: Mutex<i64>,
+    /// Signalled after every successful write (the backup task debounces on it).
+    changed: Arc<tokio::sync::Notify>,
 }
 
 /// Open the configured engine under `<data>/memory/`. A store held by another process fails
@@ -175,6 +177,7 @@ impl Memory {
             store,
             clock,
             last_us: Mutex::new(i64::MIN),
+            changed: Arc::new(tokio::sync::Notify::new()),
         })
     }
 
@@ -210,8 +213,10 @@ impl Memory {
         f: impl FnOnce(&dyn MemoryGraph) -> lh_memory::Result<(T, Changed)> + Send + 'static,
     ) -> Result<T> {
         let idx = self.index.clone();
+        let changed = self.changed.clone();
         self.call(move |g| {
             let (out, ch) = f(g)?;
+            changed.notify_one();
             let r = match &ch {
                 Changed::Put(v) => idx.put(v),
                 Changed::Removed(ids) => idx.remove(ids),
@@ -221,6 +226,35 @@ impl Memory {
                 idx.rebuild(&all_facts(g)?)?;
             }
             Ok(out)
+        })
+        .await
+    }
+
+    /// Signalled after every memory write (one stored permit when nobody waits).
+    pub fn changes(&self) -> Arc<tokio::sync::Notify> {
+        self.changed.clone()
+    }
+
+    /// Every fact, current and past.
+    pub async fn all(&self) -> Result<Vec<Fact>> {
+        self.call(|g| all_facts(g)).await
+    }
+
+    /// Replace the whole store by `facts` (restore from a backup): erase every stored chain,
+    /// import `facts` verbatim, rebuild the search index.
+    pub async fn replace_all(&self, facts: Vec<Fact>) -> Result<()> {
+        let idx = self.index.clone();
+        let changed = self.changed.clone();
+        self.call(move |g| {
+            for f in all_facts(g)? {
+                if g.get(&f.id)?.is_some() {
+                    g.erase(&f.id)?;
+                }
+            }
+            let r = g.import(&facts);
+            idx.rebuild(&all_facts(g)?)?;
+            changed.notify_one();
+            r
         })
         .await
     }

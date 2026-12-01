@@ -239,7 +239,7 @@ pub async fn forget(base: &str, id: &str) -> ExitCode {
     run(&d, r)
 }
 
-fn read_line(prompt: &str) -> Option<String> {
+pub(crate) fn read_line(prompt: &str) -> Option<String> {
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
     let mut s = String::new();

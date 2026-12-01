@@ -8,8 +8,10 @@
 //! - [`lock`]: the single-owner lock of a store.
 //! - [`search`]: hybrid fact search (tantivy full text + entity neighborhood, RRF).
 //! - [`context`]: the memory block of a model call within a token budget.
+//! - [`export`]: the deterministic backup export and its parser (spec: git-backup).
 
 pub mod context;
+pub mod export;
 pub mod extract;
 pub mod lock;
 pub mod search;
@@ -300,6 +302,35 @@ pub trait MemoryGraph: Send + Sync {
     }
     /// Change the flags of a fact in place (flags are not content, so no new version).
     fn set_flags(&self, id: &str, pinned: Option<bool>, private: Option<bool>) -> Result<Fact>;
+    /// Store facts exactly as given (ids, times, flags, sources), with `SUPERSEDES` links
+    /// from each fact's `supersedes`, in one transaction (restore from a backup). Fails
+    /// without writing anything when an id already exists or a link points outside the store
+    /// and `facts`.
+    fn import(&self, facts: &[Fact]) -> Result<()>;
+}
+
+/// Check facts for [`MemoryGraph::import`]: ids not stored yet (`exists`), unique, and
+/// `supersedes` links resolvable.
+pub fn check_import(facts: &[Fact], mut exists: impl FnMut(&str) -> Result<bool>) -> Result<()> {
+    let ids: std::collections::HashSet<&str> = facts.iter().map(|f| f.id.as_str()).collect();
+    if ids.len() != facts.len() {
+        return Err(Error::Invalid("import has duplicate fact ids".into()));
+    }
+    for f in facts {
+        if exists(&f.id)? {
+            return Err(Error::Invalid(format!("fact {} already exists", f.id)));
+        }
+        if let Some(o) = &f.supersedes
+            && !ids.contains(o.as_str())
+            && !exists(o)?
+        {
+            return Err(Error::Invalid(format!(
+                "fact {} replaces {o}, which is neither stored nor imported",
+                f.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// New time-ordered id.
