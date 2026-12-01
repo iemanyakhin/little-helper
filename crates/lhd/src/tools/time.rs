@@ -111,7 +111,7 @@ impl Tool for TimeResolve {
         Risk::Read
     }
 
-    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let t = &self.0;
             let now = t.now();
@@ -139,7 +139,7 @@ impl Tool for TimeResolve {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .ok_or("pass `text` (the phrase) or `expr`")?;
-                t.resolve_text(text).await?
+                t.resolve_text(text, ctx.model_local).await?
             };
             if items.is_empty() {
                 return Err("no date or time found in the text".into());

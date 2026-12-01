@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod inbox;
 pub mod sse;
+
+pub use inbox::*;
 
 /// Integer API version; bumped on incompatible changes.
 pub const API_VERSION: u32 = 1;

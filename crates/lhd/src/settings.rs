@@ -474,25 +474,26 @@ fn stamp(path: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
-fn parse(path: &Path) -> SettingsFile {
+/// The settings in the file; a missing or empty file is the defaults, an unreadable or invalid
+/// one an error.
+fn try_parse(path: &Path) -> Result<SettingsFile, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SettingsFile::default(),
-        Err(e) => {
-            tracing::warn!(file = %path.display(), "cannot read settings: {e}");
-            return SettingsFile::default();
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SettingsFile::default()),
+        Err(e) => return Err(format!("cannot read settings: {e}")),
     };
     if text.trim().is_empty() {
-        return SettingsFile::default();
+        return Ok(SettingsFile::default());
     }
-    match serde_norway::from_str::<SettingsFile>(&text) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(file = %path.display(), "invalid settings, ignored: {e}");
-            SettingsFile::default()
-        }
-    }
+    serde_norway::from_str::<SettingsFile>(&text).map_err(|e| format!("invalid settings: {e}"))
+}
+
+/// [`try_parse`] at start: an invalid file means the defaults.
+fn parse(path: &Path) -> SettingsFile {
+    try_parse(path).unwrap_or_else(|e| {
+        tracing::warn!(file = %path.display(), "{e}; using the defaults");
+        SettingsFile::default()
+    })
 }
 
 /// The settings as a JSON document (every key present; unset options are `null`).
@@ -568,6 +569,30 @@ fn leaves(patch: &Value, defaults: &Value) -> Result<Vec<(Vec<String>, Value)>, 
     Ok(out)
 }
 
+/// RFC 7396 merge of `patch` into `target`: objects merge member-wise, `null` removes a member,
+/// anything else replaces.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(p) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(Map::new());
+    }
+    let t = target.as_object_mut().expect("object");
+    for (k, v) in p {
+        if v.is_null() {
+            t.remove(k);
+        } else {
+            merge_patch(t.entry(k.clone()).or_insert(Value::Null), v);
+        }
+    }
+}
+
+fn value_at<'a>(doc: &'a Value, path: &[String]) -> Option<&'a Value> {
+    path.iter().try_fold(doc, |v, k| v.as_object()?.get(k))
+}
+
 /// Set (or, for `null`, remove) a leaf in a raw document; parents left empty are removed.
 fn apply_leaf(doc: &mut Value, path: &[String], value: &Value) {
     if !doc.is_object() {
@@ -576,10 +601,15 @@ fn apply_leaf(doc: &mut Value, path: &[String], value: &Value) {
     let obj = doc.as_object_mut().expect("object");
     let (first, rest) = path.split_first().expect("non-empty path");
     if rest.is_empty() {
-        if value.is_null() {
-            obj.remove(first);
-        } else {
-            obj.insert(first.clone(), value.clone());
+        match value {
+            Value::Null => {
+                obj.remove(first);
+            }
+            // a free-form object (e.g. `time.prefs`) is merged, not replaced (RFC 7396)
+            Value::Object(_) => merge_patch(obj.entry(first.clone()).or_insert(Value::Null), value),
+            v => {
+                obj.insert(first.clone(), v.clone());
+            }
         }
         return;
     }
@@ -720,7 +750,16 @@ impl Settings {
         let now = stamp(&self.0.path);
         let mut s = self.0.state.lock().expect("settings");
         if s.stamp != now {
-            let new = parse(&self.0.path);
+            // A broken edit (half-saved file, typo) keeps the last good settings instead of
+            // falling back to the defaults, which could widen e.g. `tools.fs.roots`.
+            let new = match try_parse(&self.0.path) {
+                Ok(new) => new,
+                Err(e) => {
+                    tracing::warn!(file = %self.0.path.display(), "{e}; keeping the last good settings");
+                    s.stamp = now;
+                    return s.file.clone();
+                }
+            };
             let keys = diff_keys(&to_doc(&s.file), &to_doc(&new));
             *s = State {
                 stamp: now,
@@ -825,6 +864,17 @@ impl Settings {
                 return Err(PatchError::Invalid(e.to_string()));
             }
         };
+        // a merged free-form object is written as its merged value
+        let leaves: Vec<(Vec<String>, Value)> = leaves
+            .into_iter()
+            .map(|(p, v)| match v {
+                Value::Object(_) => {
+                    let merged = value_at(&raw_new, &p).cloned().unwrap_or(Value::Null);
+                    (p, merged)
+                }
+                v => (p, v),
+            })
+            .collect();
         let keys: Vec<String> = leaves.iter().map(|(p, _)| p.join(".")).collect();
         if let Some((k, m)) = validate(&new)
             .into_iter()
@@ -1067,6 +1117,24 @@ mod tests {
         assert_eq!(Settings::load(t.path()).default_model(), None);
     }
 
+    /// settings "Broken edit keeps the last good settings".
+    #[test]
+    fn broken_edit_keeps_the_last_good_settings() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "tools:\n  fs:\n    roots: [\"~/Notes\"]\n").unwrap();
+        let s = Settings::load(t.path());
+        let roots = Some(vec!["~/Notes".to_string()]);
+        assert_eq!(s.current().tools.fs.roots, roots);
+        let mut rx = s.subscribe();
+        std::fs::write(&p, "tools:\n  fs:\n    roots: [\"~/Notes\"\n  oops").unwrap();
+        assert_eq!(s.current().tools.fs.roots, roots);
+        assert!(rx.try_recv().is_err(), "no change event for a broken edit");
+        // a fixed file is read again
+        std::fs::write(&p, "tools:\n  fs:\n    roots: [\"~/Work\"]\n").unwrap();
+        assert_eq!(s.current().tools.fs.roots, Some(vec!["~/Work".to_string()]));
+    }
+
     fn ok(_: &SettingsFile) -> Result<(), String> {
         Ok(())
     }
@@ -1231,6 +1299,35 @@ mod tests {
             std::fs::read_to_string(&p).unwrap(),
             "agent:\n  max_steps: 3\n"
         );
+    }
+
+    /// A free-form object (`time.prefs`) is merged per RFC 7396, not replaced.
+    #[test]
+    fn free_form_object_is_merged() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "# mine\ntime:\n  prefs:\n    week_start: sun\n").unwrap();
+        let s = Settings::load(t.path());
+        s.patch(
+            &serde_json::json!({"time": {"prefs": {"deadline_time": "17:00"}}}),
+            &ok,
+        )
+        .unwrap();
+        let prefs = s.current().time.prefs.unwrap();
+        assert_eq!(
+            prefs,
+            serde_json::json!({"week_start": "sun", "deadline_time": "17:00"})
+        );
+        s.patch(
+            &serde_json::json!({"time": {"prefs": {"week_start": null}}}),
+            &ok,
+        )
+        .unwrap();
+        assert_eq!(
+            s.current().time.prefs.unwrap(),
+            serde_json::json!({"deadline_time": "17:00"})
+        );
+        assert!(std::fs::read_to_string(&p).unwrap().starts_with("# mine\n"));
     }
 
     /// settings "Comments kept".

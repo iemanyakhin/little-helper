@@ -7,6 +7,7 @@
 
 pub mod fs;
 pub mod fs_policy;
+pub mod inbox;
 pub mod memory;
 pub mod settings;
 pub mod shell;

@@ -27,11 +27,15 @@
 - **THEN** the key is removed from `settings.yaml` and the effective value is 3
 
 ### Requirement: Hand edits preserved
-Writing a change SHALL touch only the changed keys of `settings.yaml`: other keys, their order and comments SHALL stay as they were. When the file layout cannot be edited in place, the daemon SHALL rewrite the data without comments rather than fail. An existing file that is not valid YAML SHALL not be written.
+Writing a change SHALL touch only the changed keys of `settings.yaml`: other keys, their order and comments SHALL stay as they were. When the file layout cannot be edited in place, the daemon SHALL rewrite the data without comments rather than fail. An existing file that is not valid YAML SHALL not be written. When a running daemon finds the file changed into something that does not parse, it SHALL keep using the last good settings (not the defaults) until the file is fixed.
 
 #### Scenario: Comments kept
 - **WHEN** `settings.yaml` has a comment and `agent.max_steps: 3`, and a client enables the productivity module
 - **THEN** the comment and `max_steps: 3` are still in the file, unchanged
+
+#### Scenario: Broken edit keeps the last good settings
+- **WHEN** the daemon runs with `tools.fs.roots` set and the user saves `settings.yaml` with a YAML syntax error
+- **THEN** the effective `tools.fs.roots` stays as it was and no `settings_changed` event is sent
 
 ### Requirement: Settings change events
 Every applied change SHALL be published as a `settings_changed` event with the changed keys and the source (`api` or `file`) on `GET /v1/settings/events` (SSE); edits of the file SHALL be noticed within a few seconds. Keys the daemon reads only at start SHALL be listed in `restart_required` in the event and in the PATCH response.

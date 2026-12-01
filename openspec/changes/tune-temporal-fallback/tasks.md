@@ -7,6 +7,8 @@
 - [x] 1.3 New system prompt: per-kind fields, time-of-day vocabulary, known events, few-shot examples (not eval phrases)
 - [x] 1.4 Tests: known fact dates resolved, past date without a year, unknown anchor dropped, examples parse as the schema, daemon fallback prompt carries the date, `--pipeline-only` request count
 
+- [x] 1.5 Review 2026-12-01: a fallback from a local-model turn is not sent to a cloud default model (error asking for `expr`); test `local_turn_with_a_cloud_default_model`
+
 ## 2. Evaluation
 
 - [x] 2.1 `lh eval temporal --pipeline-only`

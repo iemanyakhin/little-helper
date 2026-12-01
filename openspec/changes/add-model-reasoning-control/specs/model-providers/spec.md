@@ -19,6 +19,17 @@ A chat request MAY set a reasoning level (`off`, `low`, `medium`, `high`). Adapt
 - **WHEN** a request to an Anthropic Messages provider sets reasoning `off`
 - **THEN** the body contains no reasoning or thinking field
 
+### Requirement: Rejected reasoning field
+When a request carrying a reasoning field set by the adapter fails before any output with an `invalid_request` error mentioning reasoning, effort or an unsupported parameter, the client SHALL retry it once without that field. When the retry gets past request validation, the client SHALL omit the field for that provider and model for the rest of its life (in memory). Other `invalid_request` errors SHALL NOT be retried; a field set through `extra` SHALL never be removed.
+
+#### Scenario: Rejected reasoning is retried without the field
+- **WHEN** a provider answers a request with reasoning `off` with HTTP 400 "Unsupported parameter: 'reasoning_effort'" and then accepts the same request without the field
+- **THEN** the caller gets the answer, and a later request to the same provider and model is sent without the field while another model of that provider still gets it
+
+#### Scenario: Other bad request is not retried without reasoning
+- **WHEN** a request with reasoning `off` fails with HTTP 400 whose message does not mention reasoning, effort or an unsupported parameter
+- **THEN** the caller gets the `invalid_request` error and only one request was sent
+
 ### Requirement: Reasoning defaults per model
 A provider in `providers.yaml` MAY set `reasoning`, a map from model id (or `*` for any other model) to a level, used when a request sets no level. A request's own level SHALL win.
 

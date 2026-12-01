@@ -112,14 +112,23 @@ impl TimeCtx {
 
     /// Resolve every temporal expression of `text`: rules first; spans they do not cover go to
     /// the default model with the strict expression schema, and its answer is resolved by code.
-    pub async fn resolve_text(&self, text: &str) -> Result<Vec<Resolved>, String> {
+    /// `local_only`: the caller runs on a local model, so the text may hold private facts and
+    /// is never sent to a model that is not local (tune-temporal-fallback, "Fallback keeps
+    /// local conversations local").
+    pub async fn resolve_text(
+        &self,
+        text: &str,
+        local_only: bool,
+    ) -> Result<Vec<Resolved>, String> {
         let now = self.now();
         let zone = self.zone();
         let prefs = self.prefs().await;
         let parsed = parse_rules(text);
         let resolve = |e: &TemporalExpr| lh_time::resolve(e, now.timestamp(), &zone, &prefs);
         if let Some(span) = parsed.model_span(text) {
-            let expr = self.extract(text, &span.text, &now, &prefs).await?;
+            let expr = self
+                .extract(text, &span.text, &now, &prefs, local_only)
+                .await?;
             let Some(expr) = expr else {
                 return Ok(Vec::new());
             };
@@ -150,12 +159,18 @@ impl TimeCtx {
         span: &str,
         now: &ZonedDateTime,
         prefs: &Prefs,
+        local_only: bool,
     ) -> Result<Option<TemporalExpr>, String> {
         let Some(model) = self.settings.default_model() else {
             return Err(format!(
                 "the rules do not cover `{span}` and no default model is set to extract it; pass `expr` instead"
             ));
         };
+        if local_only && !self.models.is_local(&model) {
+            return Err(format!(
+                "the rules do not cover `{span}`, and this conversation runs on a local model, so the phrase is not sent to the default model {model} (not local); pass `expr` instead"
+            ));
+        }
         let facts: Vec<String> = match self
             .memory
             .search(

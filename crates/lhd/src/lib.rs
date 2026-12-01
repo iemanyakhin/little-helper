@@ -5,6 +5,8 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod backup_api;
+pub mod inbox;
+pub mod inbox_api;
 pub mod logfile;
 pub mod memory;
 pub mod memory_api;
@@ -76,6 +78,7 @@ impl Options {
 pub struct Daemon {
     threads: Arc<Threads>,
     backup: Arc<backup::Backup>,
+    inbox: Arc<inbox::Inbox>,
     token: Arc<str>,
     started: Instant,
 }
@@ -119,6 +122,12 @@ impl Daemon {
             models: o.models.clone(),
         });
         let modules = Arc::new(modules::ModuleRegistry::builtin());
+        let inbox = Arc::new(inbox::Inbox::new(
+            store.clone(),
+            time.clone(),
+            modules.clone(),
+            o.data_dir.clone(),
+        ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -142,7 +151,12 @@ impl Daemon {
                         .with(Arc::new(tools::memory::Forget::new(memory.clone())))
                         .with(Arc::new(tools::memory::Search::new(memory.clone())))
                         .with(Arc::new(tools::settings::SettingsGet(st.clone())))
-                        .with(Arc::new(tools::settings::SettingsChange(st))),
+                        .with(Arc::new(tools::settings::SettingsChange(st)))
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::inbox::InboxAdd(inbox.clone())),
+                        ),
                     time.clone(),
                 ))
             }
@@ -161,6 +175,7 @@ impl Daemon {
         Ok(Daemon {
             threads,
             backup,
+            inbox,
             token: Arc::from(token),
             started: Instant::now(),
         })
@@ -179,6 +194,10 @@ impl Daemon {
         &self.backup
     }
 
+    pub fn inbox(&self) -> &Arc<inbox::Inbox> {
+        &self.inbox
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
@@ -195,6 +214,7 @@ impl Daemon {
             .merge(memory_api::routes())
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))
+            .merge(inbox_api::routes().with_state(self.inbox.clone()))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(
