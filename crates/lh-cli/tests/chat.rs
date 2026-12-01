@@ -114,7 +114,8 @@ fn continue_a_thread() {
     // no -m: the default model comes from settings.yaml
     std::fs::write(
         env.home.path().join("config/settings.yaml"),
-        "default_model: mock/gpt-test\n",
+        // extraction off: this test counts model requests
+        "default_model: mock/gpt-test\nmemory:\n  extract: false\n",
     )
     .unwrap();
     env.lh()

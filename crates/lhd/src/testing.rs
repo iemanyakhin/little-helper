@@ -4,7 +4,8 @@
 //! - `slow…`: streams `partial` and then waits until the turn is stopped;
 //! - `write:<text>`: asks for `note_write {"text": <text>}` (risk `write`, needs approval),
 //!   then answers `written` after the result;
-//! - anything else: streams `echo: <text>` in two deltas.
+//! - anything else: streams `echo: <text>` in two deltas;
+//! - a request with a response schema (memory extraction): `{"candidates":[]}`.
 //!
 //! Every event comes 30 ms after the previous one, so a client that follows the thread right
 //! after posting sees the deltas.
@@ -67,7 +68,14 @@ impl crate::ModelClient for EchoModel {
             let head = futures::stream::iter([Event::TextDelta("partial".into())]);
             return head.chain(futures::stream::pending()).boxed();
         }
-        let events = if let Some(note) = text.strip_prefix("write:") {
+        let events = if req.response_schema.is_some() {
+            // memory extraction after a turn: nothing to remember
+            vec![
+                Event::TextDelta(r#"{"candidates":[]}"#.into()),
+                usage(),
+                Event::Done(StopReason::EndTurn),
+            ]
+        } else if let Some(note) = text.strip_prefix("write:") {
             if has_tool_result(&req) {
                 vec![
                     Event::TextDelta("written".into()),

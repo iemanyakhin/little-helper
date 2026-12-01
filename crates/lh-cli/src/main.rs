@@ -1,8 +1,10 @@
-//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart).
+//! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart,
+//! memory-facts, memory-review).
 
 mod chat;
 mod chatgpt;
 mod doctor;
+mod memory;
 mod models;
 mod service;
 
@@ -114,6 +116,11 @@ enum Command {
         #[command(subcommand)]
         command: ThreadCommand,
     },
+    /// What the assistant remembers about you: list, add, edit, forget, erase, review.
+    Memory {
+        #[command(subcommand)]
+        command: MemoryCommand,
+    },
     /// Run the daemon as a per-user service that starts at login (launchd / systemd --user).
     Service {
         #[command(subcommand)]
@@ -141,6 +148,79 @@ enum ServiceCommand {
         #[arg(short, long)]
         follow: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum MemoryCommand {
+    /// List current facts (newest first).
+    List {
+        /// Only this kind: preference, fact, person, rule, other.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Only facts containing this text (case-insensitive).
+        #[arg(long)]
+        text: Option<String>,
+        /// Also list facts that were replaced or forgotten.
+        #[arg(long)]
+        history: bool,
+        /// Facts that were current at this instant (RFC 3339, e.g. 2026-11-01T12:00:00+03:00).
+        #[arg(long)]
+        as_of: Option<String>,
+        /// Only facts about this entity.
+        #[arg(long)]
+        entity: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one fact with its source and history.
+    Show {
+        id: String,
+        /// Print the history as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remember a fact (source: manual).
+    Add {
+        text: String,
+        /// preference, fact (default), person, rule, other.
+        #[arg(long)]
+        kind: Option<String>,
+        /// What the fact is about (repeatable).
+        #[arg(long = "entity")]
+        entities: Vec<String>,
+        /// Never send this fact to cloud models.
+        #[arg(long)]
+        private: bool,
+        /// Pin the fact.
+        #[arg(long)]
+        pin: bool,
+    },
+    /// Replace a fact's text; the old version stays in the history.
+    Edit { id: String, text: String },
+    /// Stop remembering a fact; it stays in the history.
+    Forget { id: String },
+    /// Delete a fact and its whole history for good (asks for confirmation).
+    Erase {
+        id: String,
+        /// Do not ask (for scripts).
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Pin a fact (or unpin it with --off).
+    Pin {
+        id: String,
+        #[arg(long)]
+        off: bool,
+    },
+    /// Mark a fact private: never sent to cloud models (or clear the mark with --off).
+    Private {
+        id: String,
+        #[arg(long)]
+        off: bool,
+    },
+    /// Walk the queue of facts proposed from your conversations.
+    Review,
 }
 
 #[derive(Subcommand)]
@@ -233,7 +313,48 @@ async fn main() -> ExitCode {
         Command::Thread {
             command: ThreadCommand::Show { id },
         } => chat::show(&cli.daemon, &id).await,
+        Command::Memory { command } => memory_command(&cli.daemon, command).await,
         Command::Service { command } => service_command(&cli.daemon, command).await,
+    }
+}
+
+async fn memory_command(daemon: &str, command: MemoryCommand) -> ExitCode {
+    match command {
+        MemoryCommand::List {
+            kind,
+            text,
+            history,
+            as_of,
+            entity,
+            json,
+        } => {
+            memory::list(
+                daemon,
+                memory::ListArgs {
+                    kind,
+                    text,
+                    history,
+                    as_of,
+                    entity,
+                    json,
+                },
+            )
+            .await
+        }
+        MemoryCommand::Show { id, json } => memory::show(daemon, &id, json).await,
+        MemoryCommand::Add {
+            text,
+            kind,
+            entities,
+            private,
+            pin,
+        } => memory::add(daemon, &text, kind, entities, private, pin).await,
+        MemoryCommand::Edit { id, text } => memory::edit(daemon, &id, &text).await,
+        MemoryCommand::Forget { id } => memory::forget(daemon, &id).await,
+        MemoryCommand::Erase { id, yes } => memory::erase(daemon, &id, yes).await,
+        MemoryCommand::Pin { id, off } => memory::pin(daemon, &id, !off).await,
+        MemoryCommand::Private { id, off } => memory::private(daemon, &id, !off).await,
+        MemoryCommand::Review => memory::review(daemon).await,
     }
 }
 

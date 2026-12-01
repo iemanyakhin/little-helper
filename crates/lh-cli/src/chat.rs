@@ -17,7 +17,7 @@ const INTERRUPTED: u8 = 130;
 
 use lh_client::{Daemon, Error as Failure, StreamItem};
 
-fn report(f: Failure, base: &str) -> ExitCode {
+pub(crate) fn report(f: Failure, base: &str) -> ExitCode {
     match f {
         Failure::NotRunning => {
             eprintln!("lhd is not running at {base}. Start it with: lhd");

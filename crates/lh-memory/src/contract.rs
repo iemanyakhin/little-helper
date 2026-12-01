@@ -16,7 +16,8 @@ const BETWEEN: &str = "2026-01-20T00:00:00.000000Z";
 
 /// Run every contract test, each on a fresh store.
 pub fn run_all(open: Open<'_>) {
-    let tests: &[(&str, fn(Open<'_>, &Path))] = &[
+    type Test = fn(Open<'_>, &Path);
+    let tests: &[(&str, Test)] = &[
         ("add_and_get", add_and_get),
         ("list_filters", list_filters),
         ("supersede_and_history", supersede_and_history),
@@ -191,9 +192,13 @@ fn as_of(open: Open<'_>, dir: &Path) {
         .collect()
     };
     assert!(at(BEFORE).is_empty());
-    assert_eq!(at(BETWEEN), [old.id.clone()]);
-    assert_eq!(at(T2), [new.id.clone()], "valid_to is exclusive");
-    assert_eq!(at(T3), [new.id.clone()]);
+    assert_eq!(at(BETWEEN), std::slice::from_ref(&old.id));
+    assert_eq!(
+        at(T2),
+        std::slice::from_ref(&new.id),
+        "valid_to is exclusive"
+    );
+    assert_eq!(at(T3), std::slice::from_ref(&new.id));
 }
 
 fn end_keeps_history(open: Open<'_>, dir: &Path) {
