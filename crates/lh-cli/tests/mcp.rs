@@ -537,3 +537,26 @@ fn stateless_client_named_in_request_meta() {
     assert!(stdout.contains("codex-mcp-client"), "{stdout}");
     assert!(!stdout.contains("unknown"), "{stdout}");
 }
+
+/// Broad questions ("what do you know about me?") have no keywords in common with facts;
+/// an empty query lists stored facts instead (found live with Codex: 0 results before).
+#[test]
+fn empty_query_lists_stored_facts_without_private() {
+    let env = Env::start("");
+    env.add("Пишу отчёты по ГОСТ", false);
+    env.add("Отчёты для банка — пароль в сейфе", true);
+    env.add("Люблю горы", false);
+    let c = env.connect("codex-mcp-client").unwrap();
+    for args in [json!({}), json!({"query": "  "})] {
+        let r = json_of(&env.call(&c, "memory_search", args));
+        let texts: Vec<&str> = r["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts.len(), 2, "{r}");
+        assert!(texts.contains(&"Пишу отчёты по ГОСТ") && texts.contains(&"Люблю горы"));
+        assert!(!texts.iter().any(|t| t.contains("пароль")), "{r}");
+    }
+}

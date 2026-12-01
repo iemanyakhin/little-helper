@@ -81,7 +81,13 @@ impl MemoryServer {
     }
 
     async fn search(&self, args: &JsonObject, client: &str) -> Result<Value, String> {
-        let query = str_arg(args, "query")?;
+        // empty or missing query = overview of what is stored
+        let query = args
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
         let mut url = query_url("/v1/memory/search", client);
         url.query_pairs_mut().append_pair("q", &query);
         if let Some(n) = args.get("limit").and_then(Value::as_u64) {
@@ -222,15 +228,14 @@ fn read_only() -> ToolAnnotations {
 fn search_tool() -> Tool {
     let mut t = Tool::new(
         SEARCH,
-        "Search what Little Helper remembers about the user: preferences, facts, people, rules. Returns {facts: [{id, text, kind, current, valid_from, valid_to, source, score}]}, best first. Set include_history for facts that are no longer true (with their validity periods).",
+        "Search what Little Helper remembers about the user: preferences, facts, people, rules. Use short keywords (e.g. \"отчёты\", \"кофе\"); leave `query` empty to list everything stored (pinned first, newest next) — do that for broad questions like \"what do you know about me\". Returns {facts: [{id, text, kind, current, valid_from, valid_to, source, score}]}, best first. Set include_history for facts that are no longer true (with their validity periods).",
         schema(json!({
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "What to look for, in words (any language)."},
+                "query": {"type": "string", "description": "Keywords to look for (any language). Empty or omitted: list all stored facts."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "At most this many facts (default 10)."},
                 "include_history": {"type": "boolean", "description": "Also return replaced or forgotten facts. Default: false."}
             },
-            "required": ["query"],
             "additionalProperties": false
         })),
     );

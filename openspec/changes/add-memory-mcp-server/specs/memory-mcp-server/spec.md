@@ -11,6 +11,13 @@ Shares the user's memory with other AI agents through MCP, read-mostly and witho
 - **WHEN** an MCP client calls `memory_search` with "отчёты"
 - **THEN** it receives matching current facts such as "Пишу отчёты по ГОСТ" with ids
 
+### Requirement: Overview without keywords
+`memory_search` with an empty or missing query SHALL return stored current facts (pinned first, then newest, up to the limit), never private ones, so broad questions get an answer.
+
+#### Scenario: Empty query lists facts
+- **WHEN** an MCP client calls `memory_search` without a query
+- **THEN** it receives the stored non-private facts
+
 ### Requirement: Client identity
 The client name used in the access log SHALL come from the request's `_meta` client info (MCP versions without `initialize`) when present, else from the `initialize` handshake, else `unknown`.
 

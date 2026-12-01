@@ -22,3 +22,4 @@
     3. In a new Claude Code / Codex session ask: "What do you know about how I write reports? Use the little-helper memory." Expect a `memory_search` call and the stored fact in the answer.
     4. `lh mcp log` shows one line with the client name (e.g. `claude-code`), `memory_search` and the query.
     5. Optional: mark a fact private (`lh memory private <id>`) and ask again — it must not appear. Optional: `mcp: {allow_propose: true}` in settings.yaml, ask the agent to remember a preference, then `lh memory review` shows it `from mcp:<client>`.
+  - 2026-12-01 live with Codex (ChatGPT app): search works; client showed as `unknown` (MCP 2026-07-28 sends clientInfo in `_meta`) → fixed; "what's in memory?" searched with a long sentence and got 0 results → empty query now lists stored facts and the tool description says so (`empty_query_lists_stored_facts_without_private`).

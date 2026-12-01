@@ -123,15 +123,37 @@ async fn search(
         client: q.client,
     };
     let query = q.q.trim().to_string();
+    let limit = q.limit.unwrap_or(SEARCH_DEFAULT).clamp(1, SEARCH_MAX);
     if query.is_empty() {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "`q` must not be empty",
-        );
+        // Overview ("what do you know about me?"): pinned first, then newest; no ranking.
+        let filter = Filter {
+            include_history: q.history,
+            ..Filter::default()
+        };
+        let mut all = match t.memory().list(filter).await {
+            Ok(f) => f,
+            Err(e) => return e.into_response(),
+        };
+        all.retain(|f| !(caller.external && f.private));
+        all.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then(b.valid_from.cmp(&a.valid_from))
+        });
+        let facts: Vec<FactHit> = all
+            .into_iter()
+            .take(limit)
+            .map(|f| FactHit {
+                current: f.is_current(),
+                score: 0.0,
+                fact: wire(f),
+            })
+            .collect();
+        record(&t, &caller, "memory_search", "", facts.len()).await;
+        return Json(FactHits { facts }).into_response();
     }
     let o = SearchOptions {
-        limit: q.limit.unwrap_or(SEARCH_DEFAULT).clamp(1, SEARCH_MAX),
+        limit,
         include_history: q.history,
         include_private: !caller.external,
     };
