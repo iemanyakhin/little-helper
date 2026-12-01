@@ -20,6 +20,8 @@ cargo test --workspace
 openspec validate --all --strict
 ```
 
+Desktop UI (`apps/desktop/ui`, React; see its README): `npm ci && npm run lint && npm test && npm run build` there; `npm run test:e2e` needs `npx playwright install webkit`. Tokens come only from `docs/design/tokens/tokens.json` (`npm run tokens`).
+
 On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + `scripts/dev-sign.sh`): ad-hoc signed builds trigger a Keychain dialog after every rebuild, which blocks `lhd` running as a service. One-time setup by the user: `scripts/dev-cert.sh`, then "Always Allow" once per Keychain item. Never run `dev-cert.sh` or trigger Keychain dialogs from an agent. `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test dev_signing` exercises the scripts in a throwaway keychain (no dialogs).
 
 On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.

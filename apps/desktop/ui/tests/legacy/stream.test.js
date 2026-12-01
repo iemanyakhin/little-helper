@@ -1,7 +1,7 @@
 // UI logic tests (design §9, tasks 3.6): `node --test apps/desktop/ui/tests`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as stream from "../stream.js";
+import * as stream from "../../public/legacy/stream.js";
 
 let seq = 0;
 const ev = (type, fields = {}) => ({ event: { seq: ++seq, ts: "", type, ...fields } });

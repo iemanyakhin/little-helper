@@ -1,5 +1,6 @@
 // Main window: service screen, thread list, chat, approvals, settings.
 import { invoke, follow, unfollow, listen } from "./api.js";
+import { parseHash } from "./route.js";
 import { S } from "./strings.js";
 import * as stream from "./stream.js";
 import {
@@ -496,4 +497,17 @@ listen("open-thread", (id) => openThread(id).catch(fail));
 listen("choose-model", () => {
   if (!$("main").hidden) showModelChoice().catch(fail);
 });
-boot().catch(fail);
+
+// Opened from the new UI shell with a target screen in the hash.
+async function openFromHash() {
+  const r = parseHash(location.hash);
+  history.replaceState(null, "", location.pathname);
+  if (!r || $("main").hidden) return;
+  if (r.kind === "thread") await openThread(r.id);
+  else if (r.kind === "memory") await showMemory();
+  else if (r.kind === "new-thread") $("new-thread").click();
+  else if (r.kind === "choose-model") await showModelChoice();
+}
+
+$("open-new-ui").textContent = S.newUi;
+boot().then(openFromHash).catch(fail);

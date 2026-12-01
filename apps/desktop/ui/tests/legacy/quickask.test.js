@@ -1,7 +1,7 @@
 // Quick ask send logic (spec: desktop-app, First-run default model). Run: `node --test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { quickSend, startThread } from "../quickask.js";
+import { quickSend, startThread } from "../../public/legacy/quickask.js";
 
 function fakeInvoke(settings) {
   const calls = [];

@@ -12,9 +12,9 @@ import {
   validity,
   sourceOf,
   mcpClientOf,
-} from "../memory.js";
-import * as stream from "../stream.js";
-import { S } from "../strings.js";
+} from "../../public/legacy/memory.js";
+import * as stream from "../../public/legacy/stream.js";
+import { S } from "../../public/legacy/strings.js";
 
 function fakeDaemon() {
   let n = 0;

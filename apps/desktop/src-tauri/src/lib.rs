@@ -263,7 +263,7 @@ fn toggle_quick(app: &AppHandle) {
         }
         return;
     }
-    let r = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::App("quick.html".into()))
+    let r = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::App("legacy/quick.html".into()))
         .title("Little Helper")
         .inner_size(560.0, 360.0)
         .resizable(false)

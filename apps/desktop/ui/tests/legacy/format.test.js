@@ -8,8 +8,8 @@ import {
   shortTime,
   modelOptions,
   defaultModelChoice,
-} from "../format.js";
-import { S } from "../strings.js";
+} from "../../public/legacy/format.js";
+import { S } from "../../public/legacy/strings.js";
 
 test("truncate counts characters", () => {
   assert.equal(truncate("Привет", 10), "Привет");

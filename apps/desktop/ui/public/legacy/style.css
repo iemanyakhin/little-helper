@@ -41,7 +41,7 @@ button {
 }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+button.link, a.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: none; }
 button.wide { width: 100%; }
 select, input, textarea {
   background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px;

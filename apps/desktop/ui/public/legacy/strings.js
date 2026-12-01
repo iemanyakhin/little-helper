@@ -1,6 +1,7 @@
 // User-facing strings (Russian for now; i18n later, design §6).
 export const S = {
   appName: "Little Helper",
+  newUi: "Новый интерфейс",
   serviceTitle: "Фоновая служба не запущена",
   serviceText:
     "Little Helper работает в фоне как служба lhd: она отвечает, даже когда окно закрыто. Сейчас приложение не может к ней подключиться.",
