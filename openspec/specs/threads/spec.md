@@ -21,7 +21,7 @@ The daemon SHALL create threads with a time-ordered unique id, an optional title
 - **THEN** `GET /v1/threads/{id}` shows status `waiting_approval`
 
 ### Requirement: Append-only event journal
-Each thread SHALL have an ordered journal of events with a per-thread sequence number starting at 1, a timestamp and a type: `user_message`, `turn_started` (with model address), `assistant_message` (final text), `tool_call`, `tool_result`, `approval_requested`, `approval_resolved`, `steer_applied`, `turn_finished` (stop reason and token usage), `turn_failed` (error class and message), `turn_stopped`. Committed events SHALL never be modified or deleted through the API. Thread status is `idle`, `running` or `waiting_approval`.
+Each thread SHALL have an ordered journal of events with a per-thread sequence number starting at 1, a timestamp and a type. Committed events SHALL never be modified or deleted through the API.
 
 #### Scenario: Successful turn journal
 - **WHEN** a user message gets a complete answer "Привет" without tool use
@@ -34,6 +34,13 @@ Each thread SHALL have an ordered journal of events with a per-thread sequence n
 #### Scenario: Tool events in history
 - **WHEN** a later turn starts in a thread whose earlier turn used a tool
 - **THEN** the model request contains the earlier tool call and its result in order
+
+### Requirement: Event types
+Journal event types SHALL be: `user_message`, `turn_started` (with model address), `assistant_message` (final text), `tool_call`, `tool_result`, `approval_requested`, `approval_resolved`, `steer_applied`, `turn_finished` (stop reason and token usage), `turn_failed` (error class and message), `turn_stopped`.
+
+#### Scenario: Only known types
+- **WHEN** a client reads a thread's events
+- **THEN** every event's type is one of the listed types
 
 ### Requirement: Posting a message starts a turn
 `POST /v1/threads/{id}/messages` with `text` and an optional `model` SHALL append a `user_message` and start a turn using the given model or the `default_model` setting. The response SHALL return the user message's sequence number without waiting for the answer. The model SHALL receive the thread's prior user and assistant messages as conversation history.

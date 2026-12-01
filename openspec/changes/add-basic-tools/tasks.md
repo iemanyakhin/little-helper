@@ -26,5 +26,7 @@
 
 ## 5. Verification
 
+- [ ] 5.0 Test `only_known_types` for the `threads` spec scenario "Only known types" (added when archiving add-agent-loop): a turn with tool calls and an approval yields only listed event types
+
 - [ ] 5.1 CI: install `bubblewrap` on Ubuntu; fmt, clippy, tests, `openspec validate --all --strict`
 - [ ] 5.2 Live: `lh chat` with a real model — "найди TODO в ~/Projects/little-helper и сохрани список в ~/Documents/lh-todo.md" (search + approved write), "прочитай https://openspec.dev и кратко перескажи" (web_fetch), "запусти `cargo --version` в ~/Projects/little-helper" (approved shell)
