@@ -41,7 +41,7 @@
 | [Letta](https://github.com/letta-ai/letta) / [Letta Code](https://github.com/letta-ai/letta-code) | Агенты с памятью | Python / TS | Apache-2.0 | 25 607 / 3 943 | 2026-10-18 / 2026-12-01 |
 | [OpenSpec](https://github.com/Fission-AI/OpenSpec) | SDD-фреймворк (используется в LH) | TypeScript | MIT | 76 135 | 2026-12-01 |
 | [Relate](https://github.com/relatedb/relate) | Встраиваемая графовая БД (используется в LH) | Rust | Apache-2.0 | 586 | 2026-12-01 |
-| **[Little Helper](https://github.com/manyakhinie-beep/little-helper)** | — | Rust | **нет LICENSE-файла** | 0 | 2026-12-01 |
+| **[Little Helper](https://github.com/iemanyakhin/little-helper)** | — | Rust | **нет LICENSE-файла** | 0 | 2026-12-01 |
 
 Что важно в контексте:
 

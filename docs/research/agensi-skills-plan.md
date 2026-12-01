@@ -160,7 +160,7 @@ compatibility: Needs Python 3.11+ (zoneinfo). No network.
 metadata:
   author: little-helper
   version: "0.1"
-  source: https://github.com/manyakhinie-beep/little-helper
+  source: https://github.com/iemanyakhin/little-helper
 ---
 
 # Dates: extract, then compute
