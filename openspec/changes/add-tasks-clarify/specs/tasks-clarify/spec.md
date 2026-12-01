@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Clarify suggestion from the model
-For an Inbox item with status `inbox` the daemon SHALL ask the clarify model (`modules.productivity.clarify_model`, else `default_model`) for one structured suggestion through a strict JSON schema with `kind` (`action`, `project`, `waiting`, `someday`, `reference`, `trash`), `next_action`, `project`, `context`, `due_phrase`, `waiting_on`, `energy`, `estimate_min` and `reason`, and SHALL store the validated suggestion for the item. The schema SHALL have no date field. The request SHALL carry the "now" line and the item text marked as data. An answer that is not valid JSON for the schema SHALL give 502 `model_error` and store nothing.
+For an Inbox item the daemon SHALL ask the clarify model (`modules.productivity.clarify_model`, else `default_model`) for one suggestion through a strict JSON schema without any date field (fields in design §1) and store the validated suggestion. The request SHALL carry the "now" line and the item text marked as data. An invalid answer SHALL give 502 `model_error` and store nothing.
 
 #### Scenario: Action with context and due date
 - **GIVEN** the item "позвонить Олегу насчёт договора до пятницы" captured on 2026-12-01 (Tuesday) in Europe/Moscow
