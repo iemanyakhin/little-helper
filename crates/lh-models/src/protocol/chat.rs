@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     HttpRequest, Protocol, StreamParser, classify_code, common_headers, error_fields, join,
-    merge_extra, parse_args, strict_compatible,
+    merge_extra, parse_args, reasoning, strict_compatible,
 };
 use crate::config::{ProtocolKind, ProviderConfig};
 use crate::sse::SseEvent;
@@ -124,6 +124,11 @@ impl Protocol for ChatCompletions {
         }
         if let Some(t) = req.temperature {
             b.insert("temperature".into(), json!(t));
+        }
+        // OpenAI's field; Ollama's OpenAI-compatible endpoint maps it to `think`
+        // (`none` = `think: false`).
+        if let Some(r) = reasoning(req, model, cfg) {
+            b.insert("reasoning_effort".into(), json!(r.effort()));
         }
         if let Some(schema) = &req.response_schema {
             b.insert(

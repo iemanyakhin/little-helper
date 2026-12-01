@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::config::{ProtocolKind, ProviderConfig};
 use crate::sse::{SseEvent, SseParser};
-use crate::{ChatRequest, ErrorKind, Event, ModelError, Secret};
+use crate::{ChatRequest, ErrorKind, Event, ModelError, Reasoning, Secret};
 
 /// Name of the forced tool used for structured output when a protocol has no native mode.
 pub const EMIT_RESULT_TOOL: &str = "emit_result";
@@ -87,6 +87,12 @@ pub(crate) fn common_headers(cfg: &ProviderConfig) -> Vec<(String, String)> {
     ];
     h.extend(cfg.headers.iter().map(|(k, v)| (k.clone(), v.clone())));
     h
+}
+
+/// The reasoning effort to send: the request's own, else the provider's default for `model`
+/// (spec: model-providers, "Reasoning control"). `None`: send nothing (model default).
+pub(crate) fn reasoning(req: &ChatRequest, model: &str, cfg: &ProviderConfig) -> Option<Reasoning> {
+    req.reasoning.or_else(|| cfg.reasoning_for(model))
 }
 
 /// Merge `extra` into the top level of a request body (extra wins).

@@ -171,6 +171,29 @@ async fn model_fallback() {
     h.wait_until(&t.id, is_end).await;
 }
 
+/// add-model-reasoning-control: thinking models (Ollama qwen3*) answer the fallback directly.
+#[tokio::test]
+async fn fallback_request_disables_reasoning() {
+    let h = daemon().await;
+    let t = h.create().await;
+    h.say(&t.id, "напомни через неделю после релиза", Some(M))
+        .await;
+    let c1 = h.calls.next().await;
+    assert_eq!(c1.req.reasoning, None, "chat turns keep the model default");
+    c1.call_tools(&[(
+        "c1",
+        "time_resolve",
+        json!({"text": "через неделю после релиза"}),
+    )]);
+    let x = h.calls.next().await;
+    assert!(x.req.response_schema.is_some(), "the fallback request");
+    assert_eq!(x.req.reasoning, Some(lh_models::Reasoning::Off));
+    x.answer(&[r#"{"kind": "relative", "offset": {"years": null, "months": null, "weeks": 1, "days": null, "hours": null, "minutes": null}, "anchor": null, "time": null}"#]);
+    let c3 = h.calls.next().await;
+    c3.answer(&["ок"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
 #[tokio::test]
 async fn stored_rule_reused() {
     let h = daemon().await;

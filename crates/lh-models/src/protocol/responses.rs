@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{
     HttpRequest, Protocol, StreamParser, classify_code, common_headers, error_fields, join,
-    merge_extra, parse_args, stream_ended_early, strict_compatible,
+    merge_extra, parse_args, reasoning, stream_ended_early, strict_compatible,
 };
 use crate::config::{ProtocolKind, ProviderConfig};
 use crate::sse::SseEvent;
@@ -112,6 +112,9 @@ impl Protocol for Responses {
         }
         if let Some(t) = req.temperature {
             b.insert("temperature".into(), json!(t));
+        }
+        if let Some(r) = reasoning(req, model, cfg) {
+            b.insert("reasoning".into(), json!({"effort": r.effort()}));
         }
         if let Some(schema) = &req.response_schema {
             b.insert(

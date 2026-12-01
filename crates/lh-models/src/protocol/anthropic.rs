@@ -118,6 +118,8 @@ impl Protocol for Messages {
                 b.insert("tool_choice".into(), v);
             }
         }
+        // `req.reasoning` is ignored: this adapter never enables extended thinking, which is off
+        // by default on this protocol.
         merge_extra(&mut body, &req.extra);
         let mut headers = common_headers(cfg);
         headers.push(("anthropic-version".into(), VERSION.into()));

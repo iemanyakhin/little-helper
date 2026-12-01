@@ -15,6 +15,7 @@
 //!   idle_timeout_s: 60
 //!   headers: {X-Title: Little Helper}  # merged key by key into the preset's headers
 //!   local: true                       # runs on this machine: may see private memory facts
+//!   reasoning: {qwen3: off, "*": low} # per-model reasoning default (off|low|medium|high)
 //! ```
 
 use std::collections::BTreeMap;
@@ -25,7 +26,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::{ErrorKind, ModelError};
+use crate::{ErrorKind, ModelError, Reasoning};
 
 /// File name of the user's provider configuration inside the config directory.
 pub const FILE_NAME: &str = "providers.yaml";
@@ -140,6 +141,9 @@ pub struct ProviderConfig {
     /// The provider runs on this machine (Ollama, a local server): private memory facts may be
     /// sent to it (spec: memory-facts, "Private facts stay local"). Default false.
     pub local: bool,
+    /// Reasoning default per model id (`*` for every other model), used when a request does not
+    /// set [`crate::ChatRequest::reasoning`] (spec: model-providers, "Reasoning control").
+    pub reasoning: BTreeMap<String, Reasoning>,
 }
 
 impl ProviderConfig {
@@ -154,7 +158,16 @@ impl ProviderConfig {
             headers: BTreeMap::new(),
             siwc: false,
             local: false,
+            reasoning: BTreeMap::new(),
         }
+    }
+
+    /// The configured reasoning default for `model`: its own entry, else `*`, else none.
+    pub fn reasoning_for(&self, model: &str) -> Option<Reasoning> {
+        self.reasoning
+            .get(model)
+            .or_else(|| self.reasoning.get("*"))
+            .copied()
     }
 
     fn with_models(mut self, models: &[&str]) -> ProviderConfig {
@@ -243,6 +256,7 @@ struct Entry {
     idle_timeout_s: Option<u64>,
     headers: Option<BTreeMap<String, String>>,
     local: Option<bool>,
+    reasoning: Option<BTreeMap<String, Reasoning>>,
 }
 
 /// All configured providers, by id.
@@ -346,6 +360,9 @@ impl Registry {
             }
             if let Some(v) = entry.local {
                 p.local = v;
+            }
+            if let Some(v) = entry.reasoning {
+                p.reasoning.extend(v);
             }
             if let Some(v) = entry.idle_timeout_s {
                 p.idle_timeout = Duration::from_secs(v);

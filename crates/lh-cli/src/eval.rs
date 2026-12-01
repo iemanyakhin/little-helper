@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use lh_models::{ChatRequest, Client, Message};
+use lh_models::{ChatRequest, Client, Message, Reasoning};
 use lh_time::eval::{Case, Score, Verdict, load, matches, run_rules};
 use lh_time::parse::parse_rules;
 use lh_time::{TemporalExpr, context, fallback};
@@ -50,6 +50,8 @@ async fn extract(
             &line, &facts, &c.text, span,
         ))],
         response_schema: Some(fallback::schema()),
+        // a fast, bounded answer: thinking models (Ollama qwen3*) never finish otherwise
+        reasoning: Some(Reasoning::Off),
         ..ChatRequest::default()
     };
     let a = client

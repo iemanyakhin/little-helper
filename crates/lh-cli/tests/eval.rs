@@ -120,6 +120,12 @@ fn full_pipeline_sends_only_uncovered_cases_to_the_model() {
     assert!(out.contains("full pipeline: rules + mock/x"), "{out}");
     let req = m.requests()[0].json();
     assert_eq!(req["response_format"]["json_schema"]["strict"], true);
+    // add-model-reasoning-control: every eval request asks for no reasoning
+    assert!(
+        m.requests()
+            .iter()
+            .all(|r| r.json()["reasoning_effort"] == "none")
+    );
     let prompt = req["messages"].to_string();
     assert!(
         prompt.contains("Span: через неделю после релиза"),

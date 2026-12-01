@@ -23,6 +23,10 @@ pub struct ChatRequest {
     /// JSON schema the final answer must match (structured output).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_schema: Option<Value>,
+    /// Reasoning ("thinking") effort; `None` leaves it to the provider configuration and then to
+    /// the model's default (spec: model-providers, "Reasoning control").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Reasoning>,
     /// Opaque provider-specific fields merged into the top level of the request body.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub extra: Map<String, Value>,
@@ -35,6 +39,31 @@ impl ChatRequest {
             model: model.to_string(),
             messages: vec![Message::user(text)],
             ..ChatRequest::default()
+        }
+    }
+}
+
+/// How much the model may reason before answering. Adapters map it to the provider's field
+/// (`reasoning_effort` on chat-completions, `reasoning.effort` on Responses) and ignore it where
+/// the protocol has no such control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reasoning {
+    /// No reasoning: answer directly (Ollama `qwen3*` think by default and can take minutes).
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl Reasoning {
+    /// The effort value on the wire (`none` for [`Reasoning::Off`]).
+    pub fn effort(self) -> &'static str {
+        match self {
+            Reasoning::Off => "none",
+            Reasoning::Low => "low",
+            Reasoning::Medium => "medium",
+            Reasoning::High => "high",
         }
     }
 }

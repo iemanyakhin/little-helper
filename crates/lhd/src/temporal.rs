@@ -10,7 +10,7 @@ use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
 use lh_memory::search::SearchOptions;
 use lh_memory::{Filter, Kind};
-use lh_models::{ChatRequest, Event, Message};
+use lh_models::{ChatRequest, Event, Message, Reasoning};
 use lh_time::parse::parse_rules;
 use lh_time::{Lang, Prefs, TemporalExpr, context, fallback, resolve::Resolution};
 use serde_json::{Value, json};
@@ -185,6 +185,8 @@ impl TimeCtx {
             system: Some(fallback::SYSTEM.to_string()),
             messages: vec![Message::user(&fallback::prompt(&line, &facts, text, span))],
             response_schema: Some(fallback::schema()),
+            // a fast, bounded answer: thinking models (Ollama qwen3*) never finish otherwise
+            reasoning: Some(Reasoning::Off),
             ..ChatRequest::default()
         };
         let answer = tokio::time::timeout(FALLBACK_TIMEOUT, collect(self.models.stream(req)))
