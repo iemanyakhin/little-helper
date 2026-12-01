@@ -21,3 +21,9 @@
 
 - [x] 4.1 fmt, clippy, tests, `openspec validate --all --strict`
 - [ ] 4.2 Live on macOS: `lh service install` → `lh status` → `lh chat` works → `lh service restart` → `lh service logs` → `lh service uninstall`
+  - Results (2026-12-01, MacBook Air M3, debug `target/debug/lhd`, real data dirs):
+    - `install`: plist written to `~/Library/LaunchAgents/dev.littlehelper.lhd.plist`; `launchctl print gui/<uid>/dev.littlehelper.lhd` showed `state = running`, the right `program` and a pid; health answered within 1 s. `lh status`, `lh service status` and `lh doctor` (`daemon` and `service` both `ok`) reported it.
+    - `lh chat -m chatgpt/gpt-6-luna` (1 request): **not verified**. The thread was created, but no answer came within 90 s. A macOS `SecurityAgent` process started right after the request, so this was most likely a Keychain access prompt for the rebuilt (re-signed ad-hoc) debug `lhd` when it read the ChatGPT tokens (inferred, not seen on screen). The user did not answer it within ~3 min. Not a service bug, but a real usability issue: every rebuilt or updated `lhd` binary prompts again. Follow-up: signed release builds, or a stable Keychain ACL, in the packaging change.
+    - `restart`: `kickstart -k` → the old process shut down gracefully (log: `lhd shutting down`), the new one marked the hung turn as interrupted and listened again; health back in ~6 s.
+    - `logs`: printed `lhd.log` (no ANSI codes); `lhd.stderr.log` stayed empty.
+    - `uninstall`: plist removed, `launchctl print` reports not loaded, no `lhd` process left, `lh.db` kept, `lh service status` says "not installed".
