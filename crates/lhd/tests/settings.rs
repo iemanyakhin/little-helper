@@ -553,6 +553,97 @@ async fn protected_key_refused() {
     assert!(settings_file(&h).is_none());
 }
 
+/// settings "Protected key refused": also when the key hides behind its parent (`memory` with
+/// `{"engine": …}` or `null`).
+#[tokio::test]
+async fn protected_key_behind_a_parent_refused() {
+    let h = common::start().await;
+    let t = h.create().await;
+    h.say(&t.id, "смени движок памяти", Some(M)).await;
+    h.calls.next().await.call_tools(&[
+        (
+            "s1",
+            "settings_change",
+            json!({"changes": [{"key": "memory", "value": {"engine": "sqlite"}}]}),
+        ),
+        (
+            "s2",
+            "settings_change",
+            json!({"changes": [{"key": "tools", "value": null}]}),
+        ),
+    ]);
+    let c = h.calls.next().await;
+    for id in ["s1", "s2"] {
+        let (text, is_error) = c.result(id);
+        assert!(is_error, "{id}: {text}");
+        assert!(text.contains("only be changed by the user"), "{id}: {text}");
+    }
+    assert!(c.result("s1").0.contains("memory.engine"));
+    c.answer(&["нельзя"]);
+    let evs = h.wait_until(&t.id, is_end).await;
+    assert!(
+        !evs.iter()
+            .any(|e| matches!(e.kind, EventKind::ApprovalRequested { .. }))
+    );
+    assert!(settings_file(&h).is_none());
+}
+
+/// module-registry "Call to an inactive tool fails": module state is read again for each
+/// call, so a module turned off earlier in the same batch (or while an approval waited) stops
+/// its tools.
+#[tokio::test]
+async fn module_turned_off_in_the_same_batch_stops_its_tools() {
+    let (h, runs) = start_with_module_tools().await;
+    assert_eq!(
+        patch(&h, json!({"modules": {"productivity": {"enabled": true}}}))
+            .await
+            .status(),
+        200
+    );
+    let t = h.create().await;
+    h.say(&t.id, "выключи модуль и добавь задачу", Some(M))
+        .await;
+    h.calls.next().await.call_tools(&[
+        (
+            "s1",
+            "settings_change",
+            json!({"changes": [{"key": "modules.productivity.enabled", "value": false}]}),
+        ),
+        ("t1", "task_add", json!({})),
+    ]);
+    h.wait_event(&t.id, is_approval("s1")).await;
+    assert_eq!(h.approve(&t.id, "s1", "allow").await, 200);
+    let c = h.calls.next().await;
+    assert!(!c.result("s1").1, "{:?}", c.result("s1"));
+    let (text, is_error) = c.result("t1");
+    assert!(is_error && text.contains("turned off"), "{text}");
+    assert_eq!(runs.task.load(Ordering::SeqCst), 0, "must not run");
+    c.answer(&["ok"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
+/// daemon-auth: the settings and module routes need the token like every other route.
+#[tokio::test]
+async fn settings_routes_require_the_token() {
+    let h = common::start().await;
+    for (method, path) in [
+        (reqwest::Method::GET, "/v1/settings"),
+        (reqwest::Method::PATCH, "/v1/settings"),
+        (reqwest::Method::GET, "/v1/settings/events"),
+        (reqwest::Method::GET, "/v1/modules"),
+    ] {
+        let r = h
+            .http
+            .request(method.clone(), h.url(path))
+            .json(&json!({"nudges": {"tone": "coach"}}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 401, "{method} {path}");
+    }
+    assert!(settings_file(&h).is_none());
+}
+
 /// settings "Thread-wide allow does not skip confirmation".
 #[tokio::test]
 async fn thread_wide_allow_does_not_skip_confirmation() {

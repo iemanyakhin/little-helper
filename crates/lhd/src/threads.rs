@@ -843,8 +843,8 @@ impl Turn<'_> {
         limits: &AgentLimits,
     ) -> std::result::Result<(), Abort> {
         let reg = self.threads.tools.clone();
-        let active = self.threads.active_modules();
         if calls.iter().all(|c| reg.risk(&c.name) == Risk::Read) {
+            let active = self.threads.active_modules();
             let ctxs: Vec<ToolCtx> = calls.iter().map(|c| self.ctx(c)).collect();
             let all = futures::future::join_all(
                 calls
@@ -867,6 +867,9 @@ impl Turn<'_> {
         }
         for c in calls {
             let risk = reg.risk(&c.name);
+            // Module state is read again for every call: an earlier call of this batch (or the
+            // user, while an approval waited) may have turned a module off.
+            let active = self.threads.active_modules();
             // Unknown tools and invalid arguments never reach the user: they fail at once.
             let valid = reg.check_in(&c.name, &c.args, &active).is_ok();
             // Risky calls are checked and described (diff, command) before anyone is asked;
@@ -912,6 +915,7 @@ impl Turn<'_> {
                 }
             }
             let ctx = self.ctx(c);
+            let active = self.threads.active_modules();
             let o = tokio::select! {
                 biased;
                 _ = self.token.cancelled() => return Err(Abort::End(End::Stopped)),
