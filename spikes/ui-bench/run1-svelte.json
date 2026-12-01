@@ -1,0 +1,108 @@
+{
+  "name": "svelte",
+  "url": "http://localhost:5302/",
+  "date": "2026-12-01T18:50:53.741Z",
+  "blank": {
+    "footprintMB": 14.1,
+    "rssMB": 104.7,
+    "jsHeapMB": 9,
+    "cpu": "0:00.12"
+  },
+  "empty": {
+    "footprintMB": 30.3,
+    "rssMB": 138.5,
+    "jsHeapMB": 23.1,
+    "cpu": "0:00.18"
+  },
+  "seed1000ms": 124,
+  "seed1000": {
+    "footprintMB": 86.2,
+    "rssMB": 212.4,
+    "jsHeapMB": 77.1,
+    "cpu": "0:00.45"
+  },
+  "seed1000count": 1000,
+  "scroll1000": {
+    "frames": 599,
+    "p50": 17,
+    "p95": 30,
+    "p99": 35,
+    "max": 42,
+    "jank": 0.11018363939899833
+  },
+  "stream1000replies": 4,
+  "stream1000frames": {
+    "frames": 971,
+    "p50": 17,
+    "p95": 21,
+    "p99": 33,
+    "max": 96,
+    "jank": 0.024716786817713696
+  },
+  "seed1000afterStream": {
+    "footprintMB": 96,
+    "rssMB": 228,
+    "jsHeapMB": 84.7,
+    "cpu": "0:14.61"
+  },
+  "streamStart": {
+    "footprintMB": 28.2,
+    "rssMB": 137.9,
+    "jsHeapMB": 21,
+    "cpu": "0:00.99"
+  },
+  "streamSamples": [
+    {
+      "s": 60,
+      "footprintMB": 46.5,
+      "rssMB": 170.5,
+      "jsHeapMB": 35.9,
+      "cpu": "0:09.99"
+    },
+    {
+      "s": 120,
+      "footprintMB": 61.2,
+      "rssMB": 184.1,
+      "jsHeapMB": 49.5,
+      "cpu": "0:19.65"
+    },
+    {
+      "s": 180,
+      "footprintMB": 52.8,
+      "rssMB": 196.2,
+      "jsHeapMB": 41.7,
+      "cpu": "0:29.10"
+    },
+    {
+      "s": 240,
+      "footprintMB": 75.3,
+      "rssMB": 188.2,
+      "jsHeapMB": 60.3,
+      "cpu": "0:41.29"
+    },
+    {
+      "s": 300,
+      "footprintMB": 73.2,
+      "rssMB": 185.9,
+      "jsHeapMB": 58.3,
+      "cpu": "0:57.24"
+    }
+  ],
+  "streamReplies": 73,
+  "streamFrames": {
+    "frames": 18138,
+    "p50": 17,
+    "p95": 19,
+    "p99": 27,
+    "max": 4266,
+    "jank": 0.012129231447789171
+  },
+  "streamMessages": 146,
+  "streamEnd": {
+    "footprintMB": 73.1,
+    "rssMB": 186.4,
+    "jsHeapMB": 58.3,
+    "cpu": "0:57.27"
+  },
+  "streamCpuSec": 56.28
+}

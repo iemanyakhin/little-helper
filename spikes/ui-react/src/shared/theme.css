@@ -1,0 +1,201 @@
+/* Shared (identical in both spikes). Little Helper tokens (docs/design/ui-research.md §6.2)
+   as CSS variables, light/dark by OS, mapped onto shadcn's variable names so the
+   copied shadcn components pick them up. Accent: neutral blue. Font: system SF. */
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+:root {
+  color-scheme: light dark;
+
+  /* Neutrals with a hint of the accent hue (250). */
+  --lh-bg-app: oklch(0.995 0.002 250);
+  --lh-bg-sidebar: oklch(0.975 0.003 250);
+  --lh-bg-surface: oklch(0.965 0.004 250);
+  --lh-bg-hover: oklch(0.95 0.005 250);
+  --lh-bg-active: oklch(0.93 0.006 250);
+  --lh-bg-selected: oklch(0.94 0.03 255);
+  --lh-border-subtle: oklch(0.91 0.005 250);
+  --lh-border-control: oklch(0.85 0.006 250);
+  --lh-text-primary: oklch(0.22 0.01 250);
+  --lh-text-secondary: oklch(0.45 0.012 250);
+  --lh-text-tertiary: oklch(0.56 0.01 250);
+
+  --lh-accent-solid: oklch(0.55 0.17 255);
+  --lh-accent-solid-hover: oklch(0.5 0.17 255);
+  --lh-accent-fg: oklch(0.99 0 0);
+  --lh-accent-text: oklch(0.5 0.16 255);
+  --lh-focus-ring: oklch(0.65 0.14 255);
+
+  --lh-success-bg: oklch(0.96 0.03 150);
+  --lh-success-border: oklch(0.8 0.08 150);
+  --lh-success-fg: oklch(0.45 0.12 150);
+  --lh-warning-bg: oklch(0.97 0.04 85);
+  --lh-warning-border: oklch(0.82 0.1 80);
+  --lh-warning-fg: oklch(0.48 0.11 65);
+  --lh-danger-bg: oklch(0.96 0.025 25);
+  --lh-danger-border: oklch(0.8 0.08 25);
+  --lh-danger-fg: oklch(0.5 0.18 27);
+
+  --lh-font-sans: -apple-system, 'SF Pro Text', Inter, 'Segoe UI', system-ui, sans-serif;
+  --lh-font-mono: 'SF Mono', 'Geist Mono', ui-monospace, monospace;
+
+  --lh-radius-xs: 4px;
+  --lh-radius-sm: 6px;
+  --lh-radius-md: 8px;
+  --lh-radius-lg: 12px;
+
+  --lh-motion-fast: 100ms;
+  --lh-motion-base: 160ms;
+  --lh-ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  --lh-shadow-1: 0 1px 2px oklch(0 0 0 / 6%), 0 4px 12px oklch(0 0 0 / 6%);
+  --lh-shadow-2: 0 2px 6px oklch(0 0 0 / 8%), 0 16px 40px oklch(0 0 0 / 14%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lh-bg-app: oklch(0.18 0.006 250);
+    --lh-bg-sidebar: oklch(0.16 0.006 250);
+    --lh-bg-surface: oklch(0.23 0.007 250);
+    --lh-bg-hover: oklch(0.26 0.008 250);
+    --lh-bg-active: oklch(0.29 0.009 250);
+    --lh-bg-selected: oklch(0.3 0.04 255);
+    --lh-border-subtle: oklch(0.28 0.008 250);
+    --lh-border-control: oklch(0.36 0.01 250);
+    --lh-text-primary: oklch(0.95 0.004 250);
+    --lh-text-secondary: oklch(0.76 0.008 250);
+    --lh-text-tertiary: oklch(0.64 0.008 250);
+
+    --lh-accent-solid: oklch(0.6 0.16 255);
+    --lh-accent-solid-hover: oklch(0.66 0.15 255);
+    --lh-accent-fg: oklch(0.99 0 0);
+    --lh-accent-text: oklch(0.75 0.12 255);
+    --lh-focus-ring: oklch(0.7 0.13 255);
+
+    --lh-success-bg: oklch(0.26 0.04 150);
+    --lh-success-border: oklch(0.42 0.08 150);
+    --lh-success-fg: oklch(0.8 0.12 150);
+    --lh-warning-bg: oklch(0.27 0.04 75);
+    --lh-warning-border: oklch(0.45 0.08 75);
+    --lh-warning-fg: oklch(0.85 0.11 80);
+    --lh-danger-bg: oklch(0.27 0.05 25);
+    --lh-danger-border: oklch(0.45 0.1 25);
+    --lh-danger-fg: oklch(0.8 0.12 25);
+
+    --lh-shadow-1: 0 0 0 1px oklch(1 0 0 / 4%);
+    --lh-shadow-2: 0 0 0 1px oklch(1 0 0 / 6%), 0 16px 40px oklch(0 0 0 / 40%);
+  }
+}
+
+/* shadcn variable names -> LH tokens. */
+:root {
+  --radius: var(--lh-radius-md);
+  --background: var(--lh-bg-app);
+  --foreground: var(--lh-text-primary);
+  --card: var(--lh-bg-app);
+  --card-foreground: var(--lh-text-primary);
+  --popover: var(--lh-bg-app);
+  --popover-foreground: var(--lh-text-primary);
+  --primary: var(--lh-accent-solid);
+  --primary-foreground: var(--lh-accent-fg);
+  --secondary: var(--lh-bg-surface);
+  --secondary-foreground: var(--lh-text-primary);
+  --muted: var(--lh-bg-surface);
+  --muted-foreground: var(--lh-text-secondary);
+  --accent: var(--lh-bg-hover);
+  --accent-foreground: var(--lh-text-primary);
+  --destructive: var(--lh-danger-fg);
+  --border: var(--lh-border-subtle);
+  --input: var(--lh-border-control);
+  --ring: var(--lh-focus-ring);
+}
+
+@theme inline {
+  --font-sans: var(--lh-font-sans);
+  --font-mono: var(--lh-font-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: var(--lh-radius-sm);
+  --radius-md: var(--lh-radius-md);
+  --radius-lg: var(--lh-radius-md);
+  --radius-xl: var(--lh-radius-lg);
+
+  /* LH-specific roles as Tailwind colours. */
+  --color-sidebar: var(--lh-bg-sidebar);
+  --color-surface: var(--lh-bg-surface);
+  --color-hover: var(--lh-bg-hover);
+  --color-text-2: var(--lh-text-secondary);
+  --color-text-3: var(--lh-text-tertiary);
+  --color-accent-text: var(--lh-accent-text);
+  --color-success-bg: var(--lh-success-bg);
+  --color-success-border: var(--lh-success-border);
+  --color-success-fg: var(--lh-success-fg);
+  --color-warning-bg: var(--lh-warning-bg);
+  --color-warning-border: var(--lh-warning-border);
+  --color-warning-fg: var(--lh-warning-fg);
+  --color-danger-bg: var(--lh-danger-bg);
+  --color-danger-border: var(--lh-danger-border);
+  --color-danger-fg: var(--lh-danger-fg);
+
+  /* Type scale (size / line-height). */
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-small: 12px;
+  --text-small--line-height: 16px;
+  --text-body: 13px;
+  --text-body--line-height: 20px;
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 24px;
+  --text-title-sm: 15px;
+  --text-title-sm--line-height: 20px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root,
+  #app {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-body antialiased;
+    margin: 0;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Long chats: let the engine skip layout/paint of off-screen messages. */
+  .lh-msg {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

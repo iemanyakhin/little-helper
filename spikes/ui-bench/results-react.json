@@ -1,0 +1,108 @@
+{
+  "name": "react",
+  "url": "http://localhost:5301/",
+  "date": "2026-12-01T19:04:46.709Z",
+  "blank": {
+    "footprintMB": 14.1,
+    "rssMB": 93.8,
+    "jsHeapMB": 4,
+    "cpu": "0:00.53"
+  },
+  "empty": {
+    "footprintMB": 24.7,
+    "rssMB": 115,
+    "jsHeapMB": 14.8,
+    "cpu": "0:00.89"
+  },
+  "seed1000ms": 743,
+  "seed1000": {
+    "footprintMB": 55.3,
+    "rssMB": 165.3,
+    "jsHeapMB": 44.1,
+    "cpu": "0:01.87"
+  },
+  "seed1000count": 1000,
+  "scroll1000": {
+    "frames": 599,
+    "p50": 20,
+    "p95": 49,
+    "p99": 76,
+    "max": 114,
+    "jank": 0.3589315525876461
+  },
+  "stream1000replies": 4,
+  "stream1000frames": {
+    "frames": 864,
+    "p50": 19,
+    "p95": 38,
+    "p99": 51,
+    "max": 123,
+    "jank": 0.19444444444444445
+  },
+  "seed1000afterStream": {
+    "footprintMB": 84.3,
+    "rssMB": 178.9,
+    "jsHeapMB": 66.5,
+    "cpu": "0:30.29"
+  },
+  "streamStart": {
+    "footprintMB": 27.2,
+    "rssMB": 134.3,
+    "jsHeapMB": 20,
+    "cpu": "0:00.26"
+  },
+  "streamSamples": [
+    {
+      "s": 60,
+      "footprintMB": 78.6,
+      "rssMB": 187.5,
+      "jsHeapMB": 61.9,
+      "cpu": "0:09.70"
+    },
+    {
+      "s": 120,
+      "footprintMB": 88,
+      "rssMB": 197.9,
+      "jsHeapMB": 68.6,
+      "cpu": "0:24.41"
+    },
+    {
+      "s": 180,
+      "footprintMB": 80.2,
+      "rssMB": 201.2,
+      "jsHeapMB": 60.1,
+      "cpu": "0:35.81"
+    },
+    {
+      "s": 240,
+      "footprintMB": 90.1,
+      "rssMB": 171.3,
+      "jsHeapMB": 69.3,
+      "cpu": "0:40.94"
+    },
+    {
+      "s": 300,
+      "footprintMB": 85.2,
+      "rssMB": 164.1,
+      "jsHeapMB": 65.1,
+      "cpu": "0:46.52"
+    }
+  ],
+  "streamReplies": 73,
+  "streamFrames": {
+    "frames": 18160,
+    "p50": 17,
+    "p95": 18,
+    "p99": 21,
+    "max": 2402,
+    "jank": 0.0037444933920704844
+  },
+  "streamMessages": 146,
+  "streamEnd": {
+    "footprintMB": 84.8,
+    "rssMB": 165.3,
+    "jsHeapMB": 65.1,
+    "cpu": "0:46.53"
+  },
+  "streamCpuSec": 46.27
+}

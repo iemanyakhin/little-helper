@@ -1,0 +1,83 @@
+{
+  "name": "react",
+  "url": "http://localhost:5301/",
+  "date": "2026-12-01T19:12:03.093Z",
+  "loadStart": 3.71337890625,
+  "blank": {
+    "footprintMB": 13.4,
+    "rssMB": 104.6,
+    "jsHeapMB": 8.3,
+    "cpu": "0:00.27"
+  },
+  "empty": {
+    "footprintMB": 26.2,
+    "rssMB": 134,
+    "jsHeapMB": 19.1,
+    "cpu": "0:00.46"
+  },
+  "seed1000ms": 341,
+  "seed1000": {
+    "footprintMB": 52.9,
+    "rssMB": 175.3,
+    "jsHeapMB": 44.5,
+    "cpu": "0:00.98"
+  },
+  "seed1000count": 1000,
+  "scroll1000": {
+    "frames": 599,
+    "p50": 16,
+    "p95": 29,
+    "p99": 33,
+    "max": 37,
+    "jank": 0.17362270450751252
+  },
+  "stream1000replies": 4,
+  "stream1000frames": {
+    "frames": 982,
+    "p50": 17,
+    "p95": 20,
+    "p99": 22,
+    "max": 36,
+    "jank": 0.003054989816700611
+  },
+  "seed1000afterStream": {
+    "footprintMB": 80.7,
+    "rssMB": 221.1,
+    "jsHeapMB": 69.3,
+    "cpu": "0:18.34"
+  },
+  "stream1000CpuSec": 7.8,
+  "streamStart": {
+    "footprintMB": 26.5,
+    "rssMB": 134.8,
+    "jsHeapMB": 19.4,
+    "cpu": "0:00.30"
+  },
+  "streamSamples": [
+    {
+      "s": 60,
+      "footprintMB": 50.6,
+      "rssMB": 198.3,
+      "jsHeapMB": 39.2,
+      "cpu": "0:05.94"
+    }
+  ],
+  "streamReplies": 15,
+  "streamFrames": {
+    "frames": 3645,
+    "p50": 17,
+    "p95": 18,
+    "p99": 19,
+    "max": 606,
+    "jank": 0.00027434842249657066
+  },
+  "streamMessages": 30,
+  "streamEnd": {
+    "footprintMB": 61.8,
+    "rssMB": 152.9,
+    "jsHeapMB": 41.1,
+    "cpu": "0:06.03"
+  },
+  "streamCpuSec": 5.73,
+  "loadEnd": 3.1650390625
+}

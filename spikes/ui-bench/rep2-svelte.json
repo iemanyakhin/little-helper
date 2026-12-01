@@ -1,0 +1,83 @@
+{
+  "name": "svelte",
+  "url": "http://localhost:5302/",
+  "date": "2026-12-01T19:19:53.915Z",
+  "loadStart": 3.263671875,
+  "blank": {
+    "footprintMB": 13,
+    "rssMB": 103.8,
+    "jsHeapMB": 7.9,
+    "cpu": "0:00.24"
+  },
+  "empty": {
+    "footprintMB": 28.7,
+    "rssMB": 137.3,
+    "jsHeapMB": 21.5,
+    "cpu": "0:00.47"
+  },
+  "seed1000ms": 374,
+  "seed1000": {
+    "footprintMB": 86.1,
+    "rssMB": 212.3,
+    "jsHeapMB": 76.9,
+    "cpu": "0:01.20"
+  },
+  "seed1000count": 1000,
+  "scroll1000": {
+    "frames": 599,
+    "p50": 17,
+    "p95": 27,
+    "p99": 30,
+    "max": 32,
+    "jank": 0.08180300500834725
+  },
+  "stream1000replies": 4,
+  "stream1000frames": {
+    "frames": 989,
+    "p50": 17,
+    "p95": 19,
+    "p99": 21,
+    "max": 33,
+    "jank": 0.003033367037411527
+  },
+  "seed1000afterStream": {
+    "footprintMB": 95.8,
+    "rssMB": 221.1,
+    "jsHeapMB": 83.3,
+    "cpu": "0:13.34"
+  },
+  "stream1000CpuSec": 4.7,
+  "streamStart": {
+    "footprintMB": 30.2,
+    "rssMB": 138.1,
+    "jsHeapMB": 23,
+    "cpu": "0:00.31"
+  },
+  "streamSamples": [
+    {
+      "s": 60,
+      "footprintMB": 47.4,
+      "rssMB": 170.1,
+      "jsHeapMB": 36.8,
+      "cpu": "0:08.43"
+    }
+  ],
+  "streamReplies": 15,
+  "streamFrames": {
+    "frames": 3643,
+    "p50": 17,
+    "p95": 18,
+    "p99": 19,
+    "max": 435,
+    "jank": 0.0002744990392533626
+  },
+  "streamMessages": 30,
+  "streamEnd": {
+    "footprintMB": 47.5,
+    "rssMB": 170.5,
+    "jsHeapMB": 37,
+    "cpu": "0:08.51"
+  },
+  "streamCpuSec": 8.2,
+  "loadEnd": 2.77685546875
+}
