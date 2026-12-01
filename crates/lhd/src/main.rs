@@ -43,25 +43,27 @@ async fn run(args: Args) -> anyhow::Result<()> {
         paths.config.clone(),
         Arc::new(models(&paths)?),
     ))?;
+    // Install signal handlers before the port opens, so a SIGTERM that arrives right after
+    // the service becomes reachable is handled instead of killing the process.
+    let shutdown = shutdown_signal()?;
     let listener = lhd::bind(addr).await?;
     tracing::info!(%addr, version = lh_core::VERSION, data = %paths.data.display(), "lhd listening");
-    lhd::serve(listener, daemon.router(), shutdown_signal()).await
+    lhd::serve(listener, daemon.router(), shutdown).await
 }
 
 /// Ctrl-C, or SIGTERM on Unix (sent by launchd/systemd when stopping the service).
-async fn shutdown_signal() {
+/// Handlers are registered when this is called; the returned future resolves on a signal.
+fn shutdown_signal() -> anyhow::Result<impl std::future::Future<Output = ()> + Send + 'static> {
     #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = signal(SignalKind::terminate()).expect("install SIGTERM handler");
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    Ok(async move {
+        #[cfg(unix)]
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = term.recv() => {}
         }
-    }
-    #[cfg(not(unix))]
-    {
+        #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
-    }
-    tracing::info!("lhd shutting down");
+        tracing::info!("lhd shutting down");
+    })
 }
