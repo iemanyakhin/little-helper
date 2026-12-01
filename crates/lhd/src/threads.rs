@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::memory::{self, Memory};
 use crate::settings::{AgentLimits, Settings};
 use crate::store::{Store, StoreError};
+use crate::temporal::TimeCtx;
 use crate::tools::{self, Outcome, Registry, ToolCtx};
 
 /// The model side of a turn: one streamed chat call. `lh_models::Client` in production, a
@@ -67,7 +68,7 @@ impl ModelClient for lh_models::Client {
 /// System prompt of every model call.
 pub fn system_prompt() -> String {
     format!(
-        "You are Little Helper, the user's personal assistant. Use the available tools when they help; never guess the current date or time, call time_now instead. {}",
+        "You are Little Helper, the user's personal assistant. Use the available tools when they help. Dates and times are computed by code, never by you: the current moment is given below; for any date or time in the user's words call time_resolve, and use time_add, time_diff and time_calendar for date arithmetic and weekdays. When time_resolve returns candidates, ask one short question instead of choosing. {}",
         tools::DATA_BLOCK_RULE
     )
 }
@@ -154,6 +155,7 @@ pub struct Threads {
     tools: Arc<Registry>,
     settings: Settings,
     memory: Arc<Memory>,
+    time: Arc<TimeCtx>,
     runners: Mutex<HashMap<String, Arc<Runner>>>,
 }
 
@@ -164,6 +166,7 @@ impl Threads {
         tools: Arc<Registry>,
         settings: Settings,
         memory: Arc<Memory>,
+        time: Arc<TimeCtx>,
     ) -> Arc<Threads> {
         Arc::new(Threads {
             store,
@@ -171,8 +174,14 @@ impl Threads {
             tools,
             settings,
             memory,
+            time,
             runners: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The temporal engine (spec: temporal).
+    pub fn time(&self) -> &Arc<TimeCtx> {
+        &self.time
     }
 
     pub fn store(&self) -> &Store {
@@ -539,21 +548,11 @@ impl Turn<'_> {
                 }
             };
             if step.calls.is_empty() {
-                self.append(EventKind::AssistantMessage {
-                    turn_id: self.turn_id.clone(),
-                    text: step.text,
-                    partial: false,
-                })
-                .await?;
+                self.commit_answer(step.text).await?;
                 break End::Done(reason);
             }
             if !step.text.is_empty() {
-                self.append(EventKind::AssistantMessage {
-                    turn_id: self.turn_id.clone(),
-                    text: step.text,
-                    partial: false,
-                })
-                .await?;
+                self.commit_answer(step.text).await?;
             }
             for c in &step.calls {
                 let ev = self
@@ -629,6 +628,30 @@ impl Turn<'_> {
         )
     }
 
+    /// Journal a complete assistant text after the weekday/date post-check (spec: temporal,
+    /// "Answer post-check"): each mismatched weekday is recomputed from its date and recorded
+    /// as a `temporal_fix` event before the corrected `assistant_message`.
+    async fn commit_answer(&self, text: String) -> Result<()> {
+        let today = self.threads.time.now().date();
+        let (fixed, fixes) = lh_time::check::fix_weekdays(&text, today);
+        for f in fixes {
+            tracing::info!(thread = %self.thread_id, original = %f.original, fixed = %f.fixed, "weekday corrected in an answer");
+            self.append(EventKind::TemporalFix {
+                turn_id: self.turn_id.clone(),
+                original: f.original,
+                fixed: f.fixed,
+            })
+            .await?;
+        }
+        self.append(EventKind::AssistantMessage {
+            turn_id: self.turn_id.clone(),
+            text: fixed,
+            partial: false,
+        })
+        .await?;
+        Ok(())
+    }
+
     /// Deliver messages posted while the turn ran (design §7).
     async fn steer(&self, rx: &mut mpsc::UnboundedReceiver<Post>) -> Result<()> {
         let epoch = self.runner.control.lock().expect("control").epoch;
@@ -651,7 +674,7 @@ impl Turn<'_> {
     /// and the call goes out without memory.
     async fn system_with_memory(&mut self, messages: &[Message]) -> Result<String> {
         let mut system = system_prompt();
-        let query = messages
+        let query: String = messages
             .iter()
             .rev()
             .find(|m| m.role == Role::User)
@@ -666,6 +689,9 @@ impl Turn<'_> {
                     .join("\n")
             })
             .unwrap_or_default();
+        // the "now" context (and a calendar when the message has a date in it)
+        system.push_str("\n\n");
+        system.push_str(&self.threads.time.context_block(&query).await);
         let budget = self.threads.settings.current().memory.context_tokens;
         let block = match self
             .threads
@@ -1103,7 +1129,8 @@ pub fn history(events: &[ThreadEvent]) -> Vec<Message> {
             }
             EventKind::ApprovalRequested { .. }
             | EventKind::ApprovalResolved { .. }
-            | EventKind::MemoryContext { .. } => {}
+            | EventKind::MemoryContext { .. }
+            | EventKind::TemporalFix { .. } => {}
         }
     }
     b.flush();

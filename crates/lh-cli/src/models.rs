@@ -24,7 +24,7 @@ fn store() -> Result<Arc<dyn SecretStore>, secrets::SecretError> {
     secrets::default_store().map(Arc::from)
 }
 
-fn client() -> Result<Client, String> {
+pub(crate) fn client() -> Result<Client, String> {
     let paths = lh_platform::paths::current();
     let registry = Registry::load(&paths.config).map_err(|e| e.to_string())?;
     let store = store().map_err(|e| e.to_string())?;

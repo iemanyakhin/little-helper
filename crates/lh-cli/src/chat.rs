@@ -317,6 +317,13 @@ impl Follow {
                 eprintln!("tool {tool} {}", compact(&args));
                 Action::Continue
             }
+            EventKind::TemporalFix {
+                original, fixed, ..
+            } => {
+                self.end_line();
+                eprintln!("corrected a weekday: «{original}» → «{fixed}»");
+                Action::Continue
+            }
             EventKind::ToolResult {
                 tool,
                 content,
@@ -497,6 +504,9 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
                 fact_ids.len(),
                 fact_ids.join(", ")
             )),
+            EventKind::TemporalFix {
+                original, fixed, ..
+            } => out.push_str(&format!("[temporal_fix: «{original}» → «{fixed}»]\n")),
         }
     }
     out

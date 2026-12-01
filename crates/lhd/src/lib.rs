@@ -11,6 +11,7 @@ pub mod memory_api;
 pub mod models;
 pub mod settings;
 pub mod store;
+pub mod temporal;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod threads;
@@ -108,18 +109,26 @@ impl Daemon {
             o.clock.clone(),
         )?);
         // Memory tools need the opened store, so they join the registry here.
+        // The temporal engine reads the clock, settings, memory rules and the model client.
+        let time = Arc::new(temporal::TimeCtx {
+            clock: o.clock.clone(),
+            settings: settings::Settings::load(&o.config_dir),
+            memory: memory.clone(),
+            models: o.models.clone(),
+        });
         let tools = match Arc::try_unwrap(o.tools) {
-            Ok(r) => Arc::new(
+            Ok(r) => Arc::new(tools::time::register(
                 r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
                     .with(Arc::new(tools::memory::Forget::new(memory.clone())))
                     .with(Arc::new(tools::memory::Search::new(memory.clone()))),
-            ),
+                time.clone(),
+            )),
             Err(shared) => {
                 tracing::warn!("tool registry is shared; memory tools not registered");
                 shared
             }
         };
-        let threads = Threads::new(store, o.models, tools, settings, memory);
+        let threads = Threads::new(store, o.models, tools, settings, memory, time);
         let backup = backup::Backup::new(threads.clone(), o.data_dir.clone(), o.config_dir.clone());
         if tokio::runtime::Handle::try_current().is_ok() {
             backup.spawn();

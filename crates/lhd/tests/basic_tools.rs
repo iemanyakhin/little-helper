@@ -162,7 +162,7 @@ async fn impossible_write_fails_without_asking() {
 
 #[tokio::test]
 async fn only_known_types() {
-    const KNOWN: [&str; 11] = [
+    const KNOWN: [&str; 13] = [
         "user_message",
         "turn_started",
         "assistant_message",
@@ -171,6 +171,8 @@ async fn only_known_types() {
         "approval_requested",
         "approval_resolved",
         "steer_applied",
+        "memory_context",
+        "temporal_fix",
         "turn_finished",
         "turn_failed",
         "turn_stopped",

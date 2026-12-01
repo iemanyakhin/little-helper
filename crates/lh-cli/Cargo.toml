@@ -16,6 +16,7 @@ lh-platform.workspace = true
 lh-proto.workspace = true
 lh-models.workspace = true
 lh-client.workspace = true
+lh-time.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 futures.workspace = true

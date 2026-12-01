@@ -32,6 +32,20 @@ pub struct SettingsFile {
     /// Memory over MCP for other agents (spec: memory-mcp-server).
     #[serde(default)]
     pub mcp: McpSettings,
+    /// Dates and times (spec: temporal).
+    #[serde(default)]
+    pub time: TimeSettings,
+}
+
+/// `time:` section of `settings.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TimeSettings {
+    /// The user's IANA time zone (default: the system zone).
+    pub tz: Option<String>,
+    /// Resolver preferences: `part_of_day: {evening: "20:00"}`, `week_start: sun`,
+    /// `working_hours: ["10:00", "19:00"]`, `deadline_time`, `end_of_week_day`, `day_hours`.
+    pub prefs: Option<serde_json::Value>,
 }
 
 /// `mcp:` section of `settings.yaml`.

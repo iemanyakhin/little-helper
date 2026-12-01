@@ -285,6 +285,13 @@ pub enum EventKind {
         turn_id: String,
         fact_ids: Vec<String>,
     },
+    /// A weekday/date pair in the answer did not match and was corrected before the answer
+    /// was committed (spec: temporal, "Answer post-check"): `original` → `fixed` fragment.
+    TemporalFix {
+        turn_id: String,
+        original: String,
+        fixed: String,
+    },
 }
 
 impl EventKind {
@@ -303,6 +310,7 @@ impl EventKind {
             EventKind::ApprovalResolved { .. } => "approval_resolved",
             EventKind::SteerApplied { .. } => "steer_applied",
             EventKind::MemoryContext { .. } => "memory_context",
+            EventKind::TemporalFix { .. } => "temporal_fix",
         }
     }
 
@@ -320,7 +328,8 @@ impl EventKind {
             | EventKind::ApprovalRequested { turn_id, .. }
             | EventKind::ApprovalResolved { turn_id, .. }
             | EventKind::SteerApplied { turn_id, .. }
-            | EventKind::MemoryContext { turn_id, .. } => Some(turn_id),
+            | EventKind::MemoryContext { turn_id, .. }
+            | EventKind::TemporalFix { turn_id, .. } => Some(turn_id),
         }
     }
 }

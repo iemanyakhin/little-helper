@@ -1,10 +1,11 @@
 //! `lh` CLI (specs: cli-doctor, cli-models, chatgpt-signin, cli-chat, service-autostart,
-//! memory-facts, memory-review, git-backup, memory-mcp-server).
+//! memory-facts, memory-review, git-backup, memory-mcp-server, temporal).
 
 mod backup;
 mod chat;
 mod chatgpt;
 mod doctor;
+mod eval;
 mod mcp;
 mod memory;
 mod models;
@@ -145,6 +146,33 @@ enum Command {
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
+    },
+    /// Evaluation sets.
+    Eval {
+        #[command(subcommand)]
+        command: EvalCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum EvalCommand {
+    /// Dates and times: accuracy of the rules, the model and the full pipeline on temporal-ru-en.
+    Temporal {
+        /// Only the rules (no model requests).
+        #[arg(long)]
+        rules_only: bool,
+        /// Model for the cases the rules do not cover, e.g. `chatgpt/gpt-6-luna`.
+        #[arg(short, long)]
+        model: Option<String>,
+        /// Also run the model alone on every case (one request per case).
+        #[arg(long, requires = "model")]
+        baseline_all: bool,
+        /// Another set (JSONL) instead of the built-in one.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Print every case that fails.
+        #[arg(short, long)]
+        verbose: bool,
     },
 }
 
@@ -352,6 +380,25 @@ async fn main() -> ExitCode {
             (true, Some(p)) => models::remote_models(p, filter.as_deref(), json).await,
             (_, p) => models::models(p, json).await,
         },
+        Command::Eval {
+            command:
+                EvalCommand::Temporal {
+                    rules_only,
+                    model,
+                    baseline_all,
+                    file,
+                    verbose,
+                },
+        } => {
+            eval::temporal(eval::Options {
+                file: file.as_deref(),
+                rules_only,
+                model: model.as_deref(),
+                baseline_all,
+                verbose,
+            })
+            .await
+        }
         Command::Ask {
             model,
             system,

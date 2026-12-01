@@ -34,6 +34,8 @@ jobs:
       # the desktop app (Tauri, WebKit) has its own job below
       - run: cargo clippy --workspace --exclude lh-desktop --all-targets -- -D warnings
       - run: cargo test --workspace --exclude lh-desktop
+      # temporal-ru-en: the rules must stay exact on the rule-covered subset (no model in CI)
+      - run: cargo run -q -p lh-cli --bin lh -- eval temporal --rules-only
 
   desktop:
     strategy:

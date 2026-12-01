@@ -9,6 +9,7 @@ pub mod fs;
 pub mod fs_policy;
 pub mod memory;
 pub mod shell;
+pub mod time;
 pub mod web;
 
 use std::collections::BTreeMap;
@@ -343,7 +344,10 @@ impl TimeNow {
         Ok(json!({
             "iso": z.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
             "weekday": z.strftime("%A").to_string(),
+            "week": z.date().iso_week_date().week(),
             "tz": name,
+            // the same line as the context of every model call (spec: temporal, "Now context")
+            "context": lh_time::context::now_line(&z, &lh_time::Prefs::default(), lh_time::Lang::En),
         }))
     }
 }
@@ -354,7 +358,7 @@ impl Tool for TimeNow {
     }
 
     fn description(&self) -> &str {
-        "Current date and time. Returns {iso (RFC 3339 with offset), weekday, tz}. Use it for any question about the current date or time; call it once per time zone."
+        "Current date and time. Returns {iso (RFC 3339 with offset), weekday, week (ISO), tz, context}. Use it for any question about the current date or time; call it once per time zone."
     }
 
     fn parameters(&self) -> Value {

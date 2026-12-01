@@ -633,7 +633,12 @@ async fn extract_inner(threads: &Arc<Threads>, turn: &FinishedTurn) -> Result<()
         .collect();
     let req = ChatRequest {
         model: model.clone(),
-        system: Some(extract::SYSTEM.to_string()),
+        // every model call carries the "now" line (spec: temporal, "Now context")
+        system: Some(format!(
+            "{}\n\n{}",
+            extract::SYSTEM,
+            threads.time().context_block("").await
+        )),
         messages: vec![Message::user(&extract::input(&user, &assistant, &known))],
         response_schema: Some(extract::schema()),
         ..ChatRequest::default()

@@ -436,12 +436,33 @@ pub async fn start_full(
     model: Arc<dyn lhd::ModelClient>,
     calls: Calls,
 ) -> Harness {
+    start_opts(home, registry, model, calls, |o| o).await
+}
+
+/// A daemon with the fake model and a fixed clock (microseconds since the epoch).
+pub async fn start_clock(home: tempfile::TempDir, now_us: i64) -> Harness {
+    let (model, calls) = fake_model();
+    start_opts(home, test_tools, model, calls, move |mut o| {
+        o.clock = Arc::new(move || now_us);
+        o
+    })
+    .await
+}
+
+/// [`start_full`] with a last change to the daemon options (clock, cache).
+pub async fn start_opts(
+    home: tempfile::TempDir,
+    registry: impl FnOnce(&TestTools) -> Registry,
+    model: Arc<dyn lhd::ModelClient>,
+    calls: Calls,
+    opts: impl FnOnce(lhd::Options) -> lhd::Options,
+) -> Harness {
     lh_models::init_tls();
     let tools = TestTools::default();
-    let d = lhd::Daemon::open(
+    let d = lhd::Daemon::open(opts(
         lhd::Options::new(home.path().join("data"), home.path().join("config"), model)
             .with_tools(registry(&tools)),
-    )
+    ))
     .unwrap();
     let listener = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
     let addr = listener.local_addr().unwrap();

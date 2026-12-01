@@ -291,14 +291,14 @@ PHRASES = [
 
 # Preference variants: the same phrase resolves differently with a stored user rule.
 PREF_CASES = [
-    ("rules", "в следующий четверг после обеда", wd("thu", "next", part_of_day="afternoon"), {"next_weekday_rule": "next_week"}),
-    ("rules", "в следующий четверг после обеда", wd("thu", "next", part_of_day="afternoon"), {"next_weekday_rule": "nearest"}),
-    ("rules", "в следующую пятницу", wd("fri", "next"), {"next_weekday_rule": "next_week"}),
-    ("rules", "next Friday", wd("fri", "next"), {"next_weekday_rule": "nearest"}),
-    ("rules", "в следующие выходные", per("next_weekend"), {"next_weekday_rule": "next_week"}),
-    ("rules", "завтра вечером", rel(days=1, part_of_day="evening"), {"part_of_day": {"evening": "20:00"}}),
-    ("rules", "к концу недели", dl("end_of_week"), {"end_of_week_day": "sun"}),
-    ("rules", "на этой неделе", per("this_week"), {"week_start": "sun"}),
+    ("user_rules", "в следующий четверг после обеда", wd("thu", "next", part_of_day="afternoon"), {"next_weekday_rule": "next_week"}),
+    ("user_rules", "в следующий четверг после обеда", wd("thu", "next", part_of_day="afternoon"), {"next_weekday_rule": "nearest"}),
+    ("user_rules", "в следующую пятницу", wd("fri", "next"), {"next_weekday_rule": "next_week"}),
+    ("user_rules", "next Friday", wd("fri", "next"), {"next_weekday_rule": "nearest"}),
+    ("user_rules", "в следующие выходные", per("next_weekend"), {"next_weekday_rule": "next_week"}),
+    ("user_rules", "завтра вечером", rel(days=1, part_of_day="evening"), {"part_of_day": {"evening": "20:00"}}),
+    ("user_rules", "к концу недели", dl("end_of_week"), {"end_of_week_day": "sun"}),
+    ("user_rules", "на этой неделе", per("this_week"), {"week_start": "sun"}),
 ]
 
 # Phrases the rules do not cover: they need the model (rules: false). Gold expressions are
