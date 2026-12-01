@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Little Helper (spike)</title>
+  <style>
+    body { font: 14px -apple-system, system-ui, sans-serif; margin: 16px; color: #222; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; color: #fff; }
+    .ok { background: #2e7d32; } .down { background: #c62828; }
+    pre { background: #f4f4f4; padding: 8px; font-size: 12px; white-space: pre-wrap; }
+    button { margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <h3>Демон: <span id="state" class="badge down">…</span></h3>
+  <div id="detail"></div>
+  <p>
+    <button id="refresh">Обновить</button>
+    <button id="embed" hidden>Запустить встроенный</button>
+    <button id="direct">fetch напрямую</button>
+  </p>
+  <pre id="direct-out"></pre>
+  <script src="main.js"></script>
+</body>
+</html>
