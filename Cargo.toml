@@ -9,10 +9,10 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-hearth-core = { path = "crates/hearth-core" }
-hearth-platform = { path = "crates/hearth-platform" }
-hearth-proto = { path = "crates/hearth-proto" }
-hearthd = { path = "crates/hearthd" }
+lh-core = { path = "crates/lh-core" }
+lh-platform = { path = "crates/lh-platform" }
+lh-proto = { path = "crates/lh-proto" }
+lhd = { path = "crates/lhd" }
 
 anyhow = "1"
 thiserror = "2"

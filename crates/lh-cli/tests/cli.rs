@@ -1,0 +1,102 @@
+use assert_cmd::Command;
+use predicates::str::contains;
+
+/// An address where nothing listens (bound then dropped).
+fn dead_url() -> String {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let a = l.local_addr().unwrap();
+    drop(l);
+    format!("http://{a}")
+}
+
+fn lh(home: &tempfile::TempDir) -> Command {
+    let mut c = Command::cargo_bin("lh").unwrap();
+    c.env("LH_HOME", home.path())
+        .env("LH_OLLAMA_URL", dead_url())
+        .env("LH_DAEMON", dead_url());
+    c
+}
+
+#[test]
+fn version() {
+    let out = Command::cargo_bin("lh")
+        .unwrap()
+        .arg("--version")
+        .assert()
+        .success();
+    let s = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert_eq!(s.trim(), format!("lh {}", env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn doctor_json_has_all_checks_and_warns_without_model_server() {
+    let home = tempfile::tempdir().unwrap();
+    let out = lh(&home).args(["doctor", "--json"]).assert();
+    let v: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let ids: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["os", "data_dir", "git", "local_model", "office", "daemon"]
+    );
+    let model = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "local_model")
+        .unwrap();
+    assert_eq!(model["status"], "warn");
+    assert!(
+        home.path().join("data").is_dir(),
+        "data dir created on demand"
+    );
+    // git is present on dev machines and CI, so the only possible fail is absent here
+    assert_eq!(v["ok"], true);
+    out.success();
+}
+
+#[test]
+fn doctor_fails_without_git() {
+    let home = tempfile::tempdir().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    lh(&home)
+        .env("PATH", empty.path())
+        .arg("doctor")
+        .assert()
+        .code(1)
+        .stdout(contains("[FAIL] git"));
+}
+
+#[test]
+fn status_without_daemon_exits_2() {
+    let home = tempfile::tempdir().unwrap();
+    lh(&home)
+        .arg("status")
+        .assert()
+        .code(2)
+        .stdout(contains("lhd"));
+}
+
+#[test]
+fn status_with_daemon() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let addr = rt.block_on(async {
+        let l = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let a = l.local_addr().unwrap();
+        tokio::spawn(lhd::serve(l, std::future::pending()));
+        a
+    });
+    let home = tempfile::tempdir().unwrap();
+    lh(&home)
+        .env("LH_DAEMON", format!("http://{addr}"))
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(contains(lh_core::VERSION))
+        .stdout(contains("uptime"));
+    drop(rt);
+}

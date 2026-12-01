@@ -1,0 +1,85 @@
+diff --git a/vault/Entity/hearth.md b/vault/Entity/hearth.md
+index 952968a..d878722 100644
+--- a/vault/Entity/hearth.md
++++ b/vault/Entity/hearth.md
+@@ -5,6 +5,7 @@ name: hearth
+ HAS_FACT:
+   - "[[Fact/fact-1]]"
+   - "[[Fact/fact-2]]"
++  - "[[Fact/fact-3]]"
+ RELATED_TO:
+   - target: "[[Entity/relate]]"
+     type: depends_on
+diff --git a/vault/Fact/fact-1.md b/vault/Fact/fact-1.md
+index 2a7a00f..9e2285f 100644
+--- a/vault/Fact/fact-1.md
++++ b/vault/Fact/fact-1.md
+@@ -10,4 +10,7 @@ text: Hearth stores L2 in SQLite
+ valid_from:
+   __type: datetime
+   value: 2026-11-01T09:00:00+00:00
++valid_to:
++  __type: datetime
++  value: 2026-12-01T09:00:00+00:00
+ ---
+diff --git a/vault/Fact/fact-3.md b/vault/Fact/fact-3.md
+new file mode 100644
+index 0000000..da80282
+--- /dev/null
++++ b/vault/Fact/fact-3.md
+@@ -0,0 +1,15 @@
++---
++type: Fact
++confidence: 0.9
++name: fact-3
++recorded_at:
++  __type: datetime
++  value: 2026-12-01T09:00:00+00:00
++source_event: evt-42
++text: Hearth stores L2 in Relate
++valid_from:
++  __type: datetime
++  value: 2026-12-01T09:00:00+00:00
++SUPERSEDES:
++  - "[[Fact/fact-1]]"
++---
+diff --git a/vault/Fact/index.md b/vault/Fact/index.md
+index fba9a03..0299dfb 100644
+--- a/vault/Fact/index.md
++++ b/vault/Fact/index.md
+@@ -2,4 +2,5 @@
+ 
+ - [[Fact/fact-1]]
+ - [[Fact/fact-2]]
++- [[Fact/fact-3]]
+ 
+diff --git a/vault/index.md b/vault/index.md
+index e244875..52e539c 100644
+--- a/vault/index.md
++++ b/vault/index.md
+@@ -1,7 +1,7 @@
+ # Index
+ 
+ - **Entity** (2) — see [[Entity/index]]
+-- **Fact** (2) — see [[Fact/index]]
++- **Fact** (3) — see [[Fact/index]]
+ - **Person** (1) — see [[Person/index]]
+ - **Preference** (1) — see [[Preference/index]]
+ 
+diff --git a/vault/log.md b/vault/log.md
+index b458e41..d49f669 100644
+--- a/vault/log.md
++++ b/vault/log.md
+@@ -1,9 +1,6 @@
+ # Log
+ 
+ ## 2026-12-01
+-- **Added** [[Entity/hearth]]
+-- **Added** [[Entity/relate]]
+-- **Added** [[Fact/fact-1]]
+-- **Added** [[Fact/fact-2]]
+-- **Added** [[Person/user]]
+-- **Added** [[Preference/pref-coffee]]
++- **Added** [[Fact/fact-3]]
++- **Changed** [[Entity/hearth]]
++- **Changed** [[Fact/fact-1]]

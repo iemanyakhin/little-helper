@@ -1,11 +1,11 @@
 ## Purpose
 
-Defines how the Hearth daemon exposes itself on the network and how clients check that it is running and compatible.
+Defines how the Little Helper daemon exposes itself on the network and how clients check that it is running and compatible.
 
 ## ADDED Requirements
 
 ### Requirement: Loopback-only by default
-The daemon SHALL listen only on the loopback interface (`127.0.0.1`) by default, on port 38470 unless configured otherwise via `--listen <addr:port>` or `HEARTH_LISTEN`. Listening on a non-loopback address SHALL be refused in this version with an error explaining that remote access requires authentication, which is not available yet.
+The daemon SHALL listen only on the loopback interface (`127.0.0.1`) by default, on port 38470 unless configured otherwise via `--listen <addr:port>` or `LH_LISTEN`. Listening on a non-loopback address SHALL be refused in this version with an error explaining that remote access requires authentication, which is not available yet.
 
 #### Scenario: Default start
 - **WHEN** the daemon starts without listen options

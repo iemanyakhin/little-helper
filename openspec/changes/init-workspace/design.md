@@ -10,18 +10,18 @@ First code in the repo. Single developer, macOS arm64 primary (8 GB RAM), Linux 
 
 ## Decisions
 
-1. **Crates now:** `hearth-core` (version, error type, shared ids later), `hearth-platform` (paths; later secrets, sandbox, OCR…), `hearth-proto` (API DTOs shared by daemon and clients), `hearthd` (bin + lib for tests), `hearth-cli` (bin `hearth`). Alternative — one crate with modules — rejected: the daemon/client split and platform isolation are the main architectural seams and are cheap to establish now.
-2. **Paths:** `directories::ProjectDirs` gives macOS `Application Support`/`Caches` and Linux XDG. A pure function `resolve(env, base_dirs) -> Paths` takes the environment as input so both OS behaviors are unit-testable on either OS. `HEARTH_HOME` override for tests and portable installs.
+1. **Crates now:** `lh-core` (version, error type, shared ids later), `lh-platform` (paths; later secrets, sandbox, OCR…), `lh-proto` (API DTOs shared by daemon and clients), `lhd` (bin + lib for tests), `lh-cli` (bin `lh`). Alternative — one crate with modules — rejected: the daemon/client split and platform isolation are the main architectural seams and are cheap to establish now.
+2. **Paths:** `directories::ProjectDirs` gives macOS `Application Support`/`Caches` and Linux XDG. A pure function `resolve(env, base_dirs) -> Paths` takes the environment as input so both OS behaviors are unit-testable on either OS. `LH_HOME` override for tests and portable installs.
 3. **HTTP stack:** tokio + axum for the daemon; blocking-free `reqwest` (rustls, no OpenSSL — avoids Linux system deps) for the CLI. JSON error body `{ "error": { "code", "message" } }` from day one so later endpoints stay consistent.
 4. **Port 38470**, loopback only. Non-loopback refused until the remote-access change adds auth (pairing over iroh, Ф7).
-5. **Doctor checks are independent** and run concurrently with a 2 s timeout each; the result model (`Check { id, status, message }`) lives in `hearth-proto` so the desktop app can show the same diagnostics later via the daemon.
-6. **Testing:** daemon tests start the router on an ephemeral port in-process; CLI tests use `assert_cmd` with `HEARTH_HOME` in a temp dir and a fake PATH where needed.
+5. **Doctor checks are independent** and run concurrently with a 2 s timeout each; the result model (`Check { id, status, message }`) lives in `lh-proto` so the desktop app can show the same diagnostics later via the daemon.
+6. **Testing:** daemon tests start the router on an ephemeral port in-process; CLI tests use `assert_cmd` with `LH_HOME` in a temp dir and a fake PATH where needed.
 7. **Toolchain:** stable Rust, edition 2024, MSRV = whatever CI's stable is (no pin yet); `rust-toolchain.toml` pins `stable` channel with rustfmt and clippy components.
 
 ## Risks / Trade-offs
 
 - [Homebrew Rust on the dev Mac vs rustup in CI may differ in version] → CI uses stable via `dtolnay/rust-toolchain`; local `cargo --version` reported in doctor later if it matters.
-- [Port collision with other apps] → configurable via `--listen` / `HEARTH_LISTEN`; clear error on bind failure.
+- [Port collision with other apps] → configurable via `--listen` / `LH_LISTEN`; clear error on bind failure.
 
 ## Open Questions
 

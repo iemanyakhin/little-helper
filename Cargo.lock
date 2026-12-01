@@ -350,67 +350,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hearth-cli"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "clap",
- "hearth-core",
- "hearth-platform",
- "hearth-proto",
- "hearthd",
- "predicates",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "hearth-core"
-version = "0.0.1"
-dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "hearth-platform"
-version = "0.0.1"
-dependencies = [
- "directories",
- "hearth-core",
- "tempfile",
-]
-
-[[package]]
-name = "hearth-proto"
-version = "0.0.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "hearthd"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "axum",
- "clap",
- "hearth-core",
- "hearth-proto",
- "predicates",
- "reqwest",
- "serde_json",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -643,6 +582,67 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lh-cli"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "clap",
+ "lh-core",
+ "lh-platform",
+ "lh-proto",
+ "lhd",
+ "predicates",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "lh-core"
+version = "0.0.1"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "lh-platform"
+version = "0.0.1"
+dependencies = [
+ "directories",
+ "lh-core",
+ "tempfile",
+]
+
+[[package]]
+name = "lh-proto"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lhd"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "axum",
+ "clap",
+ "lh-core",
+ "lh-proto",
+ "predicates",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "libc"

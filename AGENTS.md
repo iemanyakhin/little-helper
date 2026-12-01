@@ -1,4 +1,4 @@
-# Hearth — instructions for coding agents
+# Little Helper — instructions for coding agents
 
 Hybrid personal AI agent in Rust. Concept, architecture and phased plan: `docs/concept.md` (Russian).
 Decisions: `docs/adr/`. Behavior contracts: `openspec/specs/` (current) and `openspec/changes/` (in flight).
@@ -24,23 +24,23 @@ On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_
 
 ## Rules
 
-- macOS is primary, Linux must build and pass tests. OS-specific code only in `crates/hearth-platform`, behind functions/traits that take inputs explicitly so both OS paths are unit-testable on either OS.
-- No hard-coded `~/Library/...` or `~/.config/...` paths outside `hearth-platform::paths`.
+- macOS is primary, Linux must build and pass tests. OS-specific code only in `crates/lh-platform`, behind functions/traits that take inputs explicitly so both OS paths are unit-testable on either OS.
+- No hard-coded `~/Library/...` or `~/.config/...` paths outside `lh-platform::paths`.
 - Dates and times are computed by code (jiff), never by a language model.
 - The daemon listens on loopback only until remote access with authentication exists.
-- API wire types live in `crates/hearth-proto`; error bodies are `{ "error": { "code", "message" } }`.
-- Secrets never go to git or logs. Tests use `HEARTH_HOME=<tempdir>`.
+- API wire types live in `crates/lh-proto`; error bodies are `{ "error": { "code", "message" } }`.
+- Secrets never go to git or logs. Tests use `LH_HOME=<tempdir>`.
 - Spec artifacts in English; user-facing docs in Russian.
 - `spikes/` holds throwaway experiments (standalone cargo projects, not workspace members). Do not depend on them.
 
 ## Layout
 
 ```
-crates/hearth-core      shared types, version, errors
-crates/hearth-platform  OS differences (paths now; secrets, sandbox, OCR later)
-crates/hearth-proto     HTTP API types
-crates/hearthd          daemon (lib + bin)
-crates/hearth-cli       `hearth` CLI
+crates/lh-core      shared types, version, errors
+crates/lh-platform  OS differences (paths now; secrets, sandbox, OCR later)
+crates/lh-proto     HTTP API types
+crates/lhd          daemon (lib + bin)
+crates/lh-cli       `lh` CLI
 openspec/               specs and changes
 docs/                   concept and ADRs
 spikes/                 Ф0 experiments

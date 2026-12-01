@@ -1,0 +1,2672 @@
+{
+ "model": "qwen3.5:4b",
+ "now": "2026-12-01T09:48:00+03:00",
+ "summary": {
+  "n": 80,
+  "json_valid": 1.0,
+  "kind_acc": 0.925,
+  "exact": 0.062,
+  "resolved": 0.075,
+  "by_kind": {
+   "absolute": {
+    "n": 10,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 0.8
+   },
+   "relative": {
+    "n": 13,
+    "exact": 0.0,
+    "resolved": 0.077,
+    "kind": 0.923
+   },
+   "weekday": {
+    "n": 13,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 0.769
+   },
+   "part_of_day": {
+    "n": 5,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 1.0
+   },
+   "duration": {
+    "n": 6,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 1.0
+   },
+   "range": {
+    "n": 8,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 1.0
+   },
+   "recurrence": {
+    "n": 10,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 1.0
+   },
+   "vague_deadline": {
+    "n": 10,
+    "exact": 0.0,
+    "resolved": 0.0,
+    "kind": 1.0
+   },
+   "none": {
+    "n": 5,
+    "exact": 1.0,
+    "resolved": 1.0,
+    "kind": 1.0
+   }
+  },
+  "by_lang": {
+   "ru": {
+    "n": 60,
+    "exact": 0.067,
+    "resolved": 0.083
+   },
+   "en": {
+    "n": 20,
+    "exact": 0.05,
+    "resolved": 0.05
+   }
+  },
+  "field_errors": {
+   "which": 26,
+   "time": 18,
+   "weekday": 16,
+   "deadline": 12,
+   "part_of_day": 12,
+   "day": 11,
+   "month": 11,
+   "offset": 11,
+   "freq": 10,
+   "interval": 10,
+   "period": 10,
+   "kind": 6,
+   "duration": 6,
+   "by_weekday": 6,
+   "edge": 5,
+   "end_time": 4,
+   "end_day": 3,
+   "end_month": 3,
+   "nth": 2,
+   "by_monthday": 2,
+   "year": 1,
+   "end_weekday": 1
+  },
+  "latency": {
+   "n": 80,
+   "p50_s": 3.94,
+   "p95_s": 17.87,
+   "max_s": 47.54,
+   "tok_s_median": 22.1,
+   "out_tokens_median": 15.0
+  },
+  "ollama_ps": "NAME          ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL               \nqwen3.5:4b    2a654d98e6fb    3.2 GB    100% GPU     4096       llamacpp    14 minutes from now    \n"
+ },
+ "rows": [
+  {
+   "id": "r01",
+   "lang": "ru",
+   "text": "Встреча с бухгалтером 15 декабря в 11:00",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 15,
+    "month": 12,
+    "time": "11:00",
+    "raw_span": "15 декабря в 11:00"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "15 декабря в 11:00"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"15 декабря в 11:00\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "month",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 15), '11:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 6.063,
+   "eval_count": 20,
+   "prompt_eval_count": 907,
+   "tok_s": 23.8
+  },
+  {
+   "id": "r02",
+   "lang": "ru",
+   "text": "Оплатить налог до 28 декабря",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 28,
+    "month": 12,
+    "deadline": true,
+    "raw_span": "до 28 декабря"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "до 28 декабря"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"до 28 декабря\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "deadline",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 28), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.845,
+   "eval_count": 15,
+   "prompt_eval_count": 900,
+   "tok_s": 23.7
+  },
+  {
+   "id": "r03",
+   "lang": "ru",
+   "text": "Созвон с командой в 15:30",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "time": "15:30",
+    "raw_span": "в 15:30"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "в 15:30"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"в 15:30\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '15:30')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.875,
+   "eval_count": 17,
+   "prompt_eval_count": 904,
+   "tok_s": 22.8
+  },
+  {
+   "id": "r04",
+   "lang": "ru",
+   "text": "Сдать отчёт 12.01.2027",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 12,
+    "month": 1,
+    "year": 2027,
+    "raw_span": "12.01.2027"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "12.01.2027"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"12.01.2027\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "month",
+    "year"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 1, 12), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.02,
+   "eval_count": 20,
+   "prompt_eval_count": 905,
+   "tok_s": 22.0
+  },
+  {
+   "id": "r05",
+   "lang": "ru",
+   "text": "Купить подарки к 31 декабря",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 31,
+    "month": 12,
+    "deadline": true,
+    "raw_span": "к 31 декабря"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "к 31 декабря"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"к 31 декабря\"}",
+   "valid": true,
+   "kind_ok": false,
+   "exact": false,
+   "diff": [
+    "day",
+    "deadline",
+    "kind",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 31), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.928,
+   "eval_count": 18,
+   "prompt_eval_count": 897,
+   "tok_s": 22.9
+  },
+  {
+   "id": "r06",
+   "lang": "ru",
+   "text": "Записаться к стоматологу на 3 февраля в 9 утра",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 3,
+    "month": 2,
+    "time": "09:00",
+    "raw_span": "на 3 февраля в 9 утра"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "на 3 февраля в 9 утра"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"на 3 февраля в 9 утра\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "month",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 2, 3), '09:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.405,
+   "eval_count": 18,
+   "prompt_eval_count": 904,
+   "tok_s": 21.6
+  },
+  {
+   "id": "r07",
+   "lang": "ru",
+   "text": "Перезвонить клиенту в полдень",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "time": "12:00",
+    "raw_span": "в полдень"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "в полдень"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"в полдень\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '12:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.874,
+   "eval_count": 13,
+   "prompt_eval_count": 900,
+   "tok_s": 22.0
+  },
+  {
+   "id": "r08",
+   "lang": "ru",
+   "text": "День рождения мамы 20 января, не забыть поздравить",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 20,
+    "month": 1,
+    "raw_span": "20 января"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "20 января"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"20 января\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 1, 20), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.992,
+   "eval_count": 13,
+   "prompt_eval_count": 903,
+   "tok_s": 21.6
+  },
+  {
+   "id": "r09",
+   "lang": "ru",
+   "text": "Позвонить Олегу завтра",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 1,
+    "offset_unit": "day",
+    "raw_span": "завтра"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "завтра"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"завтра\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 2), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.195,
+   "eval_count": 13,
+   "prompt_eval_count": 898,
+   "tok_s": 24.2
+  },
+  {
+   "id": "r10",
+   "lang": "ru",
+   "text": "Послезавтра в полдевятого встреча в банке",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 2,
+    "offset_unit": "day",
+    "time": "08:30",
+    "raw_span": "Послезавтра в полдевятого"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Послезавтра в полдевятого"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Послезавтра в полдевятого\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 3), '08:30')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.513,
+   "eval_count": 20,
+   "prompt_eval_count": 903,
+   "tok_s": 21.9
+  },
+  {
+   "id": "r11",
+   "lang": "ru",
+   "text": "Через полторы недели проверить статус заявки",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 1.5,
+    "offset_unit": "week",
+    "raw_span": "Через полторы недели"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Через полторы недели"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Через полторы недели\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 11), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.0,
+   "eval_count": 15,
+   "prompt_eval_count": 898,
+   "tok_s": 23.1
+  },
+  {
+   "id": "r12",
+   "lang": "ru",
+   "text": "Напомни через 20 минут выключить духовку",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 20,
+    "offset_unit": "minute",
+    "raw_span": "через 20 минут"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "через 20 минут"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"через 20 минут\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '10:08')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.076,
+   "eval_count": 16,
+   "prompt_eval_count": 903,
+   "tok_s": 23.8
+  },
+  {
+   "id": "r13",
+   "lang": "ru",
+   "text": "Через два часа созвон с Пашей",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 2,
+    "offset_unit": "hour",
+    "raw_span": "Через два часа"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Через два часа"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Через два часа\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '11:48')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.92,
+   "eval_count": 14,
+   "prompt_eval_count": 901,
+   "tok_s": 22.4
+  },
+  {
+   "id": "r14",
+   "lang": "ru",
+   "text": "Сегодня вечером разобрать почту",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 0,
+    "offset_unit": "day",
+    "part_of_day": "evening",
+    "raw_span": "Сегодня вечером"
+   },
+   "pred": {
+    "kind": "part_of_day",
+    "raw_span": "вечером"
+   },
+   "raw": "{\"kind\":\"part_of_day\",\"raw_span\":\"вечером\"}",
+   "valid": true,
+   "kind_ok": false,
+   "exact": false,
+   "diff": [
+    "kind",
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '19:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.042,
+   "eval_count": 16,
+   "prompt_eval_count": 896,
+   "tok_s": 23.1
+  },
+  {
+   "id": "r15",
+   "lang": "ru",
+   "text": "Завтра утром отправить договор",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 1,
+    "offset_unit": "day",
+    "part_of_day": "morning",
+    "raw_span": "Завтра утром"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Завтра"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Завтра\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset",
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 2), '09:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.573,
+   "eval_count": 13,
+   "prompt_eval_count": 896,
+   "tok_s": 23.3
+  },
+  {
+   "id": "r16",
+   "lang": "ru",
+   "text": "Через месяц продлить подписку",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 1,
+    "offset_unit": "month",
+    "raw_span": "Через месяц"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Через месяц"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Через месяц\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 1, 1), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.879,
+   "eval_count": 13,
+   "prompt_eval_count": 897,
+   "tok_s": 24.1
+  },
+  {
+   "id": "r17",
+   "lang": "ru",
+   "text": "Через три дня забрать посылку",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 3,
+    "offset_unit": "day",
+    "raw_span": "Через три дня"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Через три дня"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Через три дня\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 4), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.131,
+   "eval_count": 14,
+   "prompt_eval_count": 899,
+   "tok_s": 24.4
+  },
+  {
+   "id": "r18",
+   "lang": "ru",
+   "text": "Завтра в 7 вечера ужин с Аней",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 1,
+    "offset_unit": "day",
+    "time": "19:00",
+    "raw_span": "Завтра в 7 вечера"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "Завтра в 7 вечера",
+    "offset_n": 1,
+    "offset_unit": "day",
+    "part_of_day": "evening",
+    "deadline": true
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"Завтра в 7 вечера\",\"offset_n\":1,\"offset_unit\":\"day\",\"part_of_day\":\"evening\",\"deadline\":true}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "part_of_day",
+    "time"
+   ],
+   "resolved_ok": true,
+   "resolved_gold": "('point', datetime.date(2026, 12, 2), '19:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 2), '19:00')",
+   "wall_s": 4.226,
+   "eval_count": 38,
+   "prompt_eval_count": 901,
+   "tok_s": 22.3
+  },
+  {
+   "id": "r19",
+   "lang": "ru",
+   "text": "Позвонить Олегу в следующий четверг после обеда",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "thu",
+    "which": "next",
+    "part_of_day": "afternoon",
+    "raw_span": "в следующий четверг после обеда"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "в следующий четверг после обеда"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"в следующий четверг после обеда\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 10), '14:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.954,
+   "eval_count": 16,
+   "prompt_eval_count": 903,
+   "tok_s": 24.0
+  },
+  {
+   "id": "r20",
+   "lang": "ru",
+   "text": "В пятницу отправить счёт",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "fri",
+    "which": "nearest",
+    "raw_span": "В пятницу"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "в пятницу"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"в пятницу\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 4), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.808,
+   "eval_count": 12,
+   "prompt_eval_count": 894,
+   "tok_s": 22.0
+  },
+  {
+   "id": "r21",
+   "lang": "ru",
+   "text": "До пятницы согласовать макет",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "fri",
+    "which": "nearest",
+    "deadline": true,
+    "raw_span": "До пятницы"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "До пятницы"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"До пятницы\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 4), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.866,
+   "eval_count": 13,
+   "prompt_eval_count": 897,
+   "tok_s": 23.3
+  },
+  {
+   "id": "r22",
+   "lang": "ru",
+   "text": "В эту субботу поехать на дачу",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "sat",
+    "which": "this",
+    "raw_span": "В эту субботу"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "в эту субботу"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"в эту субботу\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 5), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.853,
+   "eval_count": 13,
+   "prompt_eval_count": 899,
+   "tok_s": 22.9
+  },
+  {
+   "id": "r23",
+   "lang": "ru",
+   "text": "В понедельник в 10 планёрка",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "mon",
+    "which": "nearest",
+    "time": "10:00",
+    "raw_span": "В понедельник в 10"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "В понедельник"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"В понедельник\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "time",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 7), '10:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.812,
+   "eval_count": 12,
+   "prompt_eval_count": 899,
+   "tok_s": 23.5
+  },
+  {
+   "id": "r24",
+   "lang": "ru",
+   "text": "В среду вечером тренировка",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "wed",
+    "which": "nearest",
+    "part_of_day": "evening",
+    "raw_span": "В среду вечером"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "в среду вечером"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"в среду вечером\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 2), '19:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.835,
+   "eval_count": 13,
+   "prompt_eval_count": 895,
+   "tok_s": 23.0
+  },
+  {
+   "id": "r25",
+   "lang": "ru",
+   "text": "В следующий вторник сдать квартальный отчёт",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "tue",
+    "which": "next",
+    "raw_span": "В следующий вторник"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "В следующий вторник"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"В следующий вторник\"}",
+   "valid": true,
+   "kind_ok": false,
+   "exact": false,
+   "diff": [
+    "kind",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 8), None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 3.053,
+   "eval_count": 14,
+   "prompt_eval_count": 898,
+   "tok_s": 22.3
+  },
+  {
+   "id": "r26",
+   "lang": "ru",
+   "text": "К четвергу подготовить презентацию",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "thu",
+    "which": "nearest",
+    "deadline": true,
+    "raw_span": "К четвергу"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "к четверту"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"к четверту\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 3), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.848,
+   "eval_count": 13,
+   "prompt_eval_count": 896,
+   "tok_s": 22.9
+  },
+  {
+   "id": "r27",
+   "lang": "ru",
+   "text": "В воскресенье утром пробежка",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "sun",
+    "which": "nearest",
+    "part_of_day": "morning",
+    "raw_span": "В воскресенье утром"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "в воскресенье"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"в воскресенье\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 6), '09:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.876,
+   "eval_count": 12,
+   "prompt_eval_count": 895,
+   "tok_s": 22.5
+  },
+  {
+   "id": "r28",
+   "lang": "ru",
+   "text": "В следующую пятницу в 18:00 встреча выпускников",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "fri",
+    "which": "next",
+    "time": "18:00",
+    "raw_span": "В следующую пятницу в 18:00"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "в следующую пятницу в 18:00"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"в следующую пятницу в 18:00\"}",
+   "valid": true,
+   "kind_ok": false,
+   "exact": false,
+   "diff": [
+    "kind",
+    "time",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 11), '18:00')",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 3.339,
+   "eval_count": 22,
+   "prompt_eval_count": 904,
+   "tok_s": 23.4
+  },
+  {
+   "id": "r29",
+   "lang": "ru",
+   "text": "Вечером купить хлеб",
+   "kind": "part_of_day",
+   "gold": {
+    "kind": "part_of_day",
+    "part_of_day": "evening",
+    "raw_span": "Вечером"
+   },
+   "pred": {
+    "kind": "part_of_day",
+    "raw_span": "Вечером"
+   },
+   "raw": "{\"kind\":\"part_of_day\",\"raw_span\":\"Вечером\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '19:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.048,
+   "eval_count": 16,
+   "prompt_eval_count": 896,
+   "tok_s": 23.0
+  },
+  {
+   "id": "r30",
+   "lang": "ru",
+   "text": "Утром выпить витамины",
+   "kind": "part_of_day",
+   "gold": {
+    "kind": "part_of_day",
+    "part_of_day": "morning",
+    "raw_span": "Утром"
+   },
+   "pred": {
+    "kind": "part_of_day",
+    "raw_span": "Утром"
+   },
+   "raw": "{\"kind\":\"part_of_day\",\"raw_span\":\"Утром\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '09:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.057,
+   "eval_count": 14,
+   "prompt_eval_count": 895,
+   "tok_s": 23.5
+  },
+  {
+   "id": "r31",
+   "lang": "ru",
+   "text": "После обеда созвониться с подрядчиком",
+   "kind": "part_of_day",
+   "gold": {
+    "kind": "part_of_day",
+    "part_of_day": "afternoon",
+    "raw_span": "После обеда"
+   },
+   "pred": {
+    "kind": "part_of_day",
+    "raw_span": "после обеда"
+   },
+   "raw": "{\"kind\":\"part_of_day\",\"raw_span\":\"после обеда\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '14:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.058,
+   "eval_count": 17,
+   "prompt_eval_count": 902,
+   "tok_s": 23.1
+  },
+  {
+   "id": "r32",
+   "lang": "ru",
+   "text": "Ночью запустить бэкап",
+   "kind": "part_of_day",
+   "gold": {
+    "kind": "part_of_day",
+    "part_of_day": "night",
+    "raw_span": "Ночью"
+   },
+   "pred": {
+    "kind": "part_of_day",
+    "raw_span": "Ночью"
+   },
+   "raw": "{\"kind\":\"part_of_day\",\"raw_span\":\"Ночью\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '23:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 2.992,
+   "eval_count": 15,
+   "prompt_eval_count": 900,
+   "tok_s": 23.2
+  },
+  {
+   "id": "r33",
+   "lang": "ru",
+   "text": "Выделить два часа на подготовку к экзамену",
+   "kind": "duration",
+   "gold": {
+    "kind": "duration",
+    "duration_n": 2,
+    "duration_unit": "hour",
+    "raw_span": "два часа"
+   },
+   "pred": {
+    "kind": "duration",
+    "raw_span": "два часа"
+   },
+   "raw": "{\"kind\":\"duration\",\"raw_span\":\"два часа\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "duration"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('duration', (120.0, 'min'))",
+   "resolved_pred": "('duration', None)",
+   "wall_s": 3.911,
+   "eval_count": 12,
+   "prompt_eval_count": 899,
+   "tok_s": 23.0
+  },
+  {
+   "id": "r34",
+   "lang": "ru",
+   "text": "Ремонт займёт около трёх недель",
+   "kind": "duration",
+   "gold": {
+    "kind": "duration",
+    "duration_n": 3,
+    "duration_unit": "week",
+    "raw_span": "около трёх недель"
+   },
+   "pred": {
+    "kind": "duration",
+    "raw_span": "около трёх недель"
+   },
+   "raw": "{\"kind\":\"duration\",\"raw_span\":\"около трёх недель\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "duration"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('duration', (21.0, 'day'))",
+   "resolved_pred": "('duration', None)",
+   "wall_s": 2.88,
+   "eval_count": 14,
+   "prompt_eval_count": 899,
+   "tok_s": 23.9
+  },
+  {
+   "id": "r35",
+   "lang": "ru",
+   "text": "Медитировать 15 минут",
+   "kind": "duration",
+   "gold": {
+    "kind": "duration",
+    "duration_n": 15,
+    "duration_unit": "minute",
+    "raw_span": "15 минут"
+   },
+   "pred": {
+    "kind": "duration",
+    "raw_span": "15 минут"
+   },
+   "raw": "{\"kind\":\"duration\",\"raw_span\":\"15 минут\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "duration"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('duration', (15.0, 'min'))",
+   "resolved_pred": "('duration', None)",
+   "wall_s": 3.503,
+   "eval_count": 13,
+   "prompt_eval_count": 899,
+   "tok_s": 17.1
+  },
+  {
+   "id": "r36",
+   "lang": "ru",
+   "text": "Забронировать переговорку на полтора часа",
+   "kind": "duration",
+   "gold": {
+    "kind": "duration",
+    "duration_n": 1.5,
+    "duration_unit": "hour",
+    "raw_span": "на полтора часа"
+   },
+   "pred": {
+    "kind": "duration",
+    "raw_span": "на полтора часа"
+   },
+   "raw": "{\"kind\":\"duration\",\"raw_span\":\"на полтора часа\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "duration"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('duration', (90.0, 'min'))",
+   "resolved_pred": "('duration', None)",
+   "wall_s": 4.059,
+   "eval_count": 14,
+   "prompt_eval_count": 901,
+   "tok_s": 21.1
+  },
+  {
+   "id": "r37",
+   "lang": "ru",
+   "text": "Отпуск с 20 по 31 декабря",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "day": 20,
+    "month": 12,
+    "end_day": 31,
+    "end_month": 12,
+    "raw_span": "с 20 по 31 декабря"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "с 20 по 31 декабря"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"с 20 по 31 декабря\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "end_day",
+    "end_month",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 20), None, datetime.date(2026, 12, 31), None)",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.798,
+   "eval_count": 19,
+   "prompt_eval_count": 901,
+   "tok_s": 18.1
+  },
+  {
+   "id": "r38",
+   "lang": "ru",
+   "text": "Совещание с 14 до 16",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "time": "14:00",
+    "end_time": "16:00",
+    "raw_span": "с 14 до 16"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "с 14 до 16"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"с 14 до 16\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "end_time",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 1), '14:00', datetime.date(2026, 12, 1), '16:00')",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 5.073,
+   "eval_count": 18,
+   "prompt_eval_count": 902,
+   "tok_s": 16.9
+  },
+  {
+   "id": "r39",
+   "lang": "ru",
+   "text": "С понедельника по среду в командировке",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "weekday": "mon",
+    "which": "nearest",
+    "end_weekday": "wed",
+    "raw_span": "С понедельника по среду"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "с понедельника по среду"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"с понедельника по среду\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "end_weekday",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 7), None, datetime.date(2026, 12, 9), None)",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.92,
+   "eval_count": 15,
+   "prompt_eval_count": 899,
+   "tok_s": 17.4
+  },
+  {
+   "id": "r40",
+   "lang": "ru",
+   "text": "Доставка завтра между 10 и 12",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "offset_n": 1,
+    "offset_unit": "day",
+    "time": "10:00",
+    "end_time": "12:00",
+    "raw_span": "завтра между 10 и 12"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "завтра между 10 и 12"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"завтра между 10 и 12\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "end_time",
+    "offset",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 2), '10:00', datetime.date(2026, 12, 2), '12:00')",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.749,
+   "eval_count": 21,
+   "prompt_eval_count": 902,
+   "tok_s": 18.5
+  },
+  {
+   "id": "r41",
+   "lang": "ru",
+   "text": "Конференция с 5 по 7 февраля",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "day": 5,
+    "month": 2,
+    "end_day": 7,
+    "end_month": 2,
+    "raw_span": "с 5 по 7 февраля"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "с 5 по 7 февраля"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"с 5 по 7 февраля\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "end_day",
+    "end_month",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2027, 2, 5), None, datetime.date(2027, 2, 7), None)",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.987,
+   "eval_count": 17,
+   "prompt_eval_count": 900,
+   "tok_s": 17.1
+  },
+  {
+   "id": "r42",
+   "lang": "ru",
+   "text": "В пятницу с 9 до 11 ремонт интернета",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "weekday": "fri",
+    "which": "nearest",
+    "time": "09:00",
+    "end_time": "11:00",
+    "raw_span": "В пятницу с 9 до 11"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "В пятницу с 9 до 11"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"В пятницу с 9 до 11\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "end_time",
+    "time",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 4), '09:00', datetime.date(2026, 12, 4), '11:00')",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 5.034,
+   "eval_count": 19,
+   "prompt_eval_count": 901,
+   "tok_s": 19.1
+  },
+  {
+   "id": "r43",
+   "lang": "ru",
+   "text": "Каждый второй вторник месяца — встреча клуба",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "monthly",
+    "by_weekday": [
+     "tue"
+    ],
+    "nth": 2,
+    "raw_span": "Каждый второй вторник месяца"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "Каждый второй вторник месяца"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"Каждый второй вторник месяца\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_weekday",
+    "freq",
+    "interval",
+    "nth"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'monthly', 1, ('tue',), 2, None, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.916,
+   "eval_count": 17,
+   "prompt_eval_count": 899,
+   "tok_s": 24.8
+  },
+  {
+   "id": "r44",
+   "lang": "ru",
+   "text": "Каждый день в 9:00 проверять почту",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "daily",
+    "time": "09:00",
+    "raw_span": "Каждый день в 9:00"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "Каждый день"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"Каждый день\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "freq",
+    "interval",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'daily', 1, (), None, None, '09:00')",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.434,
+   "eval_count": 15,
+   "prompt_eval_count": 903,
+   "tok_s": 18.3
+  },
+  {
+   "id": "r45",
+   "lang": "ru",
+   "text": "По понедельникам и четвергам бассейн",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "weekly",
+    "by_weekday": [
+     "mon",
+     "thu"
+    ],
+    "raw_span": "По понедельникам и четвергам"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "По понедельникам и четвергам"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"По понедельникам и четвергам\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_weekday",
+    "freq",
+    "interval"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'weekly', 1, ('mon', 'thu'), None, None, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.385,
+   "eval_count": 17,
+   "prompt_eval_count": 897,
+   "tok_s": 20.3
+  },
+  {
+   "id": "r46",
+   "lang": "ru",
+   "text": "Раз в две недели созвон с ментором",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "weekly",
+    "interval": 2,
+    "raw_span": "Раз в две недели"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "Раз в две недели"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"Раз в две недели\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "freq",
+    "interval"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'weekly', 2, (), None, None, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.487,
+   "eval_count": 15,
+   "prompt_eval_count": 902,
+   "tok_s": 19.4
+  },
+  {
+   "id": "r47",
+   "lang": "ru",
+   "text": "Каждое 10-е число платить за квартиру",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "monthly",
+    "by_monthday": 10,
+    "raw_span": "Каждое 10-е число"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "Каждое 10-е число"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"Каждое 10-е число\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_monthday",
+    "freq",
+    "interval"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'monthly', 1, (), None, 10, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.679,
+   "eval_count": 20,
+   "prompt_eval_count": 902,
+   "tok_s": 18.2
+  },
+  {
+   "id": "r48",
+   "lang": "ru",
+   "text": "Каждый будний день в 8 утра зарядка",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "weekly",
+    "by_weekday": [
+     "mon",
+     "tue",
+     "wed",
+     "thu",
+     "fri"
+    ],
+    "time": "08:00",
+    "raw_span": "Каждый будний день в 8 утра"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "Каждый будний день в 8 утра"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"Каждый будний день в 8 утра\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_weekday",
+    "freq",
+    "interval",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'weekly', 1, ('mon', 'tue', 'wed', 'thu', 'fri'), None, None, '08:00')",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.791,
+   "eval_count": 21,
+   "prompt_eval_count": 902,
+   "tok_s": 18.6
+  },
+  {
+   "id": "r49",
+   "lang": "ru",
+   "text": "В последнюю пятницу каждого месяца ретро",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "monthly",
+    "by_weekday": [
+     "fri"
+    ],
+    "nth": -1,
+    "raw_span": "В последнюю пятницу каждого месяца"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "В последнюю пятницу каждого месяца"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"В последнюю пятницу каждого месяца\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_weekday",
+    "freq",
+    "interval",
+    "nth"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'monthly', 1, ('fri',), -1, None, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 4.293,
+   "eval_count": 17,
+   "prompt_eval_count": 898,
+   "tok_s": 19.2
+  },
+  {
+   "id": "r50",
+   "lang": "ru",
+   "text": "К концу квартала закрыть все задачи по проекту",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "quarter",
+    "which": "this",
+    "edge": "end",
+    "deadline": true,
+    "raw_span": "К концу квартала"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "К концу квартала"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"К концу квартала\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "edge",
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 31), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.279,
+   "eval_count": 17,
+   "prompt_eval_count": 899,
+   "tok_s": 19.9
+  },
+  {
+   "id": "r51",
+   "lang": "ru",
+   "text": "В эти выходные разобрать гараж",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "weekend",
+    "which": "this",
+    "raw_span": "В эти выходные"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "в эти выходные"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"в эти выходные\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 5), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.084,
+   "eval_count": 16,
+   "prompt_eval_count": 897,
+   "tok_s": 19.7
+  },
+  {
+   "id": "r52",
+   "lang": "ru",
+   "text": "До конца месяца сдать документы",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "month",
+    "which": "this",
+    "edge": "end",
+    "deadline": true,
+    "raw_span": "До конца месяца"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "До конца месяца"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"До конца месяца\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "edge",
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 31), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.969,
+   "eval_count": 16,
+   "prompt_eval_count": 895,
+   "tok_s": 20.3
+  },
+  {
+   "id": "r53",
+   "lang": "ru",
+   "text": "На следующей неделе записаться к врачу",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "week",
+    "which": "next",
+    "raw_span": "На следующей неделе"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "На следующей неделе"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"На следующей неделе\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 7), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.046,
+   "eval_count": 16,
+   "prompt_eval_count": 897,
+   "tok_s": 20.3
+  },
+  {
+   "id": "r54",
+   "lang": "ru",
+   "text": "К концу недели отправить отчёт",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "week",
+    "which": "this",
+    "edge": "end",
+    "deadline": true,
+    "raw_span": "К концу недели"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "к концу недели"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"к концу недели\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "edge",
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 6), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 4.111,
+   "eval_count": 16,
+   "prompt_eval_count": 896,
+   "tok_s": 20.2
+  },
+  {
+   "id": "r55",
+   "lang": "ru",
+   "text": "В следующем месяце поменять резину",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "month",
+    "which": "next",
+    "raw_span": "В следующем месяце"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "в следующем месяце"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"в следующем месяце\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 1, 1), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.889,
+   "eval_count": 17,
+   "prompt_eval_count": 897,
+   "tok_s": 23.0
+  },
+  {
+   "id": "r56",
+   "lang": "ru",
+   "text": "До конца года выучить 500 слов",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "year",
+    "which": "this",
+    "edge": "end",
+    "deadline": true,
+    "raw_span": "До конца года"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "До конца года"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"До конца года\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "edge",
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 31), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.737,
+   "eval_count": 16,
+   "prompt_eval_count": 901,
+   "tok_s": 25.7
+  },
+  {
+   "id": "r57",
+   "lang": "ru",
+   "text": "Купить молоко",
+   "kind": "none",
+   "gold": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "pred": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "raw": "{\"kind\":\"none\",\"raw_span\":\"\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": true,
+   "diff": [],
+   "resolved_ok": true,
+   "resolved_gold": "('none',)",
+   "resolved_pred": "('none',)",
+   "wall_s": 3.045,
+   "eval_count": 10,
+   "prompt_eval_count": 892,
+   "tok_s": 27.7
+  },
+  {
+   "id": "r58",
+   "lang": "ru",
+   "text": "Позвонить маме",
+   "kind": "none",
+   "gold": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "pred": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "raw": "{\"kind\":\"none\",\"raw_span\":\"\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": true,
+   "diff": [],
+   "resolved_ok": true,
+   "resolved_gold": "('none',)",
+   "resolved_pred": "('none',)",
+   "wall_s": 3.433,
+   "eval_count": 10,
+   "prompt_eval_count": 897,
+   "tok_s": 19.6
+  },
+  {
+   "id": "r59",
+   "lang": "ru",
+   "text": "Идея: написать статью про GTD",
+   "kind": "none",
+   "gold": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "pred": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "raw": "{\"kind\":\"none\",\"raw_span\":\"\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": true,
+   "diff": [],
+   "resolved_ok": true,
+   "resolved_gold": "('none',)",
+   "resolved_pred": "('none',)",
+   "wall_s": 3.656,
+   "eval_count": 10,
+   "prompt_eval_count": 898,
+   "tok_s": 25.5
+  },
+  {
+   "id": "r60",
+   "lang": "ru",
+   "text": "Разобрать завалы на рабочем столе",
+   "kind": "none",
+   "gold": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "pred": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "raw": "{\"kind\":\"none\",\"raw_span\":\"\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": true,
+   "diff": [],
+   "resolved_ok": true,
+   "resolved_gold": "('none',)",
+   "resolved_pred": "('none',)",
+   "wall_s": 3.114,
+   "eval_count": 10,
+   "prompt_eval_count": 900,
+   "tok_s": 28.4
+  },
+  {
+   "id": "e01",
+   "lang": "en",
+   "text": "Dentist appointment on December 15 at 3pm",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 15,
+    "month": 12,
+    "time": "15:00",
+    "raw_span": "on December 15 at 3pm"
+   },
+   "pred": {
+    "kind": "absolute",
+    "raw_span": "on December 15 at 3pm"
+   },
+   "raw": "{\"kind\":\"absolute\",\"raw_span\":\"on December 15 at 3pm\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "month",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 15), '15:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.634,
+   "eval_count": 19,
+   "prompt_eval_count": 903,
+   "tok_s": 22.3
+  },
+  {
+   "id": "e02",
+   "lang": "en",
+   "text": "Pay the invoice by January 5",
+   "kind": "absolute",
+   "gold": {
+    "kind": "absolute",
+    "day": 5,
+    "month": 1,
+    "deadline": true,
+    "raw_span": "by January 5"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "by January 5"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"by January 5\"}",
+   "valid": true,
+   "kind_ok": false,
+   "exact": false,
+   "diff": [
+    "day",
+    "deadline",
+    "kind",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 1, 5), None)",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 3.671,
+   "eval_count": 14,
+   "prompt_eval_count": 897,
+   "tok_s": 23.1
+  },
+  {
+   "id": "e03",
+   "lang": "en",
+   "text": "Call Mike tomorrow at 10",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 1,
+    "offset_unit": "day",
+    "time": "10:00",
+    "raw_span": "tomorrow at 10"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "tomorrow",
+    "offset_n": 1,
+    "offset_unit": "day"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"tomorrow\",\"offset_n\":1,\"offset_unit\":\"day\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 2), '10:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 2), None)",
+   "wall_s": 5.582,
+   "eval_count": 22,
+   "prompt_eval_count": 897,
+   "tok_s": 20.8
+  },
+  {
+   "id": "e04",
+   "lang": "en",
+   "text": "Remind me in 45 minutes to check the oven",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 45,
+    "offset_unit": "minute",
+    "raw_span": "in 45 minutes"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "in 45 minutes"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"in 45 minutes\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '10:33')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 11.458,
+   "eval_count": 15,
+   "prompt_eval_count": 902,
+   "tok_s": 16.5
+  },
+  {
+   "id": "e05",
+   "lang": "en",
+   "text": "Follow up with the client in two weeks",
+   "kind": "relative",
+   "gold": {
+    "kind": "relative",
+    "offset_n": 2,
+    "offset_unit": "week",
+    "raw_span": "in two weeks"
+   },
+   "pred": {
+    "kind": "relative",
+    "raw_span": "in two weeks"
+   },
+   "raw": "{\"kind\":\"relative\",\"raw_span\":\"in two weeks\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "offset"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 15), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 10.216,
+   "eval_count": 13,
+   "prompt_eval_count": 898,
+   "tok_s": 9.8
+  },
+  {
+   "id": "e06",
+   "lang": "en",
+   "text": "Send the deck next Thursday afternoon",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "thu",
+    "which": "next",
+    "part_of_day": "afternoon",
+    "raw_span": "next Thursday afternoon"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "next Thursday afternoon"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"next Thursday afternoon\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 10), '14:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 17.808,
+   "eval_count": 13,
+   "prompt_eval_count": 896,
+   "tok_s": 3.7
+  },
+  {
+   "id": "e07",
+   "lang": "en",
+   "text": "Finish the draft by Friday",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "fri",
+    "which": "nearest",
+    "deadline": true,
+    "raw_span": "by Friday"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "by Friday"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"by Friday\"}",
+   "valid": true,
+   "kind_ok": false,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "kind",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 4), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 21.715,
+   "eval_count": 15,
+   "prompt_eval_count": 895,
+   "tok_s": 17.0
+  },
+  {
+   "id": "e08",
+   "lang": "en",
+   "text": "Team lunch on Wednesday at noon",
+   "kind": "weekday",
+   "gold": {
+    "kind": "weekday",
+    "weekday": "wed",
+    "which": "nearest",
+    "time": "12:00",
+    "raw_span": "on Wednesday at noon"
+   },
+   "pred": {
+    "kind": "weekday",
+    "raw_span": "on Wednesday"
+   },
+   "raw": "{\"kind\":\"weekday\",\"raw_span\":\"on Wednesday\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "time",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 2), '12:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 19.016,
+   "eval_count": 12,
+   "prompt_eval_count": 896,
+   "tok_s": 12.6
+  },
+  {
+   "id": "e09",
+   "lang": "en",
+   "text": "Water the plants this evening",
+   "kind": "part_of_day",
+   "gold": {
+    "kind": "part_of_day",
+    "part_of_day": "evening",
+    "raw_span": "this evening"
+   },
+   "pred": {
+    "kind": "part_of_day",
+    "raw_span": "this evening"
+   },
+   "raw": "{\"kind\":\"part_of_day\",\"raw_span\":\"this evening\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "part_of_day"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 1), '19:00')",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 47.54,
+   "eval_count": 14,
+   "prompt_eval_count": 895,
+   "tok_s": 22.0
+  },
+  {
+   "id": "e10",
+   "lang": "en",
+   "text": "Block 90 minutes for deep work",
+   "kind": "duration",
+   "gold": {
+    "kind": "duration",
+    "duration_n": 90,
+    "duration_unit": "minute",
+    "raw_span": "90 minutes"
+   },
+   "pred": {
+    "kind": "duration",
+    "raw_span": "90 minutes"
+   },
+   "raw": "{\"kind\":\"duration\",\"raw_span\":\"90 minutes\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "duration"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('duration', (90.0, 'min'))",
+   "resolved_pred": "('duration', None)",
+   "wall_s": 4.834,
+   "eval_count": 13,
+   "prompt_eval_count": 898,
+   "tok_s": 18.6
+  },
+  {
+   "id": "e11",
+   "lang": "en",
+   "text": "The migration will take about 3 days",
+   "kind": "duration",
+   "gold": {
+    "kind": "duration",
+    "duration_n": 3,
+    "duration_unit": "day",
+    "raw_span": "about 3 days"
+   },
+   "pred": {
+    "kind": "duration",
+    "raw_span": "about 3 days"
+   },
+   "raw": "{\"kind\":\"duration\",\"raw_span\":\"about 3 days\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "duration"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('duration', (3.0, 'day'))",
+   "resolved_pred": "('duration', None)",
+   "wall_s": 12.875,
+   "eval_count": 14,
+   "prompt_eval_count": 898,
+   "tok_s": 21.7
+  },
+  {
+   "id": "e12",
+   "lang": "en",
+   "text": "Out of office from Dec 22 to Jan 2",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "day": 22,
+    "month": 12,
+    "end_day": 2,
+    "end_month": 1,
+    "raw_span": "from Dec 22 to Jan 2"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "from Dec 22 to Jan 2"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"from Dec 22 to Jan 2\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "day",
+    "end_day",
+    "end_month",
+    "month"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 22), None, datetime.date(2027, 1, 2), None)",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 30.396,
+   "eval_count": 19,
+   "prompt_eval_count": 902,
+   "tok_s": 20.3
+  },
+  {
+   "id": "e13",
+   "lang": "en",
+   "text": "Workshop on Thursday from 2 to 4pm",
+   "kind": "range",
+   "gold": {
+    "kind": "range",
+    "weekday": "thu",
+    "which": "nearest",
+    "time": "14:00",
+    "end_time": "16:00",
+    "raw_span": "on Thursday from 2 to 4pm"
+   },
+   "pred": {
+    "kind": "range",
+    "raw_span": "from 2 to 4pm"
+   },
+   "raw": "{\"kind\":\"range\",\"raw_span\":\"from 2 to 4pm\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "end_time",
+    "time",
+    "weekday",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('range', datetime.date(2026, 12, 3), '14:00', datetime.date(2026, 12, 3), '16:00')",
+   "resolved_pred": "('range', datetime.date(2026, 12, 1), None, datetime.date(2026, 12, 1), None)",
+   "wall_s": 13.912,
+   "eval_count": 17,
+   "prompt_eval_count": 901,
+   "tok_s": 22.9
+  },
+  {
+   "id": "e14",
+   "lang": "en",
+   "text": "Every other Monday: 1:1 with my manager",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "weekly",
+    "interval": 2,
+    "by_weekday": [
+     "mon"
+    ],
+    "raw_span": "Every other Monday"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "Every other Monday"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"Every other Monday\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_weekday",
+    "freq",
+    "interval"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'weekly', 2, ('mon',), None, None, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 11.948,
+   "eval_count": 14,
+   "prompt_eval_count": 901,
+   "tok_s": 22.8
+  },
+  {
+   "id": "e15",
+   "lang": "en",
+   "text": "Pay rent on the 1st of every month",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "monthly",
+    "by_monthday": 1,
+    "raw_span": "on the 1st of every month"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "on the 1st of every month"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"on the 1st of every month\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_monthday",
+    "freq",
+    "interval"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'monthly', 1, (), None, 1, None)",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 6.325,
+   "eval_count": 19,
+   "prompt_eval_count": 900,
+   "tok_s": 19.7
+  },
+  {
+   "id": "e16",
+   "lang": "en",
+   "text": "Gym every Tuesday and Thursday at 7am",
+   "kind": "recurrence",
+   "gold": {
+    "kind": "recurrence",
+    "freq": "weekly",
+    "by_weekday": [
+     "tue",
+     "thu"
+    ],
+    "time": "07:00",
+    "raw_span": "every Tuesday and Thursday at 7am"
+   },
+   "pred": {
+    "kind": "recurrence",
+    "raw_span": "every Tuesday and Thursday at 7am"
+   },
+   "raw": "{\"kind\":\"recurrence\",\"raw_span\":\"every Tuesday and Thursday at 7am\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "by_weekday",
+    "freq",
+    "interval",
+    "time"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('rrule', 'weekly', 1, ('tue', 'thu'), None, None, '07:00')",
+   "resolved_pred": "('rrule', None, None, (), None, None, None)",
+   "wall_s": 6.395,
+   "eval_count": 19,
+   "prompt_eval_count": 900,
+   "tok_s": 21.0
+  },
+  {
+   "id": "e17",
+   "lang": "en",
+   "text": "Clean up the backlog by the end of the quarter",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "quarter",
+    "which": "this",
+    "edge": "end",
+    "deadline": true,
+    "raw_span": "by the end of the quarter"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "by the end of the quarter"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"by the end of the quarter\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "deadline",
+    "edge",
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 31), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 7.378,
+   "eval_count": 19,
+   "prompt_eval_count": 900,
+   "tok_s": 17.2
+  },
+  {
+   "id": "e18",
+   "lang": "en",
+   "text": "Plan a hike this weekend",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "weekend",
+    "which": "this",
+    "raw_span": "this weekend"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "this weekend"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"this weekend\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2026, 12, 5), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 6.303,
+   "eval_count": 15,
+   "prompt_eval_count": 895,
+   "tok_s": 22.8
+  },
+  {
+   "id": "e19",
+   "lang": "en",
+   "text": "Renew passport next month",
+   "kind": "vague_deadline",
+   "gold": {
+    "kind": "vague_deadline",
+    "period": "month",
+    "which": "next",
+    "raw_span": "next month"
+   },
+   "pred": {
+    "kind": "vague_deadline",
+    "raw_span": "next month"
+   },
+   "raw": "{\"kind\":\"vague_deadline\",\"raw_span\":\"next month\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": false,
+   "diff": [
+    "period",
+    "which"
+   ],
+   "resolved_ok": false,
+   "resolved_gold": "('point', datetime.date(2027, 1, 1), None)",
+   "resolved_pred": "('point', datetime.date(2026, 12, 1), None)",
+   "wall_s": 5.548,
+   "eval_count": 15,
+   "prompt_eval_count": 895,
+   "tok_s": 19.9
+  },
+  {
+   "id": "e20",
+   "lang": "en",
+   "text": "Buy a new charger",
+   "kind": "none",
+   "gold": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "pred": {
+    "kind": "none",
+    "raw_span": ""
+   },
+   "raw": "{\"kind\":\"none\",\"raw_span\":\"\"}",
+   "valid": true,
+   "kind_ok": true,
+   "exact": true,
+   "diff": [],
+   "resolved_ok": true,
+   "resolved_gold": "('none',)",
+   "resolved_pred": "('none',)",
+   "wall_s": 4.684,
+   "eval_count": 10,
+   "prompt_eval_count": 894,
+   "tok_s": 25.3
+  }
+ ]
+}

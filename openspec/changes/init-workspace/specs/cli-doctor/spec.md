@@ -1,18 +1,18 @@
 ## Purpose
 
-Defines the first `hearth` CLI commands: version, environment diagnostics that tell a user whether the machine is ready for Hearth, and daemon status.
+Defines the first `lh` CLI commands: version, environment diagnostics that tell a user whether the machine is ready for Little Helper, and daemon status.
 
 ## ADDED Requirements
 
 ### Requirement: Version
-`hearth --version` SHALL print `hearth <semver>` and exit with status 0.
+`lh --version` SHALL print `lh <semver>` and exit with status 0.
 
 #### Scenario: Print version
-- **WHEN** the user runs `hearth --version`
-- **THEN** the output is `hearth ` followed by the package version and the exit status is 0
+- **WHEN** the user runs `lh --version`
+- **THEN** the output is `lh ` followed by the package version and the exit status is 0
 
 ### Requirement: Doctor diagnostics
-`hearth doctor` SHALL run independent checks and print one line per check with a status of `ok`, `warn` or `fail` and a short explanation. Each network check SHALL time out within 2 seconds. The exit status SHALL be 1 if any check is `fail`, otherwise 0.
+`lh doctor` SHALL run independent checks and print one line per check with a status of `ok`, `warn` or `fail` and a short explanation. Each network check SHALL time out within 2 seconds. The exit status SHALL be 1 if any check is `fail`, otherwise 0.
 
 #### Scenario: Healthy machine
 - **WHEN** all checks pass
@@ -28,26 +28,26 @@ Defines the first `hearth` CLI commands: version, environment diagnostics that t
 - **THEN** that check shows `fail` and the exit status is 1
 
 ### Requirement: Doctor check set
-The doctor SHALL check: `os` (OS and architecture, always `ok`); `data_dir` writable (`fail` if not); `git` on PATH (`fail` if missing); `local_model` server at `HEARTH_OLLAMA_URL` or `http://127.0.0.1:11434` (`warn` if unreachable, lists models when reachable); `office` — LibreOffice `soffice` found (`warn` if missing); `daemon` reachable (`warn` if not).
+The doctor SHALL check: `os` (OS and architecture, always `ok`); `data_dir` writable (`fail` if not); `git` on PATH (`fail` if missing); `local_model` server at `LH_OLLAMA_URL` or `http://127.0.0.1:11434` (`warn` if unreachable, lists models when reachable); `office` — LibreOffice `soffice` found (`warn` if missing); `daemon` reachable (`warn` if not).
 
 #### Scenario: Models listed
 - **WHEN** the local model server is reachable and has models installed
 - **THEN** the `local_model` line is `ok` and names the installed models
 
 ### Requirement: Machine-readable doctor output
-`hearth doctor --json` SHALL print a single JSON object `{ "checks": [ { "id", "status", "message" } ], "ok": bool }` and nothing else on stdout.
+`lh doctor --json` SHALL print a single JSON object `{ "checks": [ { "id", "status", "message" } ], "ok": bool }` and nothing else on stdout.
 
 #### Scenario: JSON output
-- **WHEN** the user runs `hearth doctor --json`
+- **WHEN** the user runs `lh doctor --json`
 - **THEN** stdout parses as JSON with a `checks` array whose ids include `os`, `data_dir`, `git`, `local_model`, `office`, `daemon`
 
 ### Requirement: Daemon status
-`hearth status` SHALL query the daemon health endpoint and print its version, API version and uptime; if the daemon is not reachable it SHALL print a message telling how to start it and exit with status 2.
+`lh status` SHALL query the daemon health endpoint and print its version, API version and uptime; if the daemon is not reachable it SHALL print a message telling how to start it and exit with status 2.
 
 #### Scenario: Daemon running
-- **WHEN** the daemon is running and the user runs `hearth status`
+- **WHEN** the daemon is running and the user runs `lh status`
 - **THEN** the output contains the daemon version and uptime and the exit status is 0
 
 #### Scenario: Daemon not running
 - **WHEN** no daemon is reachable
-- **THEN** the output says the daemon is not running, suggests `hearthd`, and the exit status is 2
+- **THEN** the output says the daemon is not running, suggests `lhd`, and the exit status is 2

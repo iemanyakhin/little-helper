@@ -1,0 +1,80 @@
+{"id":"r01","lang":"ru","text":"Встреча с бухгалтером 15 декабря в 11:00","gold":{"kind":"absolute","day":15,"month":12,"time":"11:00","raw_span":"15 декабря в 11:00"}}
+{"id":"r02","lang":"ru","text":"Оплатить налог до 28 декабря","gold":{"kind":"absolute","day":28,"month":12,"deadline":true,"raw_span":"до 28 декабря"}}
+{"id":"r03","lang":"ru","text":"Созвон с командой в 15:30","gold":{"kind":"absolute","time":"15:30","raw_span":"в 15:30"}}
+{"id":"r04","lang":"ru","text":"Сдать отчёт 12.01.2027","gold":{"kind":"absolute","day":12,"month":1,"year":2027,"raw_span":"12.01.2027"}}
+{"id":"r05","lang":"ru","text":"Купить подарки к 31 декабря","gold":{"kind":"absolute","day":31,"month":12,"deadline":true,"raw_span":"к 31 декабря"}}
+{"id":"r06","lang":"ru","text":"Записаться к стоматологу на 3 февраля в 9 утра","gold":{"kind":"absolute","day":3,"month":2,"time":"09:00","raw_span":"на 3 февраля в 9 утра"}}
+{"id":"r07","lang":"ru","text":"Перезвонить клиенту в полдень","gold":{"kind":"absolute","time":"12:00","raw_span":"в полдень"}}
+{"id":"r08","lang":"ru","text":"День рождения мамы 20 января, не забыть поздравить","gold":{"kind":"absolute","day":20,"month":1,"raw_span":"20 января"}}
+{"id":"r09","lang":"ru","text":"Позвонить Олегу завтра","gold":{"kind":"relative","offset_n":1,"offset_unit":"day","raw_span":"завтра"}}
+{"id":"r10","lang":"ru","text":"Послезавтра в полдевятого встреча в банке","gold":{"kind":"relative","offset_n":2,"offset_unit":"day","time":"08:30","raw_span":"Послезавтра в полдевятого"}}
+{"id":"r11","lang":"ru","text":"Через полторы недели проверить статус заявки","gold":{"kind":"relative","offset_n":1.5,"offset_unit":"week","raw_span":"Через полторы недели"}}
+{"id":"r12","lang":"ru","text":"Напомни через 20 минут выключить духовку","gold":{"kind":"relative","offset_n":20,"offset_unit":"minute","raw_span":"через 20 минут"}}
+{"id":"r13","lang":"ru","text":"Через два часа созвон с Пашей","gold":{"kind":"relative","offset_n":2,"offset_unit":"hour","raw_span":"Через два часа"}}
+{"id":"r14","lang":"ru","text":"Сегодня вечером разобрать почту","gold":{"kind":"relative","offset_n":0,"offset_unit":"day","part_of_day":"evening","raw_span":"Сегодня вечером"}}
+{"id":"r15","lang":"ru","text":"Завтра утром отправить договор","gold":{"kind":"relative","offset_n":1,"offset_unit":"day","part_of_day":"morning","raw_span":"Завтра утром"}}
+{"id":"r16","lang":"ru","text":"Через месяц продлить подписку","gold":{"kind":"relative","offset_n":1,"offset_unit":"month","raw_span":"Через месяц"}}
+{"id":"r17","lang":"ru","text":"Через три дня забрать посылку","gold":{"kind":"relative","offset_n":3,"offset_unit":"day","raw_span":"Через три дня"}}
+{"id":"r18","lang":"ru","text":"Завтра в 7 вечера ужин с Аней","gold":{"kind":"relative","offset_n":1,"offset_unit":"day","time":"19:00","raw_span":"Завтра в 7 вечера"}}
+{"id":"r19","lang":"ru","text":"Позвонить Олегу в следующий четверг после обеда","gold":{"kind":"weekday","weekday":"thu","which":"next","part_of_day":"afternoon","raw_span":"в следующий четверг после обеда"}}
+{"id":"r20","lang":"ru","text":"В пятницу отправить счёт","gold":{"kind":"weekday","weekday":"fri","which":"nearest","raw_span":"В пятницу"}}
+{"id":"r21","lang":"ru","text":"До пятницы согласовать макет","gold":{"kind":"weekday","weekday":"fri","which":"nearest","deadline":true,"raw_span":"До пятницы"}}
+{"id":"r22","lang":"ru","text":"В эту субботу поехать на дачу","gold":{"kind":"weekday","weekday":"sat","which":"this","raw_span":"В эту субботу"}}
+{"id":"r23","lang":"ru","text":"В понедельник в 10 планёрка","gold":{"kind":"weekday","weekday":"mon","which":"nearest","time":"10:00","raw_span":"В понедельник в 10"}}
+{"id":"r24","lang":"ru","text":"В среду вечером тренировка","gold":{"kind":"weekday","weekday":"wed","which":"nearest","part_of_day":"evening","raw_span":"В среду вечером"}}
+{"id":"r25","lang":"ru","text":"В следующий вторник сдать квартальный отчёт","gold":{"kind":"weekday","weekday":"tue","which":"next","raw_span":"В следующий вторник"}}
+{"id":"r26","lang":"ru","text":"К четвергу подготовить презентацию","gold":{"kind":"weekday","weekday":"thu","which":"nearest","deadline":true,"raw_span":"К четвергу"}}
+{"id":"r27","lang":"ru","text":"В воскресенье утром пробежка","gold":{"kind":"weekday","weekday":"sun","which":"nearest","part_of_day":"morning","raw_span":"В воскресенье утром"}}
+{"id":"r28","lang":"ru","text":"В следующую пятницу в 18:00 встреча выпускников","gold":{"kind":"weekday","weekday":"fri","which":"next","time":"18:00","raw_span":"В следующую пятницу в 18:00"}}
+{"id":"r29","lang":"ru","text":"Вечером купить хлеб","gold":{"kind":"part_of_day","part_of_day":"evening","raw_span":"Вечером"}}
+{"id":"r30","lang":"ru","text":"Утром выпить витамины","gold":{"kind":"part_of_day","part_of_day":"morning","raw_span":"Утром"}}
+{"id":"r31","lang":"ru","text":"После обеда созвониться с подрядчиком","gold":{"kind":"part_of_day","part_of_day":"afternoon","raw_span":"После обеда"}}
+{"id":"r32","lang":"ru","text":"Ночью запустить бэкап","gold":{"kind":"part_of_day","part_of_day":"night","raw_span":"Ночью"}}
+{"id":"r33","lang":"ru","text":"Выделить два часа на подготовку к экзамену","gold":{"kind":"duration","duration_n":2,"duration_unit":"hour","raw_span":"два часа"}}
+{"id":"r34","lang":"ru","text":"Ремонт займёт около трёх недель","gold":{"kind":"duration","duration_n":3,"duration_unit":"week","raw_span":"около трёх недель"}}
+{"id":"r35","lang":"ru","text":"Медитировать 15 минут","gold":{"kind":"duration","duration_n":15,"duration_unit":"minute","raw_span":"15 минут"}}
+{"id":"r36","lang":"ru","text":"Забронировать переговорку на полтора часа","gold":{"kind":"duration","duration_n":1.5,"duration_unit":"hour","raw_span":"на полтора часа"}}
+{"id":"r37","lang":"ru","text":"Отпуск с 20 по 31 декабря","gold":{"kind":"range","day":20,"month":12,"end_day":31,"end_month":12,"raw_span":"с 20 по 31 декабря"}}
+{"id":"r38","lang":"ru","text":"Совещание с 14 до 16","gold":{"kind":"range","time":"14:00","end_time":"16:00","raw_span":"с 14 до 16"}}
+{"id":"r39","lang":"ru","text":"С понедельника по среду в командировке","gold":{"kind":"range","weekday":"mon","which":"nearest","end_weekday":"wed","raw_span":"С понедельника по среду"}}
+{"id":"r40","lang":"ru","text":"Доставка завтра между 10 и 12","gold":{"kind":"range","offset_n":1,"offset_unit":"day","time":"10:00","end_time":"12:00","raw_span":"завтра между 10 и 12"}}
+{"id":"r41","lang":"ru","text":"Конференция с 5 по 7 февраля","gold":{"kind":"range","day":5,"month":2,"end_day":7,"end_month":2,"raw_span":"с 5 по 7 февраля"}}
+{"id":"r42","lang":"ru","text":"В пятницу с 9 до 11 ремонт интернета","gold":{"kind":"range","weekday":"fri","which":"nearest","time":"09:00","end_time":"11:00","raw_span":"В пятницу с 9 до 11"}}
+{"id":"r43","lang":"ru","text":"Каждый второй вторник месяца — встреча клуба","gold":{"kind":"recurrence","freq":"monthly","by_weekday":["tue"],"nth":2,"raw_span":"Каждый второй вторник месяца"}}
+{"id":"r44","lang":"ru","text":"Каждый день в 9:00 проверять почту","gold":{"kind":"recurrence","freq":"daily","time":"09:00","raw_span":"Каждый день в 9:00"}}
+{"id":"r45","lang":"ru","text":"По понедельникам и четвергам бассейн","gold":{"kind":"recurrence","freq":"weekly","by_weekday":["mon","thu"],"raw_span":"По понедельникам и четвергам"}}
+{"id":"r46","lang":"ru","text":"Раз в две недели созвон с ментором","gold":{"kind":"recurrence","freq":"weekly","interval":2,"raw_span":"Раз в две недели"}}
+{"id":"r47","lang":"ru","text":"Каждое 10-е число платить за квартиру","gold":{"kind":"recurrence","freq":"monthly","by_monthday":10,"raw_span":"Каждое 10-е число"}}
+{"id":"r48","lang":"ru","text":"Каждый будний день в 8 утра зарядка","gold":{"kind":"recurrence","freq":"weekly","by_weekday":["mon","tue","wed","thu","fri"],"time":"08:00","raw_span":"Каждый будний день в 8 утра"}}
+{"id":"r49","lang":"ru","text":"В последнюю пятницу каждого месяца ретро","gold":{"kind":"recurrence","freq":"monthly","by_weekday":["fri"],"nth":-1,"raw_span":"В последнюю пятницу каждого месяца"}}
+{"id":"r50","lang":"ru","text":"К концу квартала закрыть все задачи по проекту","gold":{"kind":"vague_deadline","period":"quarter","which":"this","edge":"end","deadline":true,"raw_span":"К концу квартала"}}
+{"id":"r51","lang":"ru","text":"В эти выходные разобрать гараж","gold":{"kind":"vague_deadline","period":"weekend","which":"this","raw_span":"В эти выходные"}}
+{"id":"r52","lang":"ru","text":"До конца месяца сдать документы","gold":{"kind":"vague_deadline","period":"month","which":"this","edge":"end","deadline":true,"raw_span":"До конца месяца"}}
+{"id":"r53","lang":"ru","text":"На следующей неделе записаться к врачу","gold":{"kind":"vague_deadline","period":"week","which":"next","raw_span":"На следующей неделе"}}
+{"id":"r54","lang":"ru","text":"К концу недели отправить отчёт","gold":{"kind":"vague_deadline","period":"week","which":"this","edge":"end","deadline":true,"raw_span":"К концу недели"}}
+{"id":"r55","lang":"ru","text":"В следующем месяце поменять резину","gold":{"kind":"vague_deadline","period":"month","which":"next","raw_span":"В следующем месяце"}}
+{"id":"r56","lang":"ru","text":"До конца года выучить 500 слов","gold":{"kind":"vague_deadline","period":"year","which":"this","edge":"end","deadline":true,"raw_span":"До конца года"}}
+{"id":"r57","lang":"ru","text":"Купить молоко","gold":{"kind":"none","raw_span":""}}
+{"id":"r58","lang":"ru","text":"Позвонить маме","gold":{"kind":"none","raw_span":""}}
+{"id":"r59","lang":"ru","text":"Идея: написать статью про GTD","gold":{"kind":"none","raw_span":""}}
+{"id":"r60","lang":"ru","text":"Разобрать завалы на рабочем столе","gold":{"kind":"none","raw_span":""}}
+{"id":"e01","lang":"en","text":"Dentist appointment on December 15 at 3pm","gold":{"kind":"absolute","day":15,"month":12,"time":"15:00","raw_span":"on December 15 at 3pm"}}
+{"id":"e02","lang":"en","text":"Pay the invoice by January 5","gold":{"kind":"absolute","day":5,"month":1,"deadline":true,"raw_span":"by January 5"}}
+{"id":"e03","lang":"en","text":"Call Mike tomorrow at 10","gold":{"kind":"relative","offset_n":1,"offset_unit":"day","time":"10:00","raw_span":"tomorrow at 10"}}
+{"id":"e04","lang":"en","text":"Remind me in 45 minutes to check the oven","gold":{"kind":"relative","offset_n":45,"offset_unit":"minute","raw_span":"in 45 minutes"}}
+{"id":"e05","lang":"en","text":"Follow up with the client in two weeks","gold":{"kind":"relative","offset_n":2,"offset_unit":"week","raw_span":"in two weeks"}}
+{"id":"e06","lang":"en","text":"Send the deck next Thursday afternoon","gold":{"kind":"weekday","weekday":"thu","which":"next","part_of_day":"afternoon","raw_span":"next Thursday afternoon"}}
+{"id":"e07","lang":"en","text":"Finish the draft by Friday","gold":{"kind":"weekday","weekday":"fri","which":"nearest","deadline":true,"raw_span":"by Friday"}}
+{"id":"e08","lang":"en","text":"Team lunch on Wednesday at noon","gold":{"kind":"weekday","weekday":"wed","which":"nearest","time":"12:00","raw_span":"on Wednesday at noon"}}
+{"id":"e09","lang":"en","text":"Water the plants this evening","gold":{"kind":"part_of_day","part_of_day":"evening","raw_span":"this evening"}}
+{"id":"e10","lang":"en","text":"Block 90 minutes for deep work","gold":{"kind":"duration","duration_n":90,"duration_unit":"minute","raw_span":"90 minutes"}}
+{"id":"e11","lang":"en","text":"The migration will take about 3 days","gold":{"kind":"duration","duration_n":3,"duration_unit":"day","raw_span":"about 3 days"}}
+{"id":"e12","lang":"en","text":"Out of office from Dec 22 to Jan 2","gold":{"kind":"range","day":22,"month":12,"end_day":2,"end_month":1,"raw_span":"from Dec 22 to Jan 2"}}
+{"id":"e13","lang":"en","text":"Workshop on Thursday from 2 to 4pm","gold":{"kind":"range","weekday":"thu","which":"nearest","time":"14:00","end_time":"16:00","raw_span":"on Thursday from 2 to 4pm"}}
+{"id":"e14","lang":"en","text":"Every other Monday: 1:1 with my manager","gold":{"kind":"recurrence","freq":"weekly","interval":2,"by_weekday":["mon"],"raw_span":"Every other Monday"}}
+{"id":"e15","lang":"en","text":"Pay rent on the 1st of every month","gold":{"kind":"recurrence","freq":"monthly","by_monthday":1,"raw_span":"on the 1st of every month"}}
+{"id":"e16","lang":"en","text":"Gym every Tuesday and Thursday at 7am","gold":{"kind":"recurrence","freq":"weekly","by_weekday":["tue","thu"],"time":"07:00","raw_span":"every Tuesday and Thursday at 7am"}}
+{"id":"e17","lang":"en","text":"Clean up the backlog by the end of the quarter","gold":{"kind":"vague_deadline","period":"quarter","which":"this","edge":"end","deadline":true,"raw_span":"by the end of the quarter"}}
+{"id":"e18","lang":"en","text":"Plan a hike this weekend","gold":{"kind":"vague_deadline","period":"weekend","which":"this","raw_span":"this weekend"}}
+{"id":"e19","lang":"en","text":"Renew passport next month","gold":{"kind":"vague_deadline","period":"month","which":"next","raw_span":"next month"}}
+{"id":"e20","lang":"en","text":"Buy a new charger","gold":{"kind":"none","raw_span":""}}

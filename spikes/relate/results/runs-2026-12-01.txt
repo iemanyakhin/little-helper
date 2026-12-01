@@ -1,0 +1,96 @@
+### shell session dc764e59
+open (new store): 87.6 ms
+person+prefs: 27.7 ms
+entities (10000): 105.7 ms
+facts (50000) + HAS_FACT: 1076.7 ms
+SUPERSEDES (10000): 206.4 ms
+RELATED_TO (40000): 589.4 ms
+checkpoint: 400.1 ms
+close: 27.1 ms
+SUMMARY load: nodes=60501 rels=100500 (expected edges 100500) load_ms=2162 total_ms=2590 logical_mb=94.5 disk_mb=37.1
+        2.60 real         2.00 user         0.14 sys
+           170606592  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                   0  swaps
+           125421504  peak memory footprint
+-rw-------@ 1 imanyakhin  staff  37109760 Dec  1 11:10 data/f50k.rl
+vm.swapusage: total = 3072.00M  used = 1594.19M  free = 1477.81M  (encrypted)
+### shell session a368a89f
+open (existing): 252.6 ms
+SUMMARY current_facts: p50=0.023 ms p95=0.028 ms max=0.095 ms (runs=200, avg rows=4.0)
+SUMMARY as_of_entity: p50=0.028 ms p95=0.031 ms max=0.478 ms (runs=200, avg rows=2.6)
+SUMMARY as_of_global_count: p50=35.644 ms p95=59.075 ms max=60.208 ms (runs=20, avg rows=1.0)
+SUMMARY two_hop: p50=0.097 ms p95=0.139 ms max=0.152 ms (runs=200, avg rows=67.3)
+SUMMARY two_hop_with_current_facts: p50=0.540 ms p95=0.608 ms max=0.809 ms (runs=200, avg rows=197.0)
+SUMMARY supersede_tx: p50=0.939 ms p95=2.094 ms max=16.578 ms (runs=200)
+rollback keeps fact-sup-0: true
+SUMMARY bench: logical_mb=95.1
+        1.75 real         1.61 user         0.08 sys
+           152256512  maximum resident set size
+sample fact-12345: Some([Temporal(DateTime { utc: 2023-09-15T09:00:00, offset: 0, zone: Some("Z") }), Null, Temporal(DateTime { utc: 2023-09-15T09:00:00, offset: 0, zone: Some("Z") }), Float(0.85)])
+SUMMARY reopen: open_ms=217 first_query_ms=0.4 facts=50200 entities=10000 rels=100900 current=40000 supersedes=10200 bench_supersedes_intact=200
+        0.27 real         0.48 user         0.02 sys
+           162070528  maximum resident set size
+sample fact-12345: Some([Temporal(DateTime { utc: 2023-09-15T09:00:00, offset: 0, zone: Some("Z") }), Null, Temporal(DateTime { utc: 2023-09-15T09:00:00, offset: 0, zone: Some("Z") }), Float(0.85)])
+SUMMARY reopen: open_ms=222 first_query_ms=0.4 facts=50200 entities=10000 rels=100900 current=40000 supersedes=10200 bench_supersedes_intact=200
+        0.26 real         0.47 user         0.02 sys
+           157171712  maximum resident set size
+-rw-------@ 1 imanyakhin  staff  37109760 Dec  1 11:10 data/f50k.rl
+vm.swapusage: total = 3072.00M  used = 1554.19M  free = 1517.81M  (encrypted)
+System-wide memory free percentage: 32%
+### shell session db204cfd
+open (new store): 30.7 ms
+person+prefs: 24.6 ms
+entities (20000): 137.5 ms
+facts (100000) + HAS_FACT: 2045.8 ms
+SUPERSEDES (20000): 373.4 ms
+RELATED_TO (80000): 1060.7 ms
+checkpoint: 757.2 ms
+close: 63.9 ms
+SUMMARY load: nodes=120501 rels=200500 (expected edges 200500) load_ms=3710 total_ms=4533 logical_mb=181.5 disk_mb=74.4
+        4.55 real         3.98 user         0.22 sys
+           251871232  maximum resident set size
+               32266  page reclaims
+           247187840  peak memory footprint
+-rw-------@ 1 imanyakhin  staff  74379264 Dec  1 11:10 data/f100k.rl
+vm.swapusage: total = 3072.00M  used = 1709.56M  free = 1362.44M  (encrypted)
+### shell session f11dea70
+open (existing): 662.9 ms
+SUMMARY current_facts: p50=0.024 ms p95=0.032 ms max=0.425 ms (runs=200, avg rows=4.0)
+SUMMARY as_of_entity: p50=0.028 ms p95=0.031 ms max=0.520 ms (runs=200, avg rows=2.5)
+SUMMARY as_of_global_count: p50=71.772 ms p95=124.381 ms max=165.902 ms (runs=20, avg rows=1.0)
+SUMMARY two_hop: p50=0.113 ms p95=0.225 ms max=0.543 ms (runs=200, avg rows=67.2)
+SUMMARY two_hop_with_current_facts: p50=0.556 ms p95=0.687 ms max=1.453 ms (runs=200, avg rows=194.8)
+SUMMARY supersede_tx: p50=1.067 ms p95=2.557 ms max=32.114 ms (runs=200)
+rollback keeps fact-sup-0: true
+SUMMARY bench: logical_mb=182.6
+        3.41 real         3.26 user         0.19 sys
+           231784448  maximum resident set size
+SUMMARY reopen: open_ms=608 first_query_ms=0.4 facts=100200 entities=20000 rels=200900 current=80000 supersedes=20200 bench_supersedes_intact=200
+        0.71 real         1.11 user         0.06 sys
+           257736704  maximum resident set size
+SUMMARY reopen: open_ms=553 first_query_ms=0.4 facts=100200 entities=20000 rels=200900 current=80000 supersedes=20200 bench_supersedes_intact=200
+        0.66 real         1.11 user         0.06 sys
+           280657920  maximum resident set size
+SUMMARY reopen: open_ms=553 first_query_ms=0.4 facts=100200 entities=20000 rels=200900 current=80000 supersedes=20200 bench_supersedes_intact=200
+        0.65 real         1.15 user         0.06 sys
+           297205760  maximum resident set size
+-rw-------@ 1 imanyakhin  staff  74379264 Dec  1 11:10 data/f100k.rl
+### shell session f66365a7
+SUMMARY two_hop_with_current_facts: p50=0.554 ms p95=0.794 ms max=43.770 ms (runs=2000, avg rows=196.6)
+SUMMARY reopen: open_ms=515 first_query_ms=0.5 facts=101193 entities=20000 rels=202886 current=80000 supersedes=21193 bench_supersedes_intact=1193
+SUMMARY reopen: open_ms=495 first_query_ms=0.4 facts=101193 entities=20000 rels=202886 current=80000 supersedes=21193 bench_supersedes_intact=1193
+### shell session 5f9f76ed
+vm.swapusage: total = 3072.00M  used = 2094.56M  free = 977.44M  (encrypted)
+checkpoint: 256437.6 ms
+close: 12.1 ms
+SUMMARY load: nodes=24501 rels=40500 (expected edges 40500) load_ms=854 total_ms=257334 logical_mb=36.7 disk_mb=16.3
+      257.40 real         2.17 user        21.02 sys
+           200949760  maximum resident set size
+   24514
+104M	data/md20k
+SUMMARY reopen: open_ms=1310 first_query_ms=1.1 facts=20000 entities=4000 rels=40497 current=16000 supersedes=4000 bench_supersedes_intact=0
+        1.34 real         0.62 user         1.06 sys
+           280379392  maximum resident set size

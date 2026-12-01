@@ -1,0 +1,13 @@
+diff --git a/vault/Fact/fact-2.md b/vault/Fact/fact-2.md
+index 8ca9cca..46fee50 100644
+--- a/vault/Fact/fact-2.md
++++ b/vault/Fact/fact-2.md
+@@ -6,7 +6,7 @@ recorded_at:
+   __type: datetime
+   value: 2026-10-01T09:00:00+00:00
+ source_event: evt-11
+-text: Hearth daemon is written in Rust
++text: Hearth daemon is written in Rust (hand-edited)
+ valid_from:
+   __type: datetime
+   value: 2026-10-01T09:00:00+00:00

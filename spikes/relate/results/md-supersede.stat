@@ -1,0 +1,9 @@
+ vault/.relate/manifest.json                      | 31 +++++++++++++++---------
+ vault/.relate/wal/{00000002.log => 00000003.log} |  0
+ vault/Entity/hearth.md                           |  1 +
+ vault/Fact/fact-1.md                             |  3 +++
+ vault/Fact/fact-3.md                             | 15 ++++++++++++
+ vault/Fact/index.md                              |  1 +
+ vault/index.md                                   |  2 +-
+ vault/log.md                                     |  9 +++----
+ 8 files changed, 44 insertions(+), 18 deletions(-)

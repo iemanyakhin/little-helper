@@ -1,10 +1,10 @@
 schema: spec-driven
 
 context: |
-  Hearth: hybrid personal AI agent. Concept and phased plan: docs/concept.md (Russian).
-  Solo developer. Rust workspace (crates/*), daemon `hearthd` + clients (Tauri 2, CLI, PWA, Telegram).
+  Little Helper: hybrid personal AI agent. Concept and phased plan: docs/concept.md (Russian).
+  Solo developer. Rust workspace (crates/*), daemon `lhd` + clients (Tauri 2, CLI, PWA, Telegram).
   macOS (Apple Silicon, 8 GB RAM target) is primary; every design must also build and run on Linux x86_64.
-  OS-specific code only behind traits in crates/hearth-platform.
+  OS-specific code only behind traits in crates/lh-platform.
   Dates/times are computed by deterministic code (jiff), never by a language model.
   GTD and goals are an opt-in module, off by default.
   Spec artifacts are written in English; user-facing docs are in Russian.
