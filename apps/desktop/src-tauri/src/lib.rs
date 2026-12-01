@@ -1,0 +1,301 @@
+//! Little Helper desktop app (spec: desktop-app; add-desktop-shell design): a thin Tauri 2
+//! client of `lhd`. The webview reaches the daemon only through the commands below; the token
+//! stays in Rust ([`core`]).
+
+pub mod core;
+
+use std::str::FromStr;
+use std::sync::Mutex;
+
+use lh_client::StreamItem;
+use lh_proto::{Decision, ModelList, SettingsView, Thread, ThreadEvent};
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+use crate::core::{CmdError, Core, DaemonStatus, Result, Sent};
+
+/// Label of the quick ask window.
+pub const QUICK: &str = "quick";
+/// Label of the main window.
+pub const MAIN: &str = "main";
+/// Event to the main window: open this thread id.
+pub const OPEN_THREAD: &str = "open-thread";
+
+/// The registered quick ask shortcut and why registration failed, if it did.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ShortcutStatus {
+    pub shortcut: String,
+    pub registered: bool,
+    pub error: Option<String>,
+}
+
+struct Shortcuts(Mutex<ShortcutStatus>);
+
+#[tauri::command]
+async fn health(core: State<'_, Core>) -> Result<DaemonStatus> {
+    Ok(core.health().await)
+}
+
+#[tauri::command]
+async fn install_service(core: State<'_, Core>) -> Result<DaemonStatus> {
+    core.install_service().await
+}
+
+#[tauri::command]
+async fn list_threads(core: State<'_, Core>) -> Result<Vec<Thread>> {
+    core.list_threads().await
+}
+
+#[tauri::command]
+async fn get_events(
+    core: State<'_, Core>,
+    thread_id: String,
+    after: u64,
+) -> Result<Vec<ThreadEvent>> {
+    core.get_events(&thread_id, after).await
+}
+
+#[tauri::command]
+async fn send_message(
+    core: State<'_, Core>,
+    thread_id: Option<String>,
+    text: String,
+    model: Option<String>,
+) -> Result<Sent> {
+    core.send_message(thread_id, &text, model).await
+}
+
+#[tauri::command]
+async fn stop(core: State<'_, Core>, thread_id: String) -> Result<bool> {
+    core.stop(&thread_id).await
+}
+
+#[tauri::command]
+async fn resolve_approval(
+    core: State<'_, Core>,
+    thread_id: String,
+    call_id: String,
+    decision: Decision,
+) -> Result<Decision> {
+    core.resolve_approval(&thread_id, &call_id, decision).await
+}
+
+#[tauri::command]
+async fn list_models(core: State<'_, Core>) -> Result<ModelList> {
+    core.list_models().await
+}
+
+#[tauri::command]
+async fn get_settings(core: State<'_, Core>) -> Result<SettingsView> {
+    core.get_settings().await
+}
+
+#[tauri::command]
+async fn set_default_model(core: State<'_, Core>, model: String) -> Result<SettingsView> {
+    core.set_default_model(&model).await
+}
+
+/// Stream a thread to the calling window through `on_event` (replaces that window's
+/// previous follow).
+#[tauri::command]
+async fn follow(
+    window: tauri::Window,
+    core: State<'_, Core>,
+    thread_id: String,
+    after: u64,
+    on_event: Channel<StreamItem>,
+) -> Result<()> {
+    core.follow(window.label(), &thread_id, after, move |item| {
+        on_event.send(item).is_ok()
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn unfollow(window: tauri::Window, core: State<'_, Core>) -> Result<()> {
+    core.unfollow(window.label());
+    Ok(())
+}
+
+#[tauri::command]
+fn get_shortcut(s: State<'_, Shortcuts>) -> ShortcutStatus {
+    s.0.lock().expect("shortcuts").clone()
+}
+
+/// Change the quick ask shortcut; it is saved only when it could be registered.
+#[tauri::command]
+fn set_shortcut(app: AppHandle, core: State<'_, Core>, shortcut: String) -> Result<ShortcutStatus> {
+    let new = Shortcut::from_str(shortcut.trim()).map_err(|e| {
+        CmdError::new(
+            "invalid_request",
+            format!("invalid shortcut `{shortcut}`: {e}"),
+        )
+    })?;
+    let gs = app.global_shortcut();
+    let state = app.state::<Shortcuts>();
+    let mut cur = state.0.lock().expect("shortcuts");
+    if cur.registered
+        && let Ok(old) = Shortcut::from_str(&cur.shortcut)
+    {
+        let _ = gs.unregister(old);
+    }
+    match gs.register(new) {
+        Ok(()) => {
+            *cur = ShortcutStatus {
+                shortcut: shortcut.trim().to_string(),
+                registered: true,
+                error: None,
+            };
+            let mut ds = core.desktop_settings();
+            ds.quick_shortcut = Some(cur.shortcut.clone());
+            core.save_desktop_settings(&ds)?;
+        }
+        Err(e) => {
+            // keep the old one working if possible
+            if let Ok(old) = Shortcut::from_str(&cur.shortcut) {
+                cur.registered = gs.register(old).is_ok();
+            }
+            cur.error = Some(format!("cannot register {}: {e}", shortcut.trim()));
+        }
+    }
+    Ok(cur.clone())
+}
+
+#[tauri::command]
+fn hide_quick(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(QUICK) {
+        let _ = w.hide();
+    }
+}
+
+/// Show the main window with `thread_id` open (from the quick ask window).
+#[tauri::command]
+fn open_in_main(app: AppHandle, thread_id: String) {
+    hide_quick(app.clone());
+    show_main(&app);
+    let _ = app.emit_to(MAIN, OPEN_THREAD, thread_id);
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(MAIN) {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_quick(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(QUICK) {
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+        } else {
+            let _ = w.center();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        return;
+    }
+    let r = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::App("quick.html".into()))
+        .title("Little Helper")
+        .inner_size(560.0, 360.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .center()
+        .focused(true)
+        .build();
+    match r {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => eprintln!("lh-desktop: cannot open the quick ask window: {e}"),
+    }
+}
+
+fn register_shortcut(app: &AppHandle, shortcut: &str) -> ShortcutStatus {
+    let status = |registered, error| ShortcutStatus {
+        shortcut: shortcut.to_string(),
+        registered,
+        error,
+    };
+    match Shortcut::from_str(shortcut) {
+        Err(e) => status(false, Some(format!("invalid shortcut `{shortcut}`: {e}"))),
+        Ok(sc) => match app.global_shortcut().register(sc) {
+            Ok(()) => status(true, None),
+            Err(e) => status(false, Some(format!("cannot register {shortcut}: {e}"))),
+        },
+    }
+}
+
+/// Run the app (blocks until it quits).
+pub fn run() {
+    tauri::Builder::default()
+        // first: a second launch focuses the running app and exits before registering anything
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            show_main(app);
+        }))
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_denylist(&[QUICK])
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _sc, ev| {
+                    if ev.state() == ShortcutState::Pressed {
+                        toggle_quick(app);
+                    }
+                })
+                .build(),
+        )
+        .manage(Core::system())
+        .manage(Shortcuts(Mutex::new(ShortcutStatus::default())))
+        .setup(|app| {
+            let shortcut = app.state::<Core>().shortcut();
+            let status = register_shortcut(app.handle(), &shortcut);
+            if let Some(e) = &status.error {
+                eprintln!("lh-desktop: {e}");
+            }
+            *app.state::<Shortcuts>().0.lock().expect("shortcuts") = status;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // closing the main window hides it: the app keeps the quick ask shortcut alive
+            if window.label() == MAIN
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            health,
+            install_service,
+            list_threads,
+            get_events,
+            send_message,
+            stop,
+            resolve_approval,
+            list_models,
+            get_settings,
+            set_default_model,
+            follow,
+            unfollow,
+            get_shortcut,
+            set_shortcut,
+            hide_quick,
+            open_in_main,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building the app")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app);
+            }
+            let _ = (app, event);
+        });
+}

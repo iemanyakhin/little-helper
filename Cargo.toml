@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri"]
+# The desktop app (Tauri, WebKit) is built on demand: `cargo build -p lh-desktop`.
+default-members = ["crates/*"]
 
 [workspace.package]
 version = "0.0.1"

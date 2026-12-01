@@ -1,0 +1,356 @@
+//! What the app commands do, without Tauri types, so tests drive it against an in-process
+//! `lhd` (design §2, §9). The API token stays in here: no result or stream item carries it.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::StreamExt;
+use lh_client::service::{self, Ctx};
+use lh_client::{Daemon, StreamItem};
+use lh_proto::{Decision, ModelList, SettingsView, Thread, ThreadEvent};
+use serde::{Deserialize, Serialize};
+
+/// Default global shortcut of the quick ask window.
+pub const DEFAULT_SHORTCUT: &str = "Alt+Shift+Space";
+/// Desktop-only settings file in the config directory.
+pub const DESKTOP_FILE: &str = "desktop.json";
+/// How long `install_service` waits for the started daemon to answer.
+pub const START_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Error returned to the webview: `not_running`, an API error code, or `failed`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CmdError {
+    pub code: String,
+    pub message: String,
+}
+
+impl CmdError {
+    pub fn new(code: &str, message: impl Into<String>) -> CmdError {
+        CmdError {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl From<lh_client::Error> for CmdError {
+    fn from(e: lh_client::Error) -> Self {
+        match e {
+            lh_client::Error::NotRunning => {
+                CmdError::new("not_running", "the daemon is not running")
+            }
+            lh_client::Error::Api(a) => CmdError::new(&a.error.code, a.error.message),
+            lh_client::Error::Other(m) => CmdError::new("failed", m),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, CmdError>;
+
+/// `health` result: which screen the app shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DaemonStatus {
+    pub running: bool,
+    pub address: String,
+    pub version: Option<String>,
+    pub error: Option<String>,
+}
+
+/// `send_message` result.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sent {
+    pub thread: Thread,
+    /// Seq of the user message; follow the thread after `seq - 1` to see it.
+    pub seq: u64,
+}
+
+/// `<config>/desktop.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DesktopSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_shortcut: Option<String>,
+}
+
+/// Builds the service context (the real OS manager in the app, a fake in tests).
+pub type ServiceFactory = Arc<dyn Fn() -> Ctx + Send + Sync>;
+
+pub struct Core {
+    base: String,
+    data_dir: PathBuf,
+    config_dir: PathBuf,
+    token_env: Option<String>,
+    service: ServiceFactory,
+    lhd_candidates: Vec<PathBuf>,
+    follows: Mutex<HashMap<String, tokio::task::AbortHandle>>,
+}
+
+impl Core {
+    pub fn new(
+        base: &str,
+        paths: &lh_platform::paths::Paths,
+        token_env: Option<String>,
+        service: ServiceFactory,
+        lhd_candidates: Vec<PathBuf>,
+    ) -> Core {
+        Core {
+            base: base.trim_end_matches('/').to_string(),
+            data_dir: paths.data.clone(),
+            config_dir: paths.config.clone(),
+            token_env,
+            service,
+            lhd_candidates,
+            follows: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The app in this process: `LH_DAEMON` or the default address, the current data
+    /// directory, the OS service manager, and `lhd` next to the app executable.
+    pub fn system() -> Core {
+        let base = std::env::var("LH_DAEMON")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("http://{}", lh_proto::DEFAULT_LISTEN));
+        Core::new(
+            &base,
+            &lh_platform::paths::current(),
+            std::env::var(lh_proto::API_TOKEN_ENV).ok(),
+            Arc::new(Ctx::system),
+            lhd_candidates(std::env::current_exe().ok()),
+        )
+    }
+
+    /// A client with the current token (re-read every time: the service creates it on its
+    /// first start, possibly after the app started).
+    fn daemon(&self) -> Daemon {
+        Daemon::new(
+            &self.base,
+            lh_client::token_from(self.token_env.clone(), &self.data_dir),
+        )
+    }
+
+    pub async fn health(&self) -> DaemonStatus {
+        match self.daemon().health().await {
+            Ok(h) => DaemonStatus {
+                running: true,
+                address: self.base.clone(),
+                version: Some(h.version),
+                error: None,
+            },
+            Err(e) => DaemonStatus {
+                running: false,
+                address: self.base.clone(),
+                version: None,
+                error: Some(e.to_string()),
+            },
+        }
+    }
+
+    /// Install and start the background service (as `lh service install`), then wait until
+    /// the daemon answers.
+    pub async fn install_service(&self) -> Result<DaemonStatus> {
+        let lhd = service::first_executable(&self.lhd_candidates)
+            .map_err(|e| CmdError::new("lhd_not_found", e.to_string()))?;
+        let factory = self.service.clone();
+        tokio::task::spawn_blocking(move || service::install(&factory(), &lhd))
+            .await
+            .map_err(|e| CmdError::new("failed", e.to_string()))?
+            .map_err(|e| CmdError::new("install_failed", format!("{e:#}")))?;
+        let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+        loop {
+            let s = self.health().await;
+            if s.running {
+                return Ok(s);
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err(CmdError::new(
+                    "start_timeout",
+                    format!(
+                        "the service was installed but the daemon did not answer at {} within {} s",
+                        self.base,
+                        START_TIMEOUT.as_secs()
+                    ),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    pub async fn list_threads(&self) -> Result<Vec<Thread>> {
+        Ok(self.daemon().threads().await?)
+    }
+
+    pub async fn get_events(&self, thread_id: &str, after: u64) -> Result<Vec<ThreadEvent>> {
+        Ok(self.daemon().events(thread_id, after).await?)
+    }
+
+    /// Send `text`; without `thread_id` a new thread titled after the text is created first.
+    pub async fn send_message(
+        &self,
+        thread_id: Option<String>,
+        text: &str,
+        model: Option<String>,
+    ) -> Result<Sent> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CmdError::new("invalid_request", "empty message"));
+        }
+        let d = self.daemon();
+        let thread = match thread_id {
+            Some(id) => d.thread(&id).await?,
+            None => d.create_thread(Some(title_of(text))).await?,
+        };
+        let model = model.filter(|m| !m.trim().is_empty());
+        let posted = d.post_message(&thread.id, text, model).await?;
+        Ok(Sent {
+            thread,
+            seq: posted.seq,
+        })
+    }
+
+    pub async fn stop(&self, thread_id: &str) -> Result<bool> {
+        Ok(self.daemon().stop(thread_id).await?.stopped)
+    }
+
+    pub async fn resolve_approval(
+        &self,
+        thread_id: &str,
+        call_id: &str,
+        decision: Decision,
+    ) -> Result<Decision> {
+        Ok(self
+            .daemon()
+            .approve(thread_id, call_id, decision)
+            .await?
+            .decision)
+    }
+
+    pub async fn list_models(&self) -> Result<ModelList> {
+        Ok(self.daemon().models().await?)
+    }
+
+    pub async fn get_settings(&self) -> Result<SettingsView> {
+        Ok(self.daemon().settings().await?)
+    }
+
+    pub async fn set_default_model(&self, model: &str) -> Result<SettingsView> {
+        Ok(self.daemon().set_default_model(model).await?)
+    }
+
+    /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false
+    /// or the follow under the same `key` (a window) is replaced or stopped.
+    pub fn follow(
+        &self,
+        key: &str,
+        thread_id: &str,
+        after: u64,
+        sink: impl Fn(StreamItem) -> bool + Send + 'static,
+    ) {
+        let mut stream = self.daemon().follow(thread_id, after);
+        let task = tokio::spawn(async move {
+            while let Some(item) = stream.next().await {
+                if !sink(item) {
+                    return;
+                }
+            }
+        });
+        if let Some(old) = self
+            .follows
+            .lock()
+            .expect("follows")
+            .insert(key.to_string(), task.abort_handle())
+        {
+            old.abort();
+        }
+    }
+
+    pub fn unfollow(&self, key: &str) {
+        if let Some(h) = self.follows.lock().expect("follows").remove(key) {
+            h.abort();
+        }
+    }
+
+    pub fn desktop_settings(&self) -> DesktopSettings {
+        std::fs::read_to_string(self.config_dir.join(DESKTOP_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_desktop_settings(&self, s: &DesktopSettings) -> Result<()> {
+        let path = self.config_dir.join(DESKTOP_FILE);
+        std::fs::create_dir_all(&self.config_dir)
+            .and_then(|()| {
+                lh_platform::fs::write_private(
+                    &path,
+                    serde_json::to_string_pretty(s).expect("json").as_bytes(),
+                )
+            })
+            .map_err(|e| CmdError::new("failed", format!("cannot write {}: {e}", path.display())))
+    }
+
+    /// The configured quick ask shortcut.
+    pub fn shortcut(&self) -> String {
+        self.desktop_settings()
+            .quick_shortcut
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string())
+    }
+}
+
+/// Where the app looks for `lhd` (design §4): next to the app executable (also where a bundled
+/// sidecar lands), then `target/debug/lhd` of this checkout in debug builds.
+pub fn lhd_candidates(exe: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(exe) = exe {
+        let exe = exe.canonicalize().unwrap_or(exe);
+        if let Some(dir) = exe.parent() {
+            v.push(dir.join(exe_name("lhd")));
+        }
+    }
+    if cfg!(debug_assertions) {
+        v.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../target/debug")
+                .join(exe_name("lhd")),
+        );
+    }
+    v
+}
+
+fn exe_name(n: &str) -> String {
+    format!("{n}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Thread title from the first message: its first line, at most 60 characters.
+pub fn title_of(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("").trim();
+    if line.chars().count() > 60 {
+        let cut: String = line.chars().take(59).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles() {
+        assert_eq!(title_of("Привет\nвторая строка"), "Привет");
+        let long = "а".repeat(100);
+        assert_eq!(title_of(&long).chars().count(), 60);
+    }
+
+    #[test]
+    fn candidates_start_next_to_the_app() {
+        let c = lhd_candidates(Some(PathBuf::from("/nonexistent/App/lh-desktop")));
+        assert_eq!(
+            c[0],
+            PathBuf::from("/nonexistent/App").join(exe_name("lhd"))
+        );
+    }
+}

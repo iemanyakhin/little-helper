@@ -31,8 +31,36 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # the desktop app (Tauri, WebKit) has its own job below
+      - run: cargo clippy --workspace --exclude lh-desktop --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude lh-desktop
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop
+      - name: Linux system deps (WebKitGTK 4.1 for Tauri 2, D-Bus for keyring and single-instance)
+        if: runner.os == 'Linux'
+        run: >
+          sudo apt-get update && sudo apt-get install -y pkg-config libdbus-1-dev
+          libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test apps/desktop/ui/tests/*.test.js
+      - run: cargo build -p lh-desktop
+      - run: cargo clippy -p lh-desktop --all-targets -- -D warnings
+      - run: cargo test -p lh-desktop
 
   openspec:
     runs-on: ubuntu-latest

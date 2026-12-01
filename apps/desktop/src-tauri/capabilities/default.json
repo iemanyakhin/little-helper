@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main and quick ask windows: core IPC and the app's own commands only (no shell, fs or http plugins)",
+  "windows": ["main", "quick"],
+  "permissions": [
+    "core:default",
+    "allow-health",
+    "allow-install-service",
+    "allow-list-threads",
+    "allow-get-events",
+    "allow-send-message",
+    "allow-stop",
+    "allow-resolve-approval",
+    "allow-list-models",
+    "allow-get-settings",
+    "allow-set-default-model",
+    "allow-follow",
+    "allow-unfollow",
+    "allow-get-shortcut",
+    "allow-set-shortcut",
+    "allow-hide-quick",
+    "allow-open-in-main"
+  ]
+}

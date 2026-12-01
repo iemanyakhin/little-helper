@@ -5,6 +5,9 @@
 //! - `write:<text>`: asks for `note_write {"text": <text>}` (risk `write`, needs approval),
 //!   then answers `written` after the result;
 //! - anything else: streams `echo: <text>` in two deltas.
+//!
+//! Every event comes 30 ms after the previous one, so a client that follows the thread right
+//! after posting sees the deltas.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -95,7 +98,13 @@ impl crate::ModelClient for EchoModel {
                 Event::Done(StopReason::EndTurn),
             ]
         };
-        futures::stream::iter(events).boxed()
+        // like a real model: the answer starts a moment after the request
+        futures::stream::iter(events)
+            .then(|e| async move {
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                e
+            })
+            .boxed()
     }
 
     fn has_provider(&self, provider: &str) -> bool {
