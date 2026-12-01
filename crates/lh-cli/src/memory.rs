@@ -127,13 +127,36 @@ pub async fn show(base: &str, id: &str, json: bool) -> ExitCode {
         if !f.entities.is_empty() {
             println!("about: {}", f.entities.join(", "));
         }
-        println!("valid from {}; recorded {}", f.valid_from, f.recorded_at);
-        if h.facts.len() > 1 {
-            println!("history (oldest first):");
-            for v in &h.facts {
-                let to = v.valid_to.as_deref().unwrap_or("now");
-                println!("  {} – {}  {}  ({})", v.valid_from, to, v.text, v.id);
+        let mut flags = Vec::new();
+        if f.pinned {
+            flags.push("pinned");
+        }
+        if f.private {
+            flags.push("private");
+        }
+        println!(
+            "flags: {}",
+            if flags.is_empty() {
+                "none".to_string()
+            } else {
+                flags.join(", ")
             }
+        );
+        match &f.valid_to {
+            None => println!(
+                "valid from {} (current); recorded {}",
+                f.valid_from, f.recorded_at
+            ),
+            Some(to) => println!(
+                "valid from {} to {} (no longer current); recorded {}",
+                f.valid_from, to, f.recorded_at
+            ),
+        }
+        println!("history (oldest first):");
+        for v in &h.facts {
+            let to = v.valid_to.as_deref().unwrap_or("now");
+            let mark = if v.id == f.id { "*" } else { " " };
+            println!("{mark} {} – {}  {}  ({})", v.valid_from, to, v.text, v.id);
         }
         Ok(())
     }

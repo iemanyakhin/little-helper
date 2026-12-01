@@ -246,7 +246,10 @@ async fn token_not_exposed() {
     push(serde_json::to_string(&c.list_models().await.unwrap()).unwrap());
     push(serde_json::to_string(&c.get_settings().await.unwrap()).unwrap());
     push(serde_json::to_string(&c.set_default_model("fake/echo").await.unwrap()).unwrap());
+    push(serde_json::to_string(&c.memory_list().await.unwrap()).unwrap());
+    push(serde_json::to_string(&c.memory_candidates().await.unwrap()).unwrap());
     // errors too
+    push(serde_json::to_string(&c.memory_get("nope").await.unwrap_err()).unwrap());
     push(serde_json::to_string(&c.get_events("nope", 0).await.unwrap_err()).unwrap());
     push(serde_json::to_string(&c.set_default_model("nope/x").await.unwrap_err()).unwrap());
     push(
@@ -326,7 +329,8 @@ async fn streamed_answer() {
     let sent = e.core.send_message(None, "Привет", None).await.unwrap();
     assert_eq!(sent.thread.title.as_deref(), Some("Привет"));
     let sink = Sink::default();
-    sink.attach(&e.core, "main", &sent.thread.id, sent.seq - 1).await;
+    sink.attach(&e.core, "main", &sent.thread.id, sent.seq - 1)
+        .await;
     sink.wait(is_end).await;
     let items = sink.items();
     let first_delta = items
@@ -568,7 +572,10 @@ async fn edit_from_the_screen_commands() {
             .code,
         "invalid_request"
     );
-    assert_eq!(c.memory_get("../x").await.unwrap_err().code, "invalid_request");
+    assert_eq!(
+        c.memory_get("../x").await.unwrap_err().code,
+        "invalid_request"
+    );
     c.memory_forget(&new.id).await.unwrap();
     assert!(c.memory_list().await.unwrap().is_empty());
     c.memory_erase(&new.id).await.unwrap();
@@ -611,7 +618,10 @@ async fn accept_a_replacement_commands() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].id, f.id);
     let h = e.core.memory_get(&f.id).await.unwrap().history;
-    assert!(h.iter().any(|v| v.id == moscow.id && v.valid_to.is_some()), "{h:#?}");
+    assert!(
+        h.iter().any(|v| v.id == moscow.id && v.valid_to.is_some()),
+        "{h:#?}"
+    );
     assert!(e.core.memory_candidates().await.unwrap().is_empty());
     // reject
     chat(&e, "remember:Любит чай").await;

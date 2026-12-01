@@ -168,6 +168,53 @@ fn cli_edit_show_forget_pin_private() {
         .stderr(contains("invalid_request"));
 }
 
+/// cli-memory "History printed": after one edit, `lh memory show <new id>` prints both versions
+/// with their validity periods, plus kind, flags, validity and source.
+#[test]
+fn history_printed() {
+    let env = Env::start(vec![], "");
+    env.lh()
+        .args(["memory", "add", "Живу в Москве", "--pin"])
+        .assert()
+        .success();
+    let old = env.list(&[]).facts[0].clone();
+    env.lh()
+        .args(["memory", "edit", &old.id, "Живу в Казани"])
+        .assert()
+        .success();
+    let hist = env.list(&["--history"]).facts;
+    let new = hist.iter().find(|f| f.valid_to.is_none()).unwrap().clone();
+    let old = hist.iter().find(|f| f.id == old.id).unwrap().clone();
+    let old_to = old.valid_to.clone().expect("the old version is closed");
+    let out = env
+        .lh()
+        .args(["memory", "show", &new.id])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("Живу в Казани"), "{out}");
+    assert!(out.contains("kind: fact"), "{out}");
+    assert!(out.contains("flags: pinned"), "{out}");
+    assert!(out.contains("source: manual"), "{out}");
+    assert!(
+        out.contains(&format!("{} – {}  Живу в Москве", old.valid_from, old_to)),
+        "old version with its period: {out}"
+    );
+    assert!(
+        out.contains(&format!("{} – now  Живу в Казани", new.valid_from)),
+        "new version with its period: {out}"
+    );
+    // the old id shows the same history, marked as no longer current
+    env.lh()
+        .args(["memory", "show", &old.id])
+        .assert()
+        .success()
+        .stdout(contains("no longer current").and(contains("Живу в Казани")));
+}
+
 #[test]
 fn cli_erase_asks_for_confirmation() {
     let env = Env::start(vec![], "");

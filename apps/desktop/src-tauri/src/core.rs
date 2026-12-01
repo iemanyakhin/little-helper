@@ -100,7 +100,10 @@ fn path_segment(id: &str) -> Result<&str> {
     {
         Ok(id)
     } else {
-        Err(CmdError::new("invalid_request", format!("invalid id `{id}`")))
+        Err(CmdError::new(
+            "invalid_request",
+            format!("invalid id `{id}`"),
+        ))
     }
 }
 
@@ -336,11 +339,8 @@ impl Core {
         }
         if let Some(pinned) = u.pinned {
             fact = Some(
-                d.post(
-                    &format!("/v1/memory/facts/{id}/pin"),
-                    &SetPinned { pinned },
-                )
-                .await?,
+                d.post(&format!("/v1/memory/facts/{id}/pin"), &SetPinned { pinned })
+                    .await?,
             );
         }
         if let Some(private) = u.private {
