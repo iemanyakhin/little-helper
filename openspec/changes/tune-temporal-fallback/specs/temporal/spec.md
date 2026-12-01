@@ -17,3 +17,10 @@ When known facts go into a model fallback request, the dates in them SHALL be re
 #### Scenario: Pipeline-only request count
 - **WHEN** `lh eval temporal -m <model> --pipeline-only` runs on the set with 12 cases the rules do not cover
 - **THEN** it makes 12 model requests and prints no model-only table
+
+### Requirement: Fallback keeps local conversations local
+A model fallback started by a tool call in a turn that runs on a local model SHALL NOT be sent to a model that is not local: the tool SHALL return an error asking for `expr` instead, so text of a local conversation (which may hold private facts) never reaches a cloud model.
+
+#### Scenario: Local turn with a cloud default model
+- **WHEN** a turn on a local model calls `time_resolve` with a phrase the rules do not cover and the default model is a cloud model
+- **THEN** no extraction request is made and the tool result is an error that asks for `expr`

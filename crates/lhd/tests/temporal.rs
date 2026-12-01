@@ -171,6 +171,35 @@ async fn model_fallback() {
     h.wait_until(&t.id, is_end).await;
 }
 
+/// tune-temporal-fallback "Local turn with a cloud default model": the phrase of a local
+/// conversation is not sent to the (cloud) default model.
+#[tokio::test]
+async fn local_turn_with_a_cloud_default_model() {
+    let h = daemon().await;
+    let t = h.create().await;
+    h.say(&t.id, "напомни через неделю после релиза", Some("local/m"))
+        .await;
+    h.calls.next().await.call_tools(&[(
+        "c1",
+        "time_resolve",
+        json!({"text": "через неделю после релиза"}),
+    )]);
+    let c2 = h.calls.next().await;
+    assert!(
+        c2.req.response_schema.is_none(),
+        "an extraction request was sent to the cloud default model"
+    );
+    assert_eq!(c2.req.model, "local/m");
+    let (content, err) = c2.result("c1");
+    assert!(err, "{content}");
+    assert!(
+        content.contains("local model") && content.contains("expr"),
+        "{content}"
+    );
+    c2.answer(&["ок"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
 /// add-model-reasoning-control: thinking models (Ollama qwen3*) answer the fallback directly.
 #[tokio::test]
 async fn fallback_request_disables_reasoning() {
