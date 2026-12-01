@@ -26,11 +26,13 @@
       </div>
       <ul id="thread-list" class="thread-list"></ul>
       <div class="sidebar-foot">
+        <button id="open-memory" class="nav"><span id="open-memory-label"></span>
+          <span id="memory-badge" class="badge" hidden></span></button>
         <button id="open-settings" class="link"></button>
       </div>
     </aside>
 
-    <main class="chat">
+    <main id="chat" class="chat">
       <div id="banner" class="banner" hidden></div>
       <div id="transcript" class="transcript"></div>
       <form id="composer" class="composer">
@@ -44,6 +46,21 @@
           <button type="submit" id="send" class="primary"></button>
         </div>
       </form>
+    </main>
+
+    <main id="memory-view" class="memory" hidden>
+      <div id="memory-banner" class="banner" hidden></div>
+      <div class="memory-head row">
+        <h2 id="memory-title"></h2>
+        <span class="spacer"></span>
+        <input id="memory-search" type="search" autocomplete="off">
+        <select id="memory-kind"></select>
+      </div>
+      <section id="memory-review" class="memory-review" hidden>
+        <h3 id="memory-review-title"></h3>
+        <ul id="candidate-list" class="fact-list"></ul>
+      </section>
+      <ul id="fact-list" class="fact-list"></ul>
     </main>
   </section>
 
@@ -74,6 +91,18 @@
       <div class="row end">
         <button type="button" id="choose-model-close"></button>
         <button type="submit" id="choose-model-save" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="erase-confirm">
+    <form method="dialog" class="settings">
+      <h2 id="erase-title"></h2>
+      <p id="erase-text" class="muted"></p>
+      <blockquote id="erase-fact"></blockquote>
+      <div class="row end">
+        <button type="button" id="erase-cancel"></button>
+        <button type="button" id="erase-ok" class="danger"></button>
       </div>
     </form>
   </dialog>

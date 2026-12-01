@@ -11,6 +11,9 @@ import {
   defaultModelChoice,
   truncate,
 } from "./format.js";
+import { startThread } from "./quickask.js";
+import { resolveFacts, usedFactsLabel, rememberCard } from "./memory.js";
+import { mountMemory } from "./memoryview.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -24,6 +27,16 @@ let view = stream.initial(null);
 let models = null;
 let settings = { default_model: null };
 let banner = null; // {text, warn}
+/** Seq to scroll to after a thread opens from a fact's source link. */
+let focusSeq = null;
+/** "Использованы факты": turns whose list is expanded, and resolved facts by id. */
+const usedOpen = new Set();
+const factCache = new Map();
+
+/** Pending candidates poll (design §2). */
+const BADGE_POLL_MS = 30_000;
+/** Extraction runs after a turn finishes; look again a moment later. */
+const BADGE_AFTER_TURN_MS = [500, 4_000];
 
 // ---- static strings ----
 $("service-title").textContent = S.serviceTitle;
@@ -32,6 +45,7 @@ $("service-start").textContent = S.serviceStart;
 $("service-retry").textContent = S.retry;
 $("new-thread").textContent = S.newThread;
 $("open-settings").textContent = S.settings;
+$("open-memory-label").textContent = S.memory;
 $("input").placeholder = S.composerPlaceholder;
 $("send").textContent = S.send;
 $("stop").textContent = S.stop;
@@ -80,6 +94,7 @@ async function showMain() {
   $("main").hidden = false;
   await Promise.all([loadModels(), loadThreads()]);
   render();
+  memory.refreshCount();
   $("input").focus();
   if (models && !settings.default_model) showModelChoice();
 }
@@ -200,7 +215,9 @@ async function loadThreads() {
   }
 }
 
-async function openThread(id) {
+async function openThread(id, seq = null) {
+  showChat();
+  focusSeq = seq;
   setBanner(null);
   await unfollow();
   let events;
@@ -216,6 +233,7 @@ async function openThread(id) {
 }
 
 $("new-thread").onclick = async () => {
+  showChat();
   await unfollow();
   view = stream.initial(null);
   setBanner(null);
@@ -233,7 +251,10 @@ function onItem(item) {
   }
   if (item.reconnecting) banner = { text: S.reconnecting, warn: true };
   else if (banner?.warn && item.event) banner = null;
-  if (wasRunning && !stream.running(view)) loadThreads();
+  if (wasRunning && !stream.running(view)) {
+    loadThreads();
+    for (const ms of BADGE_AFTER_TURN_MS) setTimeout(() => memory.refreshCount(), ms);
+  }
   scheduleRender();
 }
 
@@ -245,14 +266,18 @@ $("composer").onsubmit = async (e) => {
   const model = $("model").value || null;
   $("send").disabled = true;
   try {
-    const sent = await invoke("send_message", { threadId: view.threadId, text, model });
+    if (view.threadId) {
+      await invoke("send_message", { threadId: view.threadId, text, model });
+    } else {
+      // create → follow → send: the first answer streams from its first delta (1.6)
+      await startThread(text, model, invoke, async (id) => {
+        await unfollow();
+        view = stream.initial(id);
+        await follow(id, 0, onItem);
+      });
+    }
     $("input").value = "";
     setBanner(null);
-    if (view.threadId !== sent.thread.id) {
-      await unfollow();
-      view = stream.initial(sent.thread.id);
-      await follow(sent.thread.id, 0, onItem);
-    }
     await loadThreads();
   } catch (err) {
     handleError(err);
@@ -326,17 +351,29 @@ function render() {
   if (atBottom) box.scrollTop = box.scrollHeight;
   const running = stream.running(view);
   $("stop").hidden = !running;
+  if (focusSeq !== null && view.entries.length) {
+    const nodes = [...box.querySelectorAll("[data-seq]")];
+    const target =
+      nodes.filter((n) => Number(n.dataset.seq) <= focusSeq).at(-1) ?? nodes[0];
+    if (target) {
+      target.classList.add("highlight");
+      target.scrollIntoView({ block: "center" });
+    }
+    focusSeq = null;
+  }
 }
 
 function entryNode(e) {
   switch (e.kind) {
     case "user":
-      return el("div", "msg user", e.text);
+      return withSeq(el("div", "msg user", e.text), e.seq);
     case "assistant": {
       const d = el("div", "msg assistant" + (e.streaming ? " streaming" : ""), e.text);
       if (e.stopped) d.append(el("span", "note", S.stopped));
       else if (e.partial) d.append(el("span", "note", S.partial));
-      return d;
+      const ids = stream.usedFacts(view, e);
+      if (ids.length) d.append(usedFactsNode(e.turnId, ids));
+      return withSeq(d, e.seq);
     }
     case "tool": {
       const d = el("details", "tool" + (e.status === "error" ? " error" : ""));
@@ -356,12 +393,59 @@ function entryNode(e) {
   }
 }
 
+function withSeq(node, seq) {
+  if (typeof seq === "number") node.dataset.seq = String(seq);
+  return node;
+}
+
+/** Collapsed "Использованы факты (N)"; expanding resolves the texts (design §3). */
+function usedFactsNode(turnId, ids) {
+  const d = el("details", "used-facts");
+  d.open = usedOpen.has(turnId);
+  d.append(el("summary", "", usedFactsLabel(ids, S)));
+  d.ontoggle = async () => {
+    if (!d.open) return usedOpen.delete(turnId);
+    usedOpen.add(turnId);
+    const missing = ids.filter((id) => !factCache.has(id));
+    if (missing.length) {
+      for (const f of await resolveFacts(missing, invoke)) factCache.set(f.id, f);
+      render();
+    }
+  };
+  if (d.open) {
+    const ul = el("ul");
+    for (const id of ids) {
+      const f = factCache.get(id);
+      const li = el("li");
+      if (!f) li.textContent = "…";
+      else if (f.missing) li.append(el("span", "muted", S.factMissing));
+      else {
+        const b = el("button", "link", f.text);
+        b.type = "button";
+        b.onclick = () => showMemory(id);
+        li.append(b);
+        if (!f.current) li.append(el("span", "muted", ` (${S.factPast})`));
+      }
+      ul.append(li);
+    }
+    d.append(ul);
+  }
+  return d;
+}
+
 function approvalCard(e) {
   const pendingCard = e.status === "pending";
   const d = el("div", "card" + (pendingCard ? "" : " resolved"));
-  d.append(el("h3", "", `${S.approvalTitle}: ${e.tool} (${S.risk[e.risk] ?? e.risk})`));
-  const details = e.details ?? JSON.stringify(e.args, null, 2);
-  if (details) d.append(el("pre", "", details));
+  if (e.tool === "memory_remember") {
+    const r = rememberCard(e.args, S);
+    d.append(el("h3", "", `${S.approvalTitle}: ${S.rememberTitle}`));
+    d.append(el("blockquote", "", r.text));
+    d.append(el("div", "muted", r.kind));
+  } else {
+    d.append(el("h3", "", `${S.approvalTitle}: ${e.tool} (${S.risk[e.risk] ?? e.risk})`));
+    const details = e.details ?? JSON.stringify(e.args, null, 2);
+    if (details) d.append(el("pre", "", details));
+  }
   if (pendingCard) {
     const row = el("div", "row");
     const b = (label, decision, cls) => {
@@ -379,6 +463,34 @@ function approvalCard(e) {
   }
   return d;
 }
+
+// ---- memory screen (add-memory-ui) ----
+const memory = mountMemory({
+  openThread: (id, seq) => openThread(id, seq).catch(fail),
+  onCount: (n) => {
+    const b = $("memory-badge");
+    b.hidden = !n;
+    b.textContent = String(n);
+  },
+});
+
+function showChat() {
+  $("memory-view").hidden = true;
+  $("chat").hidden = false;
+  $("open-memory").classList.remove("active");
+}
+
+async function showMemory(factId = null) {
+  $("chat").hidden = true;
+  $("memory-view").hidden = false;
+  $("open-memory").classList.add("active");
+  await memory.show(factId);
+}
+
+$("open-memory").onclick = () => showMemory().catch(fail);
+setInterval(() => {
+  if (!$("main").hidden) memory.refreshCount();
+}, BADGE_POLL_MS);
 
 listen("open-thread", (id) => openThread(id).catch(fail));
 listen("choose-model", () => {

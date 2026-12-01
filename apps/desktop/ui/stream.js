@@ -18,6 +18,8 @@ export function initial(threadId = null) {
     /** "ok" | "reconnecting" */
     connection: "ok",
     connectionError: null,
+    /** Memory facts used per turn (`memory_context`): turn id → fact ids, first use first. */
+    memory: {},
   };
 }
 
@@ -66,6 +68,11 @@ export function applyEvent(state, ev) {
       break;
     case "steer_applied":
       break;
+    case "memory_context": {
+      const ids = (state.memory[t] ??= []);
+      for (const id of ev.fact_ids ?? []) if (!ids.includes(id)) ids.push(id);
+      break;
+    }
     case "assistant_message": {
       const d = draft(state, t);
       if (d) {
@@ -201,6 +208,18 @@ export function fromEvents(threadId, events) {
   const s = initial(threadId);
   for (const e of events) applyEvent(s, e);
   return s;
+}
+
+/**
+ * Ids of the memory facts used by the turn of `entry` when it is that turn's last answer
+ * (the "Использованы факты (N)" line goes under it); otherwise an empty list.
+ */
+export function usedFacts(state, entry) {
+  if (entry?.kind !== "assistant") return [];
+  const ids = state.memory[entry.turnId];
+  if (!ids?.length) return [];
+  const last = findLast(state.entries, (e) => e.kind === "assistant" && e.turnId === entry.turnId);
+  return last === entry ? ids : [];
 }
 
 /** Whether a turn is running (Stop is offered). */

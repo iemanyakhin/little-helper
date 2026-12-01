@@ -34,21 +34,22 @@ q.addEventListener("keydown", async (e) => {
     q.disabled = true;
     try {
       // a new thread with the default model; without one nothing is sent
-      const r = await quickSend(text, invoke);
+      // create → follow → send: the answer streams from its first delta (add-memory-ui 1.6)
+      const r = await quickSend(text, invoke, async (threadId) => {
+        await unfollow();
+        view = stream.initial(threadId);
+        open.hidden = false;
+        render();
+        await follow(threadId, 0, (item) => {
+          stream.apply(view, item);
+          render();
+        });
+      });
       choose.hidden = !r.needsModel;
       if (r.needsModel) {
         status.textContent = S.chooseModelTitle;
         return;
       }
-      const { sent } = r;
-      await unfollow();
-      view = stream.initial(sent.thread.id);
-      open.hidden = false;
-      render();
-      await follow(sent.thread.id, 0, (item) => {
-        stream.apply(view, item);
-        render();
-      });
       q.value = "";
     } catch (err) {
       status.textContent = commandError(err);
