@@ -16,3 +16,4 @@
 
 - [x] 3.1 fmt, clippy, tests, `openspec validate --all --strict` (2026-12-01: 422 tests passed, 0 failed)
 - [ ] 3.2 Live with the user: create a private GitHub repo for memory, `lh backup remote set`, see commits appear; restore into a temporary LH_HOME and compare
+  - 2026-12-01 (agent, real data dir, no remote): service rebuilt (`scripts/build-dev.sh`, `lh service restart`); `lh backup status` → no commit, pending; `lh backup now` → 1 commit `memory: 1 added, 1 edited` (2 facts exported, 1 private fact excluded, author `Little Helper <lh@localhost>`), files only in `<data>/backup/`, no remote; second `lh backup now` → nothing changed, status pending none. Remote + restore steps remain for the user.
