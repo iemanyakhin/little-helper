@@ -117,7 +117,10 @@ async fn no_model_for_simple_phrases() {
     )]);
     // the next model call is the turn's own, not a fallback extraction
     let c2 = h.calls.next().await;
-    assert!(c2.req.response_schema.is_none(), "an extraction call was made");
+    assert!(
+        c2.req.response_schema.is_none(),
+        "an extraction call was made"
+    );
     let (content, err) = c2.result("c1");
     assert!(!err, "{content}");
     let v: Value = serde_json::from_str(&content).unwrap();
@@ -148,8 +151,14 @@ async fn model_fallback() {
     let schema = x.req.response_schema.clone().expect("structured output");
     assert_eq!(schema["additionalProperties"], json!(false));
     let prompt = x.messages().concat_text();
-    assert!(prompt.contains("Span: через неделю после релиза"), "{prompt}");
-    assert!(prompt.contains("Релиз запланирован на 10 декабря 2026"), "{prompt}");
+    assert!(
+        prompt.contains("Span: через неделю после релиза"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Релиз запланирован на 10 декабря 2026"),
+        "{prompt}"
+    );
     x.answer(&[r#"{"kind": "relative", "offset": {"years": null, "months": null, "weeks": 1, "days": null, "hours": null, "minutes": null}, "anchor": "2026-12-10", "time": null}"#]);
     // the code resolves the returned expression
     let c3 = h.calls.next().await;
@@ -166,31 +175,26 @@ async fn model_fallback() {
 async fn stored_rule_reused() {
     let h = daemon().await;
     // without a rule: candidates and the markers to store the answer
-    let (v, _) = tool_result(
-        &h,
-        "time_resolve",
-        json!({"text": "в следующий четверг"}),
-    )
-    .await;
+    let (v, _) = tool_result(&h, "time_resolve", json!({"text": "в следующий четверг"})).await;
     let r = &v["results"][0];
     assert_eq!(r["ambiguous"].as_array().unwrap().len(), 2, "{v}");
     assert_eq!(
         r["rule_options"][1]["rule_marker"],
         "[time-rule] next-weekday=next-week"
     );
-    assert!(r["instruction"].as_str().unwrap().contains("memory_remember"));
+    assert!(
+        r["instruction"]
+            .as_str()
+            .unwrap()
+            .contains("memory_remember")
+    );
     // the user answered once; the rule is a memory fact of kind `rule`
     add_fact(
         &h,
         json!({"text": "«Следующий четверг» — четверг следующей недели [time-rule] next-weekday=next-week", "kind": "rule"}),
     )
     .await;
-    let (v, err) = tool_result(
-        &h,
-        "time_resolve",
-        json!({"text": "в следующий четверг"}),
-    )
-    .await;
+    let (v, err) = tool_result(&h, "time_resolve", json!({"text": "в следующий четверг"})).await;
     assert!(!err, "{v}");
     assert_eq!(v["results"][0]["value"], "2026-12-10", "{v}");
     assert!(v["results"][0].get("ambiguous").is_none());
@@ -233,6 +237,9 @@ trait ConcatText {
 
 impl ConcatText for Vec<(String, String)> {
     fn concat_text(&self) -> String {
-        self.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n")
+        self.iter()
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }

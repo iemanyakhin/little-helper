@@ -43,14 +43,10 @@ fn instant_arg(t: &TimeCtx, v: Option<&Value>, tz: &TimeZone) -> Result<ZonedDat
         return Ok(ts.to_zoned_datetime(tz.clone()));
     }
     if let Ok(dt) = s.parse::<jiff::civil::DateTime>() {
-        return dt
-            .to_zoned_datetime(tz.clone())
-            .map_err(|e| e.to_string());
+        return dt.to_zoned_datetime(tz.clone()).map_err(|e| e.to_string());
     }
     if let Ok(d) = s.parse::<Date>() {
-        return d
-            .to_zoned_datetime(tz.clone())
-            .map_err(|e| e.to_string());
+        return d.to_zoned_datetime(tz.clone()).map_err(|e| e.to_string());
     }
     Err(format!(
         "bad instant `{s}`: expected RFC 3339 (2026-12-01T10:00:00+03:00), a date (2026-12-01) or `now`"

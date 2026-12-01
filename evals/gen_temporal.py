@@ -362,7 +362,7 @@ def main():
     seen = set()
 
     def add(cid, cat, text, expr, now_key, prefs=None, facts=None, rules=True):
-        now, tz = {**NOWS, **DST}[now_key]
+        now, tz = {**NOWS, **DST}[now_key] if isinstance(now_key, str) else now_key
         merged = r.merge_prefs(SPEC_PREFS, prefs or {})
         out = r.resolve(expr, now, tz, merged, "ru")
         key = (text, now, tz, json.dumps(prefs, sort_keys=True))
@@ -381,6 +381,19 @@ def main():
         c["expect"] = expect_of(out)
         cases.append(c)
 
+    # the skill's 74 examples, as they are (expected values recomputed with the spec's prefs)
+    examples = os.path.join(os.path.dirname(os.path.dirname(os.path.expanduser(args.resolver))),
+                            "assets", "examples.jsonl")
+    with open(examples, encoding="utf-8") as fh:
+        for line in fh:
+            d = json.loads(line)
+            expr = {k: v for k, v in d["expr"].items() if k != "raw_span"}
+            prefs = d.get("prefs")
+            if d["id"] == "dl-eow-sunday-pref":
+                # the gold has a 23:59 the text does not say: make it the user's deadline time
+                expr.pop("time")
+                prefs = dict(prefs, deadline_time="23:59")
+            add("skill-" + d["id"], "skill", d["text"], expr, (d["now"], d["tz"]), prefs=prefs)
     for n, (cat, text, expr, nows) in enumerate(PHRASES):
         keys = nows or [GENERAL[(n + k * 3) % len(GENERAL)] for k in range(3)]
         for k in keys:

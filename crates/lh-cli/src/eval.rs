@@ -31,13 +31,20 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 }
 
 /// One extraction request: the span (or the whole text) with the case's context and facts.
-async fn extract(client: &Client, model: &str, c: &Case, span: &str) -> Result<Option<TemporalExpr>, String> {
+async fn extract(
+    client: &Client,
+    model: &str,
+    c: &Case,
+    span: &str,
+) -> Result<Option<TemporalExpr>, String> {
     let now = c.now()?.to_zoned_datetime(c.zone()?);
     let line = context::now_line(&now, &c.preferences()?, c.language());
     let req = ChatRequest {
         model: model.to_string(),
         system: Some(fallback::SYSTEM.to_string()),
-        messages: vec![Message::user(&fallback::prompt(&line, &c.facts, &c.text, span))],
+        messages: vec![Message::user(&fallback::prompt(
+            &line, &c.facts, &c.text, span,
+        ))],
         response_schema: Some(fallback::schema()),
         ..ChatRequest::default()
     };
@@ -77,7 +84,12 @@ fn show(verbose: bool, label: &str, c: &Case, v: &Verdict) {
     }
     match v {
         Verdict::NotCovered(spans) => {
-            println!("  [{label}] {} `{}`: not covered: {}", c.id, c.text, spans.join(" | "))
+            println!(
+                "  [{label}] {} `{}`: not covered: {}",
+                c.id,
+                c.text,
+                spans.join(" | ")
+            )
         }
         Verdict::Fail(why) => println!("  [{label}] {} `{}`: {why}", c.id, c.text),
         Verdict::Pass => {}
@@ -150,7 +162,10 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
     }
     println!("temporal-ru-en: {} cases", cases.len());
     print!("{}", rules.table("rules only (every case)"));
-    print!("{}", covered.table("rules on the rule-covered subset (must be 100%)"));
+    print!(
+        "{}",
+        covered.table("rules on the rule-covered subset (must be 100%)")
+    );
     let mut ok = covered.accuracy() >= 1.0;
     if let Some(model) = o.model.filter(|_| !o.rules_only) {
         let (_, n) = model_only.total();
@@ -158,7 +173,10 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
             "{}",
             model_only.table(&format!("model only: {model} ({n} cases)"))
         );
-        print!("{}", pipeline.table(&format!("full pipeline: rules + {model}")));
+        print!(
+            "{}",
+            pipeline.table(&format!("full pipeline: rules + {model}"))
+        );
         println!("model requests: {requests}");
         if pipeline.accuracy() < PIPELINE_TARGET {
             eprintln!(

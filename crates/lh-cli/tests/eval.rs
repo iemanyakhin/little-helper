@@ -75,8 +75,10 @@ fn sse(content: &str) -> String {
             serde_json::json!({"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
         )
     };
-    chunk(serde_json::json!({"role": "assistant", "content": content}), None)
-        + &chunk(serde_json::json!({}), Some("stop"))
+    chunk(
+        serde_json::json!({"role": "assistant", "content": content}),
+        None,
+    ) + &chunk(serde_json::json!({}), Some("stop"))
         + "data: [DONE]\n\n"
 }
 
@@ -119,6 +121,12 @@ fn full_pipeline_sends_only_uncovered_cases_to_the_model() {
     let req = m.requests()[0].json();
     assert_eq!(req["response_format"]["json_schema"]["strict"], true);
     let prompt = req["messages"].to_string();
-    assert!(prompt.contains("Span: через неделю после релиза"), "{prompt}");
-    assert!(prompt.contains("Релиз запланирован на 10 декабря 2026"), "{prompt}");
+    assert!(
+        prompt.contains("Span: через неделю после релиза"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Релиз запланирован на 10 декабря 2026"),
+        "{prompt}"
+    );
 }

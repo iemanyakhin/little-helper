@@ -2,7 +2,7 @@
 
 ## temporal-ru-en
 
-`temporal-ru-en.jsonl`: 571 cases of Russian and English date/time phrases (spec: temporal,
+`temporal-ru-en.jsonl`: 621 cases of Russian and English date/time phrases (spec: temporal,
 "Evaluation set"). One JSON object per line:
 
 | field | meaning |

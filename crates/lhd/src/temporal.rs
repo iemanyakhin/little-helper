@@ -49,7 +49,9 @@ impl TimeCtx {
     pub fn zone(&self) -> TimeZone {
         match self.settings.current().time.tz.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => TimeZone::get(name).unwrap_or_else(|e| {
-                tracing::warn!("settings time.tz `{name}` is not an IANA zone ({e}); using the system zone");
+                tracing::warn!(
+                    "settings time.tz `{name}` is not an IANA zone ({e}); using the system zone"
+                );
                 TimeZone::system()
             }),
             _ => TimeZone::system(),
@@ -57,7 +59,8 @@ impl TimeCtx {
     }
 
     pub fn now(&self) -> ZonedDateTime {
-        let t = jiff::Timestamp::from_microsecond((self.clock)()).unwrap_or_else(|_| jiff::Timestamp::now());
+        let t = jiff::Timestamp::from_microsecond((self.clock)())
+            .unwrap_or_else(|_| jiff::Timestamp::now());
         t.to_zoned_datetime(self.zone())
     }
 
