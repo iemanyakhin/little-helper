@@ -40,6 +40,7 @@
 
 - [x] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 6.2 Live smoke per provider once keys exist (`lh ask` text + tool call + schema), re-record fixtures with `LH_RECORD=1`, note results in the change
+  - 2026-12-01 openrouter attempt: key in `keychain:openrouter` is a *management* key → `HTTP 403 Management key does not have permission`, classified `auth`, not retried (2 requests, `lh ask` text + json-schema, model `mistralai/mistral-nemo`). Needs an inference API key (openrouter.ai/settings/keys); no fixtures recorded yet.
 
 ## Workflow follow-up
 
