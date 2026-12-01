@@ -19,7 +19,7 @@ anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "process"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "process", "sync", "io-util"] }
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 directories = "6"
@@ -30,6 +30,10 @@ futures = "0.3"
 serde_norway = "0.9"
 jsonschema = { version = "0.64", default-features = false }
 keyring = "3.6"
+# SIWC OAuth: PKCE/JWT crypto via ring (already in the tree through rustls), base64url, URL parsing.
+ring = "0.17"
+base64 = "0.23"
+url = "2"
 rpassword = "7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

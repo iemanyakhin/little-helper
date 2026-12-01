@@ -14,15 +14,18 @@ mock = ["dep:axum"]
 lh-core.workspace = true
 lh-platform.workspace = true
 axum = { workspace = true, optional = true }
+base64.workspace = true
 futures.workspace = true
 jsonschema.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_norway.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 lh-models = { path = ".", features = ["mock"] }

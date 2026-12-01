@@ -1379,12 +1379,14 @@ name = "lh-models"
 version = "0.0.1"
 dependencies = [
  "axum",
+ "base64",
  "futures",
  "jsonschema",
  "lh-core",
  "lh-models",
  "lh-platform",
  "reqwest",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
@@ -1392,6 +1394,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "url",
 ]
 
 [[package]]

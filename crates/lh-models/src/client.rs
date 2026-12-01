@@ -1,18 +1,20 @@
 //! `Client`: provider registry + key resolution + retries + timeouts + structured output.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use futures::channel::mpsc;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{SinkExt, StreamExt};
 use lh_platform::secrets::SecretStore;
 use serde_json::Value;
 
 use crate::config::{KeySource, ProviderConfig, Registry};
-use crate::protocol::{HttpRequest, Protocol, protocol};
+use crate::protocol::{HttpRequest, Protocol, StreamParser, protocol, siwc};
 use crate::sse::SseParser;
-use crate::{Answer, ChatRequest, ErrorKind, Event, ModelError, Secret};
+use crate::{Answer, CatalogModel, ChatRequest, ErrorKind, Event, ModelError, Secret};
 
 /// Connect timeout for every request.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -78,6 +80,18 @@ pub enum KeyStatus {
 
 type EnvFn = dyn Fn(&str) -> Option<String> + Send + Sync;
 
+/// Credentials obtained by an OAuth sign-in (key source `oauth:<name>`), e.g. ChatGPT.
+pub trait TokenSource: Send + Sync {
+    /// Sign-in state without network access.
+    fn status(&self) -> KeyStatus;
+    /// A usable access token, refreshed first when needed.
+    fn token(&self) -> BoxFuture<'_, Result<Secret, ModelError>>;
+    /// The active account's label, for display.
+    fn label(&self) -> Option<String> {
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct Client {
     registry: Arc<Registry>,
@@ -85,6 +99,7 @@ pub struct Client {
     env: Arc<EnvFn>,
     http: reqwest::Client,
     retry: RetryPolicy,
+    tokens: Arc<BTreeMap<String, Arc<dyn TokenSource>>>,
 }
 
 impl Client {
@@ -100,7 +115,18 @@ impl Client {
             env: Arc::new(|k| std::env::var(k).ok()),
             http,
             retry: RetryPolicy::default(),
+            tokens: Arc::new(BTreeMap::new()),
         }
+    }
+
+    /// Register the token source for key source `oauth:<name>`.
+    pub fn with_token_source(mut self, name: &str, src: Arc<dyn TokenSource>) -> Self {
+        Arc::make_mut(&mut self.tokens).insert(name.to_string(), src);
+        self
+    }
+
+    pub fn token_source(&self, name: &str) -> Option<&Arc<dyn TokenSource>> {
+        self.tokens.get(name)
     }
 
     /// Replace the environment lookup used for `env:<VAR>` key sources.
@@ -126,11 +152,18 @@ impl Client {
             KeySource::None => return Ok(None),
             KeySource::Keychain(a) => self.secrets.get(a).map_err(|e| e.to_string())?,
             KeySource::Env(var) => (self.env)(var),
+            KeySource::OAuth(n) => return Err(format!("oauth:{n} has no static key")),
         };
         Ok(v.filter(|s| !s.is_empty()))
     }
 
     pub fn key_status(&self, p: &ProviderConfig) -> KeyStatus {
+        if let KeySource::OAuth(n) = &p.key {
+            return match self.tokens.get(n) {
+                Some(src) => src.status(),
+                None => KeyStatus::Missing,
+            };
+        }
         match (&p.key, self.lookup(&p.key)) {
             (KeySource::None, _) => KeyStatus::NotNeeded,
             (_, Ok(Some(_))) => KeyStatus::Ok,
@@ -160,6 +193,25 @@ impl Client {
                     p.id, p.key
                 ),
             )),
+        }
+    }
+
+    /// The provider's credential: a static key, or an OAuth access token (refreshed if needed).
+    pub async fn credential(&self, p: &ProviderConfig) -> Result<Option<Secret>, ModelError> {
+        match &p.key {
+            KeySource::OAuth(n) => match self.tokens.get(n) {
+                Some(src) => src.token().await.map(Some),
+                None => Err(ModelError::new(
+                    ErrorKind::Auth,
+                    format!(
+                        "provider `{}` needs a sign-in ({}); {}",
+                        p.id,
+                        p.key,
+                        p.key.hint()
+                    ),
+                )),
+            },
+            _ => self.resolve_key(p),
         }
     }
 
@@ -201,9 +253,20 @@ impl Client {
         ))
     }
 
-    /// Model ids from the provider's `/models` endpoint (OpenAI-compatible `data[].id`).
-    /// The key is sent when available; catalogs such as OpenRouter's are public.
+    /// Model ids from the provider's `/models` endpoint.
     pub async fn remote_models(&self, provider: &str) -> Result<Vec<String>, ModelError> {
+        Ok(self
+            .catalog(provider)
+            .await?
+            .into_iter()
+            .map(|m| m.id)
+            .collect())
+    }
+
+    /// The provider's model catalog: OpenAI-compatible `data[].id`, or for ChatGPT plan usage
+    /// the account's `models[]` with `visibility: "list"` (slug and display name, server order).
+    /// The key is sent when available; catalogs such as OpenRouter's are public.
+    pub async fn catalog(&self, provider: &str) -> Result<Vec<CatalogModel>, ModelError> {
         let p = self.registry.get(provider).ok_or_else(|| {
             ModelError::new(
                 ErrorKind::InvalidRequest,
@@ -211,7 +274,10 @@ impl Client {
             )
         })?;
         let proto = protocol(p.protocol);
-        let key = self.lookup(&p.key).ok().flatten().map(Secret::new);
+        let key = match &p.key {
+            KeySource::OAuth(_) => self.credential(p).await?,
+            k => self.lookup(k).ok().flatten().map(Secret::new),
+        };
         let mut rb = self.http.get(proto.models_url(p));
         for (k, v) in &p.headers {
             rb = rb.header(k, v);
@@ -231,23 +297,30 @@ impl Client {
         let headers = resp.headers().clone();
         let body = resp.text().await.map_err(|e| redact(net_error(&e)))?;
         if !(200..300).contains(&status) {
-            return Err(redact(proto.classify(status, &headers, &body)));
+            return Err(redact(classify(p, proto, status, &headers, &body)));
         }
         let v: Value = serde_json::from_str(&body).map_err(|e| {
             ModelError::new(ErrorKind::Server, format!("model list is not JSON: {e}"))
         })?;
+        if p.siwc {
+            return Ok(siwc::parse_catalog(&v));
+        }
         Ok(v["data"]
             .as_array()
             .map(|a| {
                 a.iter()
-                    .filter_map(|m| m["id"].as_str().map(str::to_string))
+                    .filter_map(|m| m["id"].as_str())
+                    .map(|id| CatalogModel {
+                        id: id.to_string(),
+                        display_name: id.to_string(),
+                    })
                     .collect()
             })
             .unwrap_or_default())
     }
 
     async fn run(&self, req: ChatRequest, tx: &mut mpsc::UnboundedSender<Event>) {
-        let prepared = (|| {
+        let prepared = async {
             let (p, model) = self.registry.resolve(&req.model)?;
             let validator = match &req.response_schema {
                 Some(s) => Some(jsonschema::validator_for(s).map_err(|e| {
@@ -258,11 +331,15 @@ impl Client {
                 })?),
                 None => None,
             };
-            let key = self.resolve_key(p)?;
+            let key = self.credential(p).await?;
             let proto = protocol(p.protocol);
-            let http = proto.build(&req, model, p);
+            let mut http = proto.build(&req, model, p);
+            if p.siwc {
+                siwc::apply_policy(&mut http.body);
+            }
             Ok::<_, ModelError>((p.clone(), proto, http, key, validator))
-        })();
+        }
+        .await;
         let (p, proto, http, key, validator) = match prepared {
             Ok(v) => v,
             Err(e) => {
@@ -289,8 +366,7 @@ impl Client {
                         Some(k) => err.redact(k.expose()),
                         None => err,
                     };
-                    if out.emitted || !err.kind.is_retryable() || attempt >= self.retry.max_retries
-                    {
+                    if out.emitted || !err.is_retryable() || attempt >= self.retry.max_retries {
                         out.send(Event::Error(err)).await;
                         return;
                     }
@@ -334,9 +410,12 @@ impl Client {
                 Ok(Ok(b)) => b,
                 _ => String::new(),
             };
-            return Some(proto.classify(status, &headers, &body));
+            return Some(classify(p, proto, status, &headers, &body));
         }
-        let mut parser = proto.parser(req);
+        let mut parser: Box<dyn StreamParser> = proto.parser(req);
+        if p.siwc {
+            parser = Box::new(siwc::CompletionRequired::new(parser));
+        }
         let mut sse = SseParser::new();
         let mut body = resp.bytes_stream();
         loop {
@@ -412,6 +491,20 @@ fn check_structured(v: &jsonschema::Validator, text: &str) -> Result<(), ModelEr
             format!("answer does not match the schema: {}", errors.join("; ")),
             text,
         ))
+    }
+}
+
+fn classify(
+    p: &ProviderConfig,
+    proto: &dyn Protocol,
+    status: u16,
+    headers: &reqwest::header::HeaderMap,
+    body: &str,
+) -> ModelError {
+    if p.siwc {
+        siwc::classify_http(status, headers, body)
+    } else {
+        proto.classify(status, headers, body)
     }
 }
 

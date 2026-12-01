@@ -3,6 +3,8 @@
 //! Each incoming request takes the next [`Reply`]; when the script is exhausted the last reply
 //! repeats. Every request is recorded (method, path, headers, body) for assertions.
 
+pub mod oauth;
+
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::Path;

@@ -56,6 +56,8 @@ pub struct ModelError {
     pub retry_after: Option<Duration>,
     /// Raw model output, for `invalid_output`.
     pub raw: Option<String>,
+    /// Never retry, even when the class is retryable (e.g. a ChatGPT plan usage limit).
+    pub no_retry: bool,
 }
 
 impl ModelError {
@@ -65,6 +67,7 @@ impl ModelError {
             message: message.into(),
             retry_after: None,
             raw: None,
+            no_retry: false,
         }
     }
 
@@ -73,6 +76,17 @@ impl ModelError {
             raw: Some(raw.into()),
             ..ModelError::new(ErrorKind::InvalidOutput, message)
         }
+    }
+
+    /// Mark as final: the client does not retry it.
+    pub fn no_retry(mut self) -> ModelError {
+        self.no_retry = true;
+        self
+    }
+
+    /// Whether the client may retry this error (before any event was emitted).
+    pub fn is_retryable(&self) -> bool {
+        self.kind.is_retryable() && !self.no_retry
     }
 
     pub fn with_retry_after(mut self, d: Option<Duration>) -> ModelError {

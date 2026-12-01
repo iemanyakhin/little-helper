@@ -10,7 +10,7 @@
 //! local:
 //!   protocol: chat-completions
 //!   base_url: http://127.0.0.1:8080/v1
-//!   key: none                         # keychain:<account> | env:<VAR> | none
+//!   key: none                         # keychain:<account> | env:<VAR> | oauth:<name> | none
 //!   models: [qwen3]
 //!   idle_timeout_s: 60
 //!   headers: {X-Title: Little Helper}  # merged key by key into the preset's headers
@@ -78,6 +78,8 @@ pub enum KeySource {
     Keychain(String),
     /// Environment variable.
     Env(String),
+    /// OAuth sign-in (`oauth:chatgpt`): the access token of a registered token source.
+    OAuth(String),
     None,
 }
 
@@ -90,6 +92,7 @@ impl FromStr for KeySource {
         match s.split_once(':') {
             Some(("keychain", a)) if !a.is_empty() => Ok(KeySource::Keychain(a.to_string())),
             Some(("env", v)) if !v.is_empty() => Ok(KeySource::Env(v.to_string())),
+            Some(("oauth", n)) if !n.is_empty() => Ok(KeySource::OAuth(n.to_string())),
             _ => Err(()),
         }
     }
@@ -100,6 +103,7 @@ impl fmt::Display for KeySource {
         match self {
             KeySource::Keychain(a) => write!(f, "keychain:{a}"),
             KeySource::Env(v) => write!(f, "env:{v}"),
+            KeySource::OAuth(n) => write!(f, "oauth:{n}"),
             KeySource::None => f.write_str("none"),
         }
     }
@@ -111,6 +115,7 @@ impl KeySource {
         match self {
             KeySource::Keychain(a) => format!("set it with `lh secret set {a}`"),
             KeySource::Env(v) => format!("export {v}=<key>"),
+            KeySource::OAuth(n) => format!("sign in with `lh login {n}`"),
             KeySource::None => String::new(),
         }
     }
@@ -128,6 +133,9 @@ pub struct ProviderConfig {
     pub idle_timeout: Duration,
     /// Extra HTTP headers sent with every request (e.g. OpenRouter attribution).
     pub headers: BTreeMap<String, String>,
+    /// "Sign in with ChatGPT" plan usage (spec: chatgpt-signin): request policy, completion
+    /// check, SIWC error codes and the account-specific model catalog.
+    pub siwc: bool,
 }
 
 impl ProviderConfig {
@@ -140,6 +148,7 @@ impl ProviderConfig {
             models: Vec::new(),
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             headers: BTreeMap::new(),
+            siwc: false,
         }
     }
 
@@ -166,6 +175,14 @@ pub fn presets() -> Vec<ProviderConfig> {
     openrouter
         .headers
         .insert("X-OpenRouter-Title".into(), "Little Helper".into());
+    // ChatGPT plan usage: models come from the signed-in account's catalog (`lh models`).
+    let mut chatgpt = ProviderConfig::new(
+        "chatgpt",
+        ProtocolKind::OpenaiResponses,
+        "https://api.openai.com/v1",
+    );
+    chatgpt.key = KeySource::OAuth("chatgpt".into());
+    chatgpt.siwc = true;
     vec![
         ProviderConfig::new(
             "openai",
@@ -187,6 +204,7 @@ pub fn presets() -> Vec<ProviderConfig> {
         .with_models(&["claude-opus-5-5"]),
         openrouter,
         ollama,
+        chatgpt,
     ]
 }
 
@@ -288,7 +306,7 @@ impl Registry {
             let key = match &entry.key {
                 Some(s) => Some(s.parse::<KeySource>().map_err(|()| {
                     bad(format!(
-                        "invalid key source `{s}` (expected keychain:<account>, env:<VAR> or none)"
+                        "invalid key source `{s}` (expected keychain:<account>, env:<VAR>, oauth:<name> or none)"
                     ))
                 })?),
                 None => None,
@@ -399,6 +417,10 @@ mod tests {
         assert_eq!(p("ollama").key, KeySource::None);
         assert_eq!(p("openai").key, KeySource::Keychain("openai".into()));
         assert_eq!(p("kimi").idle_timeout, DEFAULT_IDLE_TIMEOUT);
+        assert_eq!(p("chatgpt").protocol, ProtocolKind::OpenaiResponses);
+        assert_eq!(p("chatgpt").base_url, "https://api.openai.com/v1");
+        assert_eq!(p("chatgpt").key, KeySource::OAuth("chatgpt".into()));
+        assert!(p("chatgpt").siwc && !p("openai").siwc);
         assert_eq!(p("openrouter").protocol, ProtocolKind::ChatCompletions);
         assert_eq!(p("openrouter").base_url, "https://openrouter.ai/api/v1");
         assert_eq!(
