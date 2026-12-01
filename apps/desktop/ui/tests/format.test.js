@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { truncate, toolLine, errorText, commandError, shortTime, modelOptions } from "../format.js";
+import {
+  truncate,
+  toolLine,
+  errorText,
+  commandError,
+  shortTime,
+  modelOptions,
+  defaultModelChoice,
+} from "../format.js";
 import { S } from "../strings.js";
 
 test("truncate counts characters", () => {
@@ -38,4 +46,31 @@ test("model options from providers and catalogs", () => {
     opts.map((o) => o.value),
     ["chatgpt/gpt-6-luna", "openai/gpt-5"],
   );
+});
+
+test("default model chooser: usable models first, the first one preselected", () => {
+  const { options, selected } = defaultModelChoice({
+    providers: [
+      { id: "openai", key: "missing", models: ["gpt-5"] },
+      { id: "kimi", key: "ok", models: ["kimi-k3"] },
+      { id: "chatgpt", key: "signed_in", models: [], catalog: [{ id: "gpt-6-luna", display_name: "Luna" }] },
+      { id: "local", key: "not_needed", models: ["llama"] },
+      { id: "x", key: "signed_out", models: ["y"] },
+    ],
+  });
+  assert.deepEqual(
+    options.map((o) => [o.value, o.usable]),
+    [
+      ["kimi/kimi-k3", true],
+      ["chatgpt/gpt-6-luna", true],
+      ["local/llama", true],
+      ["openai/gpt-5", false],
+      ["x/y", false],
+    ],
+  );
+  assert.equal(selected, "kimi/kimi-k3");
+  const none = defaultModelChoice({ providers: [{ id: "openai", key: "missing", models: ["gpt-5"] }] });
+  assert.equal(none.selected, null, "nothing preselected without a usable model");
+  assert.equal(none.options.length, 1);
+  assert.deepEqual(defaultModelChoice(null), { options: [], selected: null });
 });

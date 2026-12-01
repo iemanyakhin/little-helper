@@ -33,7 +33,9 @@ export const S = {
     cancelled: "отменено",
   },
   risk: { read: "чтение", write: "изменение данных", external: "действие вовне" },
-  toolStatus: { running: "выполняется", ok: "готово", error: "ошибка", cancelled: "отменено" },
+  toolStatus: {
+    awaiting_approval: "ждёт разрешения",
+    running: "выполняется", ok: "готово", error: "ошибка", cancelled: "отменено" },
   errorTitle: "Ошибка",
   settings: "Настройки",
   close: "Закрыть",
@@ -51,4 +53,10 @@ export const S = {
   },
   quickPlaceholder: "Спросите что-нибудь… (Enter — отправить, Esc — скрыть)",
   openInMain: "Открыть в главном окне",
+  chooseModelTitle: "Выберите модель по умолчанию",
+  chooseModelText:
+    "Эта модель отвечает, когда модель не выбрана явно (например, в быстром вопросе). Её можно сменить в настройках.",
+  chooseModelButton: "Выбрать модель",
+  chooseModelSave: "Сохранить",
+  noUsableModels: "Нет моделей с ключом или входом: добавьте ключ (lh secret set <провайдер>) или войдите (lh login chatgpt).",
 };

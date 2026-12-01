@@ -3,13 +3,16 @@ import { invoke, follow, unfollow } from "./api.js";
 import { S } from "./strings.js";
 import * as stream from "./stream.js";
 import { commandError, errorText } from "./format.js";
+import { quickSend } from "./quickask.js";
 
 const q = document.getElementById("q");
 const answer = document.getElementById("answer");
 const status = document.getElementById("status");
 const open = document.getElementById("open");
+const choose = document.getElementById("choose");
 q.placeholder = S.quickPlaceholder;
 open.textContent = S.openInMain;
+choose.textContent = S.chooseModelButton;
 
 let view = stream.initial(null);
 
@@ -30,8 +33,14 @@ q.addEventListener("keydown", async (e) => {
     const text = q.value.trim();
     q.disabled = true;
     try {
-      // a new thread with the default model
-      const sent = await invoke("send_message", { threadId: null, text, model: null });
+      // a new thread with the default model; without one nothing is sent
+      const r = await quickSend(text, invoke);
+      choose.hidden = !r.needsModel;
+      if (r.needsModel) {
+        status.textContent = S.chooseModelTitle;
+        return;
+      }
+      const { sent } = r;
       await unfollow();
       view = stream.initial(sent.thread.id);
       open.hidden = false;
@@ -49,6 +58,12 @@ q.addEventListener("keydown", async (e) => {
     }
   }
 });
+
+choose.onclick = () => {
+  choose.hidden = true;
+  status.textContent = "";
+  invoke("choose_model");
+};
 
 open.onclick = () => {
   if (view.threadId) invoke("open_in_main", { threadId: view.threadId });

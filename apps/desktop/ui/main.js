@@ -2,7 +2,15 @@
 import { invoke, follow, unfollow, listen } from "./api.js";
 import { S } from "./strings.js";
 import * as stream from "./stream.js";
-import { toolLine, errorText, commandError, shortTime, modelOptions, truncate } from "./format.js";
+import {
+  toolLine,
+  errorText,
+  commandError,
+  shortTime,
+  modelOptions,
+  defaultModelChoice,
+  truncate,
+} from "./format.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -33,6 +41,10 @@ $("settings-model-label").textContent = S.settingsDefaultModel;
 $("settings-shortcut-label").textContent = S.settingsShortcut;
 $("settings-shortcut-save").textContent = S.settingsShortcutSave;
 $("settings-close").textContent = S.close;
+$("choose-model-title").textContent = S.chooseModelTitle;
+$("choose-model-text").textContent = S.chooseModelText;
+$("choose-model-save").textContent = S.chooseModelSave;
+$("choose-model-close").textContent = S.close;
 
 // ---- startup and service ----
 async function boot() {
@@ -69,7 +81,40 @@ async function showMain() {
   await Promise.all([loadModels(), loadThreads()]);
   render();
   $("input").focus();
+  if (models && !settings.default_model) showModelChoice();
 }
+
+// ---- first-run default model (spec: First-run default model) ----
+async function showModelChoice() {
+  if (!models) await loadModels();
+  const { options, selected } = defaultModelChoice(models);
+  const sel = $("choose-model-select");
+  sel.replaceChildren();
+  for (const o of options) {
+    const label = o.usable ? o.label : `${o.label} (${S.keyState[o.key] ?? o.key})`;
+    sel.append(new Option(label, o.value));
+  }
+  sel.value = settings.default_model || selected || options[0]?.value || "";
+  $("choose-model-status").textContent = selected ? "" : S.noUsableModels;
+  $("choose-model-save").disabled = !options.length;
+  const d = $("choose-model");
+  if (!d.open) d.showModal();
+}
+
+$("choose-model-close").onclick = () => $("choose-model").close();
+$("choose-model-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const model = $("choose-model-select").value;
+  if (!model) return;
+  try {
+    settings = await invoke("set_default_model", { model });
+    fillModelSelect($("model"), true);
+    $("choose-model").close();
+    $("input").focus();
+  } catch (err) {
+    $("choose-model-status").textContent = commandError(err);
+  }
+};
 
 // ---- models and settings ----
 async function loadModels() {
@@ -336,4 +381,7 @@ function approvalCard(e) {
 }
 
 listen("open-thread", (id) => openThread(id).catch(fail));
+listen("choose-model", () => {
+  if (!$("main").hidden) showModelChoice().catch(fail);
+});
 boot().catch(fail);

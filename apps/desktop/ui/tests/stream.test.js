@@ -79,7 +79,7 @@ test("approval card states", () => {
   assert.equal(card.details, "+ hi");
   assert.deepEqual(stream.pendingApprovals(s), [card]);
   const tool = s.entries.find((e) => e.kind === "tool");
-  assert.equal(tool.status, "running");
+  assert.equal(tool.status, "awaiting_approval");
   run(
     [
       ev("approval_resolved", { turn_id: "t1", call_id: "c1", tool: "fs_write", decision: "allow" }),
@@ -143,4 +143,51 @@ test("errors are shown with their class", () => {
   assert.equal(e.kind, "error");
   assert.equal(e.errorClass, "auth");
   assert.ok(!stream.running(s));
+});
+
+test("approval_requested before tool_result: the tool line follows the approval card", () => {
+  seq = 0;
+  const order = (st) => st.entries.map((e) => e.kind);
+  const s = run([
+    ev("user_message", { text: "write:hi" }),
+    ev("turn_started", { turn_id: "t1", model: "m", user_seq: 1 }),
+    ev("tool_call", { turn_id: "t1", call_id: "c1", tool: "fs_write", args: { path: "a" } }),
+  ]);
+  assert.deepEqual(order(s), ["user", "tool"]);
+  assert.equal(s.entries[1].status, "running");
+  stream.apply(
+    s,
+    ev("approval_requested", { turn_id: "t1", call_id: "c1", tool: "fs_write", args: {}, risk: "write" }),
+  );
+  assert.deepEqual(order(s), ["user", "approval", "tool"], "the card comes before the tool line");
+  assert.equal(s.entries[2].status, "awaiting_approval", "not shown as running before approval");
+  run(
+    [
+      ev("approval_resolved", { turn_id: "t1", call_id: "c1", tool: "fs_write", decision: "allow" }),
+      ev("tool_result", { turn_id: "t1", call_id: "c1", tool: "fs_write", content: "ok", duration_ms: 25 }),
+      ev("assistant_message", { turn_id: "t1", text: "done", partial: false }),
+      ev("turn_finished", { turn_id: "t1", stop_reason: "end_turn", usage: {} }),
+    ],
+    s,
+  );
+  assert.deepEqual(order(s), ["user", "approval", "tool", "assistant"]);
+  assert.equal(s.entries.filter((e) => e.kind === "tool").length, 1, "updated in place");
+  assert.equal(s.entries[2].status, "ok");
+  assert.equal(s.entries[2].durationMs, 25);
+
+  // journal replay (reopening the thread) gives the same order; a denied call is not "running"
+  seq = 0;
+  const events = [
+    ev("user_message", { text: "x" }),
+    ev("turn_started", { turn_id: "t2", model: "m", user_seq: 1 }),
+    ev("tool_call", { turn_id: "t2", call_id: "a", tool: "fs_write", args: {} }),
+    ev("approval_requested", { turn_id: "t2", call_id: "a", tool: "fs_write", args: {}, risk: "write" }),
+    ev("approval_resolved", { turn_id: "t2", call_id: "a", tool: "fs_write", decision: "deny" }),
+  ].map((i) => i.event);
+  const r = stream.fromEvents("th", events);
+  assert.deepEqual(order(r), ["user", "approval", "tool"]);
+  assert.equal(r.entries[2].status, "cancelled");
+  // a tool call without approval keeps its place
+  stream.apply(r, { event: { seq: 10, type: "tool_call", turn_id: "t2", call_id: "b", tool: "fs_read", args: {} } });
+  assert.deepEqual(order(r), ["user", "approval", "tool", "tool"]);
 });

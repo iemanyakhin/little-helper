@@ -53,3 +53,10 @@ Starting the app while it is already running SHALL focus the existing main windo
 #### Scenario: Second launch
 - **WHEN** the user launches the app a second time
 - **THEN** only one app process exists and its main window is focused
+
+### Requirement: First-run default model
+When `default_model` is not set, the main window SHALL ask the user to choose a default model from the models with a usable key or sign-in (preselecting the first such model) and save it via the settings API; the quick ask window SHALL NOT send a message without a model and SHALL instead show "Choose a default model" with a button that opens the main window's model choice.
+
+#### Scenario: Quick ask without default model
+- **WHEN** `default_model` is not set and the user sends a question from the quick ask window
+- **THEN** no request is sent, and the window shows the "choose a default model" prompt with a button to the main window

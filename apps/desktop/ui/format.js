@@ -63,3 +63,16 @@ export function modelOptions(list) {
   }
   return out;
 }
+
+/** Key states with which a provider's models can answer now. */
+export const USABLE_KEYS = ["ok", "signed_in", "not_needed"];
+
+/**
+ * The first-run default model choice: usable models first (keeping their order), then the
+ * rest marked `usable: false`; `selected` is the first usable model (null when there is none).
+ */
+export function defaultModelChoice(list) {
+  const all = modelOptions(list).map((o) => ({ ...o, usable: USABLE_KEYS.includes(o.key) }));
+  const options = [...all.filter((o) => o.usable), ...all.filter((o) => !o.usable)];
+  return { options, selected: options.find((o) => o.usable)?.value ?? null };
+}

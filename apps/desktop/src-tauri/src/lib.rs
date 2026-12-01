@@ -22,6 +22,8 @@ pub const QUICK: &str = "quick";
 pub const MAIN: &str = "main";
 /// Event to the main window: open this thread id.
 pub const OPEN_THREAD: &str = "open-thread";
+/// Event to the main window: show the default model choice.
+pub const CHOOSE_MODEL: &str = "choose-model";
 
 /// The registered quick ask shortcut and why registration failed, if it did.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -178,6 +180,14 @@ fn open_in_main(app: AppHandle, thread_id: String) {
     let _ = app.emit_to(MAIN, OPEN_THREAD, thread_id);
 }
 
+/// Show the main window with the default model choice (from the quick ask window).
+#[tauri::command]
+fn choose_model(app: AppHandle) {
+    hide_quick(app.clone());
+    show_main(&app);
+    let _ = app.emit_to(MAIN, CHOOSE_MODEL, ());
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.unminimize();
@@ -288,6 +298,7 @@ pub fn run() {
             set_shortcut,
             hide_quick,
             open_in_main,
+            choose_model,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

@@ -20,6 +20,7 @@
     "allow-get-shortcut",
     "allow-set-shortcut",
     "allow-hide-quick",
-    "allow-open-in-main"
+    "allow-open-in-main",
+    "allow-choose-model"
   ]
 }

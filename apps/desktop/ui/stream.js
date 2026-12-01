@@ -41,7 +41,9 @@ function endTurn(state, turnId) {
       e.streaming = false;
       e.partial = true;
     }
-    if (e.kind === "tool" && e.status === "running") e.status = "cancelled";
+    if (e.kind === "tool" && (e.status === "running" || e.status === "awaiting_approval")) {
+      e.status = "cancelled";
+    }
     if (e.kind === "approval" && e.status === "pending") e.status = "cancelled";
   }
   if (state.turn === turnId) state.turn = null;
@@ -117,7 +119,14 @@ export function applyEvent(state, ev) {
       }
       break;
     }
-    case "approval_requested":
+    case "approval_requested": {
+      // The journal order is tool_call → approval_requested → tool_result: the card goes first
+      // and the call's tool line moves below it, so nothing looks done before it was allowed.
+      const i = state.entries.findLastIndex(
+        (x) => x.kind === "tool" && x.callId === ev.call_id && x.turnId === t,
+      );
+      const tool = i >= 0 ? state.entries.splice(i, 1)[0] : null;
+      if (tool && tool.status === "running") tool.status = "awaiting_approval";
       state.entries.push({
         kind: "approval",
         turnId: t,
@@ -128,10 +137,16 @@ export function applyEvent(state, ev) {
         details: ev.details ?? null,
         status: "pending",
       });
+      if (tool) state.entries.push(tool);
       break;
+    }
     case "approval_resolved": {
       const e = findLast(state.entries, (x) => x.kind === "approval" && x.callId === ev.call_id);
       if (e) e.status = ev.decision;
+      const tool = findLast(state.entries, (x) => x.kind === "tool" && x.callId === ev.call_id);
+      if (tool && tool.status === "awaiting_approval") {
+        tool.status = ev.decision === "deny" ? "cancelled" : "running";
+      }
       break;
     }
     case "turn_finished":

@@ -16,4 +16,5 @@ pub const COMMANDS: &[&str] = &[
     "set_shortcut",
     "hide_quick",
     "open_in_main",
+    "choose_model",
 ];
