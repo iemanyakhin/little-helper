@@ -14,7 +14,7 @@
 ## 3. Verification
 
 - [x] 3.1 fmt, clippy, tests, `openspec validate --all --strict` (2026-12-01: 439 Rust tests pass, 3 ignored; 24 node UI tests; 27 specs/changes valid)
-- [ ] 3.2 Live with the user: add the server to Claude Code or Codex, ask it about a stored preference, check `lh mcp log`
+- [x] 3.2 Live with the user: add the server to Claude Code or Codex, ask it about a stored preference, check `lh mcp log`
   - Done by the agent (2026-12-01): `scripts/build-dev.sh`, `lh service restart`; against the real daemon a raw stdio handshake (`initialize` + `tools/list`, no tool call) returned server `little-helper` with `memory_search`, `memory_get` (`memory_propose` hidden, setting off); `lh mcp log` empty; `lh mcp install claude-code` (dry run) printed the command and changed no file. The user's Claude/Codex/Cursor configs were not touched.
   - Steps for the user:
     1. Make sure a preference is stored: `lh memory list` (or `lh memory add "Пишу отчёты по ГОСТ" --kind rule`).
@@ -23,3 +23,4 @@
     4. `lh mcp log` shows one line with the client name (e.g. `claude-code`), `memory_search` and the query.
     5. Optional: mark a fact private (`lh memory private <id>`) and ask again — it must not appear. Optional: `mcp: {allow_propose: true}` in settings.yaml, ask the agent to remember a preference, then `lh memory review` shows it `from mcp:<client>`.
   - 2026-12-01 live with Codex (ChatGPT app): search works; client showed as `unknown` (MCP 2026-07-28 sends clientInfo in `_meta`) → fixed; "what's in memory?" searched with a long sentence and got 0 results → empty query now lists stored facts and the tool description says so (`empty_query_lists_stored_facts_without_private`).
+  - 2026-12-01 18:03 live final: Codex (ChatGPT app) asked "что в памяти little-helper?" → `lh mcp log`: `codex-mcp-client memory_search <empty> (4 results)`.
