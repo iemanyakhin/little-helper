@@ -348,3 +348,51 @@ fn strict_mode_only_for_closed_schemas() {
         true
     );
 }
+
+/// Live recordings from OpenRouter (task 6.2) parse into the same event shapes as the
+/// doc-derived fixtures.
+mod live_openrouter {
+    use super::*;
+    const P: ProtocolKind = ProtocolKind::ChatCompletions;
+
+    #[test]
+    fn live_text() {
+        let ev = parse_fixture(P, "live_openrouter_text.sse", &text_request("p/m"));
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, Event::TextDelta(t) if !t.is_empty())),
+            "{ev:?}"
+        );
+        assert_eq!(ev.last(), Some(&Event::Done(StopReason::EndTurn)), "{ev:?}");
+    }
+
+    #[test]
+    fn live_tool_call() {
+        let ev = parse_fixture(P, "live_openrouter_tool_call.sse", &text_request("p/m"));
+        let calls: Vec<_> = ev
+            .iter()
+            .filter(|e| matches!(e, Event::ToolCall(_)))
+            .collect();
+        assert_eq!(calls.len(), 1, "{ev:?}");
+        let Event::ToolCall(c) = calls[0] else {
+            unreachable!()
+        };
+        assert_eq!(c.name, "time_now");
+        assert!(c.args.get("tz").is_some(), "{:?}", c.args);
+        assert_eq!(ev.last(), Some(&Event::Done(StopReason::ToolUse)), "{ev:?}");
+    }
+
+    #[test]
+    fn live_structured() {
+        let ev = parse_fixture(P, "live_openrouter_structured.sse", &text_request("p/m"));
+        let text: String = ev
+            .iter()
+            .filter_map(|e| match e {
+                Event::TextDelta(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        let v: serde_json::Value = serde_json::from_str(&text).expect("JSON answer");
+        assert!(v.get("kind").is_some(), "{v}");
+    }
+}

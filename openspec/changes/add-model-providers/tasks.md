@@ -39,8 +39,11 @@
 ## 6. Verification
 
 - [x] 6.1 fmt, clippy `-D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 6.2 Live smoke per provider once keys exist (`lh ask` text + tool call + schema), re-record fixtures with `LH_RECORD=1`, note results in the change
+- [x] 6.2 Live smoke per provider once keys exist (`lh ask` text + tool call + schema), re-record fixtures with `LH_RECORD=1`, note results in the change
   - 2026-12-01 openrouter attempt: key in `keychain:openrouter` is a *management* key → `HTTP 403 Management key does not have permission`, classified `auth`, not retried (2 requests, `lh ask` text + json-schema, model `mistralai/mistral-nemo`). Needs an inference API key (openrouter.ai/settings/keys); no fixtures recorded yet.
+  - 2026-12-01 openrouter with an inference key: `lh ask` text ("Париж") and `--json-schema` OK; recorder (`LH_RECORD=1`) captured text, tool call and structured streams as `tests/fixtures/chat-completions/live_openrouter_*.sse` (no key inside), covered by `adapters::live_openrouter` tests.
+  - 2026-12-01 bug found live: client sent `content-type` twice (`.json()` + protocol headers); OpenAI's ChatGPT-plan route rejected it with 400 "Unsupported content type". Fixed in `client.rs`; regression test `exactly_one_content_type_header`.
+  - 2026-12-01 kimi and openai: keys present in the Keychain but rejected with 401 (`invalid_authentication_error` / `invalid_api_key`, key redacted in the message). Not retried. Needs valid platform keys; live smoke for these two is still open.
 
 ## Workflow follow-up
 

@@ -348,3 +348,24 @@ async fn remote_models_lists_catalog_ids() {
     assert_eq!((r.method.as_str(), r.path.as_str()), ("GET", "/models"));
     assert_eq!(r.header("authorization"), None, "no key stored, none sent");
 }
+
+#[tokio::test]
+async fn exactly_one_content_type_header() {
+    for p in [
+        ProtocolKind::OpenaiResponses,
+        ProtocolKind::AnthropicMessages,
+        ProtocolKind::ChatCompletions,
+    ] {
+        let m = MockServer::start(vec![sse(p, "text.sse")]).await;
+        let c = client(registry(p, &m.url()), store_with_key("p"));
+        let _ = collect(&c, text_request("p/m-1")).await;
+        let r = &m.requests()[0];
+        let n = r
+            .headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .count();
+        assert_eq!(n, 1, "{p:?}: {:?}", r.headers);
+        assert_eq!(r.header("content-type"), Some("application/json"));
+    }
+}

@@ -29,7 +29,7 @@ Source of truth: OpenAI SIWC docs for open-source apps (fetched 2026-12-01): ove
 
 ## Open Questions
 
-- Exact tool declaration format on the SIWC route (namespaces / `additional_tools`) — resolve with a live call after implementation.
+- ~~Exact tool declaration format on the SIWC route~~ — resolved 2026-12-01: plain top-level function tools work (live check with `time_now`).
 
 ## Implementation notes and deviations (2026-12-01)
 

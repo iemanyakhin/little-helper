@@ -389,7 +389,11 @@ impl Client {
         key: Option<&Secret>,
         out: &mut Output<'_, '_>,
     ) -> Option<ModelError> {
-        let mut rb = self.http.post(&http.url).json(&http.body);
+        // Headers come only from the protocol (`common_headers` sets content-type once):
+        // `.json()` would add a second `content-type`, which OpenAI's ChatGPT-plan route
+        // rejects with 400 "Unsupported content type".
+        let body = serde_json::to_vec(&http.body).expect("request body serializes");
+        let mut rb = self.http.post(&http.url).body(body);
         for (k, v) in &http.headers {
             rb = rb.header(k, v);
         }

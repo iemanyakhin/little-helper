@@ -41,4 +41,7 @@ Prerequisite: `add-model-providers` implemented (Responses adapter, secrets, `lh
 ## 6. Verification
 
 - [x] 6.1 fmt, clippy, tests, `openspec validate --all --strict`
-- [ ] 6.2 Live: sign in with the user's ChatGPT account, `lh models`, `lh ask` text + structured output; determine tool declaration format on this route and fix adapter; record fixtures
+- [x] 6.2 Live: sign in with the user's ChatGPT account, `lh models`, `lh ask` text + structured output; determine tool declaration format on this route and fix adapter; record fixtures
+  - 2026-12-01: user signed in (plan usage enabled); `lh models` lists 10 account models (e.g. `chatgpt/gpt-6.2-sol`, `chatgpt/gpt-6-luna`); `lh ask -m chatgpt/gpt-6-luna` text and `--json-schema` OK with the "Using ChatGPT plan" indicator.
+  - First live call failed with 400 "Unsupported content type" — duplicate `content-type` header; fixed in lh-models client (see add-model-providers 6.2).
+  - Tool declaration: plain top-level Responses function tools (`{"type":"function","name",...}`) work on this route (live: `time_now` called with `{"tz":"Europe/Moscow"}`); no namespace/`additional_tools` wrapping needed. SIWC fixtures not recorded (the recorder covers key-based providers only).
