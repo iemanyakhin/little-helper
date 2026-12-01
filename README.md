@@ -33,7 +33,7 @@ After switching to signed builds, answer the next Keychain dialog for each store
 
 ## Where it is going
 
-Local-first memory with provenance and git backup, project templates, skills (SKILL.md, MCP), an opt-in productivity and goals module (supports the Getting Things Done® practice), office documents (search and editing), a deterministic date/time engine for local models. Full concept and plan (in Russian): [`docs/concept.md`](docs/concept.md). Decisions: [`docs/adr/`](docs/adr/). Market research: [`docs/research/competitive-and-career.md`](docs/research/competitive-and-career.md).
+Local-first memory with provenance and git backup, project templates, skills (SKILL.md, MCP), an opt-in productivity and goals module (supports the Getting Things Done® practice), office documents (search and editing), a deterministic date/time engine for local models. Full concept and plan (in Russian): [`docs/concept.md`](docs/concept.md). Decisions: [`docs/adr/`](docs/adr/).
 
 ## How it is built
 
