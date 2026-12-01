@@ -1,0 +1,175 @@
+//! EventKit through `objc2-event-kit` (add-calendar-read design §4).
+//!
+//! The only file in the workspace allowed to use `unsafe`: every EventKit binding is an
+//! `unsafe fn`. Each block calls documented EventKit methods with arguments of the declared types
+//! on objects we own (`Retained`), so the generated signatures hold. Nothing here runs in tests;
+//! [`super::FakeEventStore`] stands in for it.
+#![allow(unsafe_code)]
+
+use std::sync::mpsc;
+use std::time::Duration;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::Bool;
+use objc2_event_kit::{
+    EKAuthorizationStatus, EKCalendar, EKEntityType, EKEventAvailability, EKEventStatus,
+    EKEventStore,
+};
+use objc2_foundation::{NSArray, NSDate, NSError};
+
+use super::{Access, EkAvailability, EkCalendar, EkEvent, EkStatus, EventStore, EventStoreError};
+
+/// How long `request_access` waits for the user to answer the dialog.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub struct EventKit;
+
+impl EventKit {
+    pub fn new() -> EventKit {
+        EventKit
+    }
+
+    fn store() -> Retained<EKEventStore> {
+        // SAFETY: `new` returns a fresh, retained event store; it has no preconditions.
+        unsafe { EKEventStore::new() }
+    }
+
+    fn require_full(&self) -> Result<Retained<EKEventStore>, EventStoreError> {
+        match self.status() {
+            Access::FullAccess => Ok(Self::store()),
+            a => Err(EventStoreError::PermissionDenied(a)),
+        }
+    }
+
+    fn event_calendars(store: &EKEventStore) -> Retained<NSArray<EKCalendar>> {
+        // SAFETY: plain getter on a live store with a valid entity type.
+        unsafe { store.calendarsForEntityType(EKEntityType::Event) }
+    }
+}
+
+fn access(s: EKAuthorizationStatus) -> Access {
+    match s {
+        EKAuthorizationStatus::NotDetermined => Access::NotDetermined,
+        EKAuthorizationStatus::Restricted => Access::Restricted,
+        EKAuthorizationStatus::Denied => Access::Denied,
+        EKAuthorizationStatus::FullAccess => Access::FullAccess,
+        EKAuthorizationStatus::WriteOnly => Access::WriteOnly,
+        _ => Access::Restricted,
+    }
+}
+
+fn calendar(c: &EKCalendar) -> EkCalendar {
+    // SAFETY: getters on a calendar object returned by the store.
+    unsafe {
+        EkCalendar {
+            id: c.calendarIdentifier().to_string(),
+            title: c.title().to_string(),
+            source: c.source().map(|s| s.title().to_string()),
+        }
+    }
+}
+
+impl EventStore for EventKit {
+    fn status(&self) -> Access {
+        // SAFETY: class method without side effects; it never shows a dialog.
+        access(unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) })
+    }
+
+    fn request_access(&self) -> Result<Access, EventStoreError> {
+        let current = self.status();
+        if current != Access::NotDetermined {
+            return Ok(current);
+        }
+        let store = Self::store();
+        let (tx, rx) = mpsc::channel::<bool>();
+        let handler = RcBlock::new(move |granted: Bool, _err: *mut NSError| {
+            let _ = tx.send(granted.as_bool());
+        });
+        // SAFETY: the handler matches `EKEventStoreRequestAccessCompletionHandler`
+        // (`void (^)(BOOL, NSError *)`); EventKit copies the block, and `handler` stays alive
+        // until this function returns. The store stays alive for the same time.
+        unsafe { store.requestFullAccessToEventsWithCompletion(RcBlock::as_ptr(&handler)) };
+        match rx.recv_timeout(REQUEST_TIMEOUT) {
+            Ok(_) => Ok(self.status()),
+            Err(_) => Err(EventStoreError::Timeout),
+        }
+    }
+
+    fn calendars(&self) -> Result<Vec<EkCalendar>, EventStoreError> {
+        let store = self.require_full()?;
+        Ok(Self::event_calendars(&store)
+            .iter()
+            .map(|c| calendar(&c))
+            .collect())
+    }
+
+    fn events(
+        &self,
+        start: f64,
+        end: f64,
+        calendar_ids: &[String],
+    ) -> Result<Vec<EkEvent>, EventStoreError> {
+        let store = self.require_full()?;
+        let chosen: Vec<Retained<EKCalendar>> = Self::event_calendars(&store)
+            .iter()
+            .filter(|c| calendar_ids.is_empty() || calendar_ids.contains(&calendar(c).id))
+            .collect();
+        if chosen.is_empty() {
+            return Ok(Vec::new());
+        }
+        let cals = NSArray::from_retained_slice(&chosen);
+        let from = NSDate::dateWithTimeIntervalSince1970(start);
+        let to = NSDate::dateWithTimeIntervalSince1970(end);
+        // SAFETY: the predicate and the query take live objects of the declared types; EventKit
+        // limits the span to four years, the daemon asks for at most 92 days.
+        let found = unsafe {
+            let p =
+                store.predicateForEventsWithStartDate_endDate_calendars(&from, &to, Some(&cals));
+            store.eventsMatchingPredicate(&p)
+        };
+        let mut out = Vec::with_capacity(found.len());
+        for e in found.iter() {
+            // SAFETY: getters on event objects returned by the store.
+            let ev = unsafe {
+                let uid = e
+                    .calendarItemExternalIdentifier()
+                    .or_else(|| e.eventIdentifier())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| e.calendarItemIdentifier().to_string());
+                EkEvent {
+                    calendar_id: e
+                        .calendar()
+                        .map(|c| c.calendarIdentifier().to_string())
+                        .unwrap_or_default(),
+                    uid,
+                    title: e.title().to_string(),
+                    location: e
+                        .location()
+                        .map(|s| s.to_string())
+                        .filter(|s| !s.is_empty()),
+                    start: e.startDate().timeIntervalSince1970(),
+                    end: e.endDate().timeIntervalSince1970(),
+                    all_day: e.isAllDay(),
+                    tz: e.timeZone().map(|z| z.name().to_string()),
+                    status: match e.status() {
+                        EKEventStatus::Confirmed => EkStatus::Confirmed,
+                        EKEventStatus::Tentative => EkStatus::Tentative,
+                        EKEventStatus::Canceled => EkStatus::Cancelled,
+                        _ => EkStatus::None,
+                    },
+                    availability: match e.availability() {
+                        EKEventAvailability::Busy => EkAvailability::Busy,
+                        EKEventAvailability::Free => EkAvailability::Free,
+                        EKEventAvailability::Tentative => EkAvailability::Tentative,
+                        EKEventAvailability::Unavailable => EkAvailability::Unavailable,
+                        _ => EkAvailability::NotSupported,
+                    },
+                    recurring: e.hasRecurrenceRules(),
+                }
+            };
+            out.push(ev);
+        }
+        Ok(out)
+    }
+}

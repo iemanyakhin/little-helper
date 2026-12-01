@@ -12,6 +12,7 @@ use lh_proto::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod calendar;
 mod inbox;
 pub mod tasks;
 
@@ -26,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0004_inbox.sql"),
     include_str!("../migrations/0005_tasks_clarify.sql"),
     include_str!("../migrations/0006_tasks_lists.sql"),
+    include_str!("../migrations/0007_calendar.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

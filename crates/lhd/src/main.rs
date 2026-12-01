@@ -75,7 +75,12 @@ async fn run(args: Args) -> anyhow::Result<()> {
             Arc::new(models(&paths)?),
         )
         .with_cache(paths.cache.clone())
-        .with_tools(lhd::tools::Registry::standard(tool_env)),
+        .with_tools(lhd::tools::Registry::standard(tool_env))
+        // EventKit is touched only by `lh calendar connect eventkit` and by reads of a
+        // connected account (add-calendar-read design §4).
+        .with_calendar(lhd::calendar::Backends::system(Arc::from(
+            lh_platform::secrets::default_store()?,
+        ))),
     )?;
     // Install signal handlers before the port opens, so a SIGTERM that arrives right after
     // the service becomes reachable is handled instead of killing the process.

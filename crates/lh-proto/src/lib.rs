@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod calendar;
 pub mod inbox;
 pub mod lists;
 pub mod sse;

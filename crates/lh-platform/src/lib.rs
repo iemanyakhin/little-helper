@@ -2,6 +2,7 @@
 
 pub mod autostart;
 pub mod browser;
+pub mod calendar;
 pub mod fs;
 pub mod paths;
 pub mod sandbox;

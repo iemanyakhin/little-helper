@@ -2,6 +2,7 @@
 //! memory-facts, memory-review, git-backup, memory-mcp-server, temporal, cli-settings).
 
 mod backup;
+mod calendar;
 mod capture;
 mod chat;
 mod chatgpt;
@@ -212,6 +213,11 @@ enum Command {
         /// Print JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Your calendars, read-only: list, events, connect (EventKit, CalDAV), disconnect, sync.
+    Calendar {
+        #[command(subcommand)]
+        command: calendar::CalendarCommand,
     },
     /// Backup of your memory to git: status, commit now, remote.
     Backup {
@@ -733,6 +739,7 @@ async fn main() -> ExitCode {
         Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
+        Command::Calendar { command } => calendar::run(&cli.daemon, command).await,
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,
             BackupCommand::Now => backup::now(&cli.daemon).await,

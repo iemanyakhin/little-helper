@@ -5,6 +5,8 @@ pub mod api;
 pub mod auth;
 pub mod backup;
 pub mod backup_api;
+pub mod calendar;
+pub mod calendar_api;
 pub mod clarify;
 pub mod clarify_api;
 pub mod inbox;
@@ -51,6 +53,8 @@ pub struct Options {
     /// Tools offered to the model (the built-in ones unless a test injects others).
     pub tools: Arc<tools::Registry>,
     pub clock: store::Clock,
+    /// Calendar sources and the secret store for CalDAV passwords (offline by default).
+    pub calendar: calendar::Backends,
 }
 
 impl Options {
@@ -63,12 +67,19 @@ impl Options {
             models,
             tools: Arc::new(tools::Registry::builtin()),
             clock: store::system_clock(),
+            calendar: calendar::Backends::offline(),
         }
     }
 
     /// Use this cache directory.
     pub fn with_cache(mut self, dir: PathBuf) -> Options {
         self.cache_dir = dir;
+        self
+    }
+
+    /// Use these calendar sources (the real EventKit store and secret store in `main`).
+    pub fn with_calendar(mut self, backends: calendar::Backends) -> Options {
+        self.calendar = backends;
         self
     }
 
@@ -88,6 +99,7 @@ pub struct Daemon {
     tasks: Arc<tasks::Tasks>,
     token: Arc<str>,
     started: Instant,
+    calendar: Arc<calendar::Calendar>,
 }
 
 impl Daemon {
@@ -129,6 +141,11 @@ impl Daemon {
             models: o.models.clone(),
         });
         let modules = Arc::new(modules::ModuleRegistry::builtin());
+        let calendar = Arc::new(calendar::Calendar::new(
+            store.clone(),
+            time.clone(),
+            o.calendar.clone(),
+        ));
         let inbox = Arc::new(inbox::Inbox::new(
             store.clone(),
             time.clone(),
@@ -172,6 +189,11 @@ impl Daemon {
                         .with(Arc::new(tools::memory::Search::new(memory.clone())))
                         .with(Arc::new(tools::settings::SettingsGet(st.clone())))
                         .with(Arc::new(tools::settings::SettingsChange(st)))
+                        .with_in(
+                            calendar::MODULE,
+                            None,
+                            Arc::new(tools::calendar::CalendarEvents(calendar.clone())),
+                        )
                         .with_in(
                             inbox::MODULE,
                             None,
@@ -235,6 +257,7 @@ impl Daemon {
             tasks,
             token: Arc::from(token),
             started: Instant::now(),
+            calendar,
         })
     }
 
@@ -249,6 +272,10 @@ impl Daemon {
 
     pub fn backup(&self) -> &Arc<backup::Backup> {
         &self.backup
+    }
+
+    pub fn calendar(&self) -> &Arc<calendar::Calendar> {
+        &self.calendar
     }
 
     pub fn inbox(&self) -> &Arc<inbox::Inbox> {
@@ -279,6 +306,7 @@ impl Daemon {
             .merge(memory_api::routes())
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))
+            .merge(calendar_api::routes().with_state(self.calendar.clone()))
             .merge(inbox_api::routes().with_state(self.inbox.clone()))
             .merge(clarify_api::routes().with_state(self.clarify.clone()))
             .merge(tasks_api::routes().with_state(self.tasks.clone()))

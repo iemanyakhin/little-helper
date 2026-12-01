@@ -1,0 +1,294 @@
+//! The system calendar store (EventKit on macOS) behind [`EventStore`] (spec: calendar-read,
+//! "EventKit access only on explicit connect"; add-calendar-read design §4).
+//!
+//! Plain data in, plain data out, so the adapter in `lh-calendar` and the daemon are tested on any
+//! OS with [`FakeEventStore`]. Only [`system`] touches EventKit, and only [`EventStore::request_access`]
+//! can show the system permission dialog; callers use it on an explicit user action.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(target_os = "macos")]
+mod eventkit_macos;
+
+/// Calendar authorization as the system reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    NotDetermined,
+    Restricted,
+    Denied,
+    FullAccess,
+    WriteOnly,
+}
+
+impl Access {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::NotDetermined => "not_determined",
+            Access::Restricted => "restricted",
+            Access::Denied => "denied",
+            Access::FullAccess => "full_access",
+            Access::WriteOnly => "write_only",
+        }
+    }
+}
+
+/// A calendar of the system store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EkCalendar {
+    pub id: String,
+    pub title: String,
+    /// Account the calendar belongs to ("iCloud", "Exchange", "On My Mac").
+    pub source: Option<String>,
+}
+
+/// Event status (EKEventStatus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EkStatus {
+    None,
+    Confirmed,
+    Tentative,
+    Cancelled,
+}
+
+/// Event availability (EKEventAvailability); `NotSupported` when the calendar has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EkAvailability {
+    NotSupported,
+    Busy,
+    Free,
+    Tentative,
+    Unavailable,
+}
+
+/// One occurrence as EventKit returns it (recurrences are already expanded).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EkEvent {
+    pub calendar_id: String,
+    /// `calendarItemExternalIdentifier` (the iCalendar UID when there is one), else the
+    /// event identifier.
+    pub uid: String,
+    pub title: String,
+    pub location: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub start: f64,
+    pub end: f64,
+    pub all_day: bool,
+    /// IANA name of the event's zone; `None` for floating events.
+    pub tz: Option<String>,
+    pub status: EkStatus,
+    pub availability: EkAvailability,
+    pub recurring: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventStoreError {
+    /// No EventKit on this system.
+    Unsupported,
+    /// Access is not `FullAccess`.
+    PermissionDenied(Access),
+    /// The access request did not finish (no answer in time).
+    Timeout,
+    Other(String),
+}
+
+impl std::fmt::Display for EventStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EventStoreError::Unsupported => write!(f, "EventKit is only available on macOS"),
+            EventStoreError::PermissionDenied(a) => write!(
+                f,
+                "no access to calendars ({}); allow it in System Settings → Privacy & Security → Calendars",
+                a.as_str()
+            ),
+            EventStoreError::Timeout => write!(f, "the calendar access request got no answer"),
+            EventStoreError::Other(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+impl std::error::Error for EventStoreError {}
+
+/// The system calendar store. Calls block; run them off the async runtime.
+pub trait EventStore: Send + Sync {
+    /// Whether EventKit exists here at all.
+    fn supported(&self) -> bool {
+        true
+    }
+    /// Current authorization; never shows a dialog.
+    fn status(&self) -> Access;
+    /// Ask the user for full access (shows the system dialog when undecided). Only for an
+    /// explicit user action such as `lh calendar connect eventkit`.
+    fn request_access(&self) -> Result<Access, EventStoreError>;
+    /// Event calendars. Fails unless access is `FullAccess`.
+    fn calendars(&self) -> Result<Vec<EkCalendar>, EventStoreError>;
+    /// Occurrences overlapping `[start, end)` (Unix seconds) in the given calendars (all when
+    /// empty). Fails unless access is `FullAccess`.
+    fn events(
+        &self,
+        start: f64,
+        end: f64,
+        calendar_ids: &[String],
+    ) -> Result<Vec<EkEvent>, EventStoreError>;
+}
+
+/// The store of this system: EventKit on macOS, [`Unsupported`] elsewhere. Creating it does not
+/// touch EventKit; the first call does.
+pub fn system() -> std::sync::Arc<dyn EventStore> {
+    #[cfg(target_os = "macos")]
+    {
+        std::sync::Arc::new(eventkit_macos::EventKit::new())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::sync::Arc::new(Unsupported)
+    }
+}
+
+/// No system calendar store (Linux, tests).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Unsupported;
+
+impl EventStore for Unsupported {
+    fn supported(&self) -> bool {
+        false
+    }
+    fn status(&self) -> Access {
+        Access::Restricted
+    }
+    fn request_access(&self) -> Result<Access, EventStoreError> {
+        Err(EventStoreError::Unsupported)
+    }
+    fn calendars(&self) -> Result<Vec<EkCalendar>, EventStoreError> {
+        Err(EventStoreError::Unsupported)
+    }
+    fn events(&self, _: f64, _: f64, _: &[String]) -> Result<Vec<EkEvent>, EventStoreError> {
+        Err(EventStoreError::Unsupported)
+    }
+}
+
+/// A scripted store for tests: status, the answer to a request, calendars and events.
+#[derive(Debug)]
+pub struct FakeEventStore {
+    status: Mutex<Access>,
+    /// What the user answers when asked.
+    answer: Access,
+    calendars: Vec<EkCalendar>,
+    events: Mutex<Vec<EkEvent>>,
+    requests: AtomicUsize,
+    reads: AtomicUsize,
+}
+
+impl FakeEventStore {
+    pub fn new(status: Access, answer: Access) -> FakeEventStore {
+        FakeEventStore {
+            status: Mutex::new(status),
+            answer,
+            calendars: Vec::new(),
+            events: Mutex::new(Vec::new()),
+            requests: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn with_calendar(mut self, id: &str, title: &str) -> FakeEventStore {
+        self.calendars.push(EkCalendar {
+            id: id.into(),
+            title: title.into(),
+            source: Some("iCloud".into()),
+        });
+        self
+    }
+
+    pub fn with_event(self, e: EkEvent) -> FakeEventStore {
+        self.events.lock().expect("fake").push(e);
+        self
+    }
+
+    /// Change the status (the user revoked or granted access in System Settings).
+    pub fn set_status(&self, a: Access) {
+        *self.status.lock().expect("fake") = a;
+    }
+
+    /// How many times access was requested.
+    pub fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+
+    /// How many event reads were made.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+
+    fn check(&self) -> Result<(), EventStoreError> {
+        match self.status() {
+            Access::FullAccess => Ok(()),
+            a => Err(EventStoreError::PermissionDenied(a)),
+        }
+    }
+}
+
+impl EventStore for FakeEventStore {
+    fn status(&self) -> Access {
+        *self.status.lock().expect("fake")
+    }
+
+    fn request_access(&self) -> Result<Access, EventStoreError> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        let mut s = self.status.lock().expect("fake");
+        if *s == Access::NotDetermined {
+            *s = self.answer;
+        }
+        Ok(*s)
+    }
+
+    fn calendars(&self) -> Result<Vec<EkCalendar>, EventStoreError> {
+        self.check()?;
+        Ok(self.calendars.clone())
+    }
+
+    fn events(
+        &self,
+        start: f64,
+        end: f64,
+        calendar_ids: &[String],
+    ) -> Result<Vec<EkEvent>, EventStoreError> {
+        self.check()?;
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        Ok(self
+            .events
+            .lock()
+            .expect("fake")
+            .iter()
+            .filter(|e| e.start < end && (e.end > start || e.end == e.start && e.start >= start))
+            .filter(|e| calendar_ids.is_empty() || calendar_ids.contains(&e.calendar_id))
+            .cloned()
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_never_reads() {
+        let s = Unsupported;
+        assert!(!s.supported());
+        assert_eq!(s.request_access(), Err(EventStoreError::Unsupported));
+        assert_eq!(s.calendars(), Err(EventStoreError::Unsupported));
+    }
+
+    #[test]
+    fn fake_asks_and_remembers() {
+        let s = FakeEventStore::new(Access::NotDetermined, Access::FullAccess)
+            .with_calendar("c1", "Home");
+        assert!(matches!(
+            s.calendars(),
+            Err(EventStoreError::PermissionDenied(_))
+        ));
+        assert_eq!(s.request_access(), Ok(Access::FullAccess));
+        assert_eq!(s.requests(), 1);
+        assert_eq!(s.calendars().unwrap().len(), 1);
+    }
+}

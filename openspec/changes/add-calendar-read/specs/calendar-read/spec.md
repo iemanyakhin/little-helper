@@ -22,7 +22,7 @@ CalDAV objects SHALL be parsed as iCalendar and expanded into occurrences in cod
 - **THEN** five occurrences are returned, the third at 15:00 UTC with the override's title, the others at 10:00 UTC
 
 #### Scenario: Daylight saving change keeps wall time
-- **GIVEN** a daily event at 09:00 America/New_York defined with a VTIMEZONE
+- **GIVEN** a daily event at 09:00 in an Outlook VTIMEZONE named "Eastern Standard Time"
 - **WHEN** 2026-10-31 to 2026-11-02 is expanded (DST ends on 2026-11-01)
 - **THEN** each occurrence starts at 09:00 local time, i.e. 13:00 UTC before the change and 14:00 UTC after
 

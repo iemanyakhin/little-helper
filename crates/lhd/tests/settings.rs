@@ -323,6 +323,7 @@ async fn modules_listed() {
     assert_eq!(
         ids(&p.tools),
         [
+            "calendar_events",
             "goal_add",
             "inbox_add",
             "inbox_clarify",
