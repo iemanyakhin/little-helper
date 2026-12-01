@@ -38,6 +38,9 @@ pub struct MemoryServer {
     daemon: Daemon,
     /// `mcp.allow_propose` as last read from the daemon.
     allow_propose: AtomicBool,
+    /// Client name from `initialize` (`clientInfo.name`, else `title`), kept here as well
+    /// because some clients' later requests arrive without the peer info attached.
+    client: std::sync::Mutex<Option<String>>,
 }
 
 impl MemoryServer {
@@ -45,6 +48,7 @@ impl MemoryServer {
         MemoryServer {
             daemon,
             allow_propose: AtomicBool::new(false),
+            client: std::sync::Mutex::new(None),
         }
     }
 
@@ -308,6 +312,9 @@ impl ServerHandler for MemoryServer {
                 ));
             }
         }
+        if let Some(name) = client_name(&request.client_info) {
+            *self.client.lock().expect("client lock") = Some(name);
+        }
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }
@@ -334,8 +341,8 @@ impl ServerHandler for MemoryServer {
         let client = context
             .peer
             .peer_info()
-            .map(|i| i.client_info.name.clone())
-            .filter(|n| !n.trim().is_empty())
+            .and_then(|i| client_name(&i.client_info))
+            .or_else(|| self.client.lock().expect("client lock").clone())
             .unwrap_or_else(|| "unknown".into());
         let known = matches!(request.name.as_ref(), SEARCH | GET)
             || (request.name == PROPOSE && self.allow_propose.load(Ordering::SeqCst));
@@ -751,5 +758,41 @@ mod tests {
             cursor_entry(&launch(true))["env"]["LH_HOME"],
             "/tmp/h \"x\""
         );
+    }
+}
+
+/// A readable client name: `clientInfo.name`, or its `title` when the name is empty.
+fn client_name(info: &rmcp::model::Implementation) -> Option<String> {
+    [Some(info.name.as_str()), info.title.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|n| !n.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod client_name_tests {
+    use super::client_name;
+    use rmcp::model::Implementation;
+
+    fn imp(name: &str, title: Option<&str>) -> Implementation {
+        let mut i = Implementation::from_build_env();
+        i.name = name.into();
+        i.title = title.map(str::to_string);
+        i
+    }
+
+    #[test]
+    fn name_preferred_then_title_then_none() {
+        assert_eq!(
+            client_name(&imp("codex-mcp-client", Some("Codex"))).as_deref(),
+            Some("codex-mcp-client")
+        );
+        assert_eq!(
+            client_name(&imp("  ", Some("Codex"))).as_deref(),
+            Some("Codex")
+        );
+        assert_eq!(client_name(&imp("", None)), None);
     }
 }
