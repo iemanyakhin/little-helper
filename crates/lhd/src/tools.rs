@@ -74,6 +74,8 @@ pub struct ToolCtx {
     pub call_id: String,
     /// Journal seq of the call's `tool_call` event (the source of facts it stores).
     pub event_seq: u64,
+    /// The turn's model runs on a local provider (memory tools may show private facts).
+    pub model_local: bool,
 }
 
 /// One tool. `call` returns the text for the model, or an error message.

@@ -16,8 +16,10 @@ rusqlite.workspace = true
 rust-stemmers = "1.2"
 serde.workspace = true
 serde_json.workspace = true
+tantivy.workspace = true
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
+tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

@@ -74,6 +74,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
             paths.config.clone(),
             Arc::new(models(&paths)?),
         )
+        .with_cache(paths.cache.clone())
         .with_tools(lhd::tools::Registry::standard(tool_env)),
     )?;
     // Install signal handlers before the port opens, so a SIGTERM that arrives right after

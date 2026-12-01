@@ -221,6 +221,8 @@ enum MemoryCommand {
     },
     /// Walk the queue of facts proposed from your conversations.
     Review,
+    /// Rebuild the memory search index from the store.
+    Reindex,
 }
 
 #[derive(Subcommand)]
@@ -355,6 +357,7 @@ async fn memory_command(daemon: &str, command: MemoryCommand) -> ExitCode {
         MemoryCommand::Pin { id, off } => memory::pin(daemon, &id, !off).await,
         MemoryCommand::Private { id, off } => memory::private(daemon, &id, !off).await,
         MemoryCommand::Review => memory::review(daemon).await,
+        MemoryCommand::Reindex => memory::reindex(daemon).await,
     }
 }
 

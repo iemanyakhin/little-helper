@@ -350,6 +350,8 @@ async fn run_loop(
             clock: ActiveClock::start(),
             untrusted_seen: false,
             call_seqs: HashMap::new(),
+            local: threads.models.is_local(&post.model),
+            memory_ids: None,
         };
         if let Err(e) = turn.run(&post, &mut rx).await {
             tracing::error!(thread = %thread_id, "turn failed internally: {e}");
@@ -452,6 +454,10 @@ struct Turn<'a> {
     untrusted_seen: bool,
     /// Journal seq of each `tool_call` event of this turn, by call id.
     call_seqs: HashMap<String, u64>,
+    /// The turn's model runs on a local provider (may see private facts).
+    local: bool,
+    /// Fact ids of the last journaled `memory_context` of this turn.
+    memory_ids: Option<Vec<String>>,
 }
 
 impl Turn<'_> {
@@ -639,13 +645,72 @@ impl Turn<'_> {
         Ok(())
     }
 
+    /// The system prompt with the memory block for the latest user message (spec:
+    /// memory-retrieval, "Context for each model call"), journaling `memory_context` when the
+    /// set of facts differs from the last one sent in this turn. Retrieval errors are logged
+    /// and the call goes out without memory.
+    async fn system_with_memory(&mut self, messages: &[Message]) -> Result<String> {
+        let mut system = system_prompt();
+        let query = messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .map(|m| {
+                m.parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        Part::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
+        let budget = self.threads.settings.current().memory.context_tokens;
+        let block = match self
+            .threads
+            .memory
+            .context(&query, self.local, budget)
+            .await
+        {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!(thread = %self.thread_id, "memory context unavailable: {e}");
+                None
+            }
+        };
+        let ids = block
+            .as_ref()
+            .map(|b| b.fact_ids.clone())
+            .unwrap_or_default();
+        if let Some(b) = block {
+            system.push_str("\n\n");
+            system.push_str(&b.text);
+        }
+        let changed = match &self.memory_ids {
+            None => !ids.is_empty(),
+            Some(prev) => prev != &ids,
+        };
+        if changed {
+            self.append(EventKind::MemoryContext {
+                turn_id: self.turn_id.clone(),
+                fact_ids: ids.clone(),
+            })
+            .await?;
+            self.memory_ids = Some(ids);
+        }
+        Ok(system)
+    }
+
     /// One streamed model call with the history rebuilt from the journal (design §3).
-    async fn model_step(&self, model: &str, limits: &AgentLimits) -> Result<Step> {
+    async fn model_step(&mut self, model: &str, limits: &AgentLimits) -> Result<Step> {
         let events = self.threads.events_after(self.thread_id, 0).await?;
+        let messages = history(&events);
+        let system = self.system_with_memory(&messages).await?;
         let req = ChatRequest {
             model: model.to_string(),
-            system: Some(system_prompt()),
-            messages: history(&events),
+            system: Some(system),
+            messages,
             tools: self.threads.tools.specs(),
             ..ChatRequest::default()
         };
@@ -702,6 +767,7 @@ impl Turn<'_> {
             turn_id: self.turn_id.clone(),
             call_id: call.id.clone(),
             event_seq: self.call_seqs.get(&call.id).copied().unwrap_or(0),
+            model_local: self.local,
         }
     }
 
@@ -1035,7 +1101,9 @@ pub fn history(events: &[ThreadEvent]) -> Vec<Message> {
                     b.user(t);
                 }
             }
-            EventKind::ApprovalRequested { .. } | EventKind::ApprovalResolved { .. } => {}
+            EventKind::ApprovalRequested { .. }
+            | EventKind::ApprovalResolved { .. }
+            | EventKind::MemoryContext { .. } => {}
         }
     }
     b.flush();

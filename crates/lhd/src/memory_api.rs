@@ -4,6 +4,7 @@
 //! - `GET|PATCH /v1/memory/facts/{id}`, `GET /v1/memory/facts/{id}/history`
 //! - `POST /v1/memory/facts/{id}/forget|erase|pin|private`
 //! - `GET /v1/memory/candidates`, `POST /v1/memory/candidates/{id}/accept|reject`
+//! - `POST /v1/memory/reindex` (spec: memory-retrieval)
 
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use axum::{Json, Router};
 use lh_memory::{Filter, NewFact};
 use lh_proto::{
     AcceptCandidate, ApiError, CandidateList, CandidateRejected, EditFact, EraseFact, FactErased,
-    FactList, NewFactRequest, SetPinned, SetPrivate,
+    FactList, NewFactRequest, Reindexed, SetPinned, SetPrivate,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -36,6 +37,11 @@ pub fn routes() -> Router<Arc<Threads>> {
         .route("/v1/memory/candidates", get(candidates))
         .route("/v1/memory/candidates/{id}/accept", post(accept))
         .route("/v1/memory/candidates/{id}/reject", post(reject))
+        .route("/v1/memory/reindex", post(reindex))
+}
+
+async fn reindex(State(t): State<Arc<Threads>>) -> Response {
+    respond(t.memory().reindex().await.map(|facts| Reindexed { facts }))
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {

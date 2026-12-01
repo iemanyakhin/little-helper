@@ -57,6 +57,8 @@ pub struct MemorySettings {
     pub extract: bool,
     /// Model for extraction; default: `default_model`.
     pub extract_model: Option<String>,
+    /// Token budget of the memory block added to each model call (spec: memory-retrieval).
+    pub context_tokens: usize,
 }
 
 impl Default for MemorySettings {
@@ -65,6 +67,7 @@ impl Default for MemorySettings {
             engine: MemoryEngine::Relate,
             extract: true,
             extract_model: None,
+            context_tokens: lh_memory::context::DEFAULT_BUDGET,
         }
     }
 }

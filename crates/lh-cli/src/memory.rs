@@ -1,5 +1,6 @@
-//! `lh memory list|show|add|edit|forget|erase|pin|private|review` through the daemon (specs:
-//! memory-facts "Memory API and CLI", memory-review "Review queue").
+//! `lh memory list|show|add|edit|forget|erase|pin|private|review|reindex` through the daemon
+//! (specs: memory-facts "Memory API and CLI", memory-review "Review queue", memory-retrieval
+//! "Index maintenance and performance").
 
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
@@ -7,7 +8,7 @@ use std::process::ExitCode;
 use lh_client::{Daemon, Error as Failure};
 use lh_proto::{
     AcceptCandidate, CandidateList, CandidateRejected, EditFact, EraseFact, FactErased, FactList,
-    FactSource, MemoryCandidate, MemoryFact, NewFactRequest, SetPinned, SetPrivate,
+    FactSource, MemoryCandidate, MemoryFact, NewFactRequest, Reindexed, SetPinned, SetPrivate,
 };
 
 use crate::chat::report;
@@ -182,6 +183,17 @@ pub async fn edit(base: &str, id: &str, text: &str) -> ExitCode {
             )
             .await?;
         println!("new version: {}", fact_line(&f));
+        Ok(())
+    }
+    .await;
+    run(&d, r)
+}
+
+pub async fn reindex(base: &str) -> ExitCode {
+    let d = Daemon::from_env(base);
+    let r = async {
+        let n: Reindexed = d.post("/v1/memory/reindex", &serde_json::json!({})).await?;
+        println!("search index rebuilt: {} facts", n.facts);
         Ok(())
     }
     .await;

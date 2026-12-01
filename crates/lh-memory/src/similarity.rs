@@ -107,7 +107,9 @@ pub fn stems(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn same_token(a: &str, b: &str) -> bool {
+/// Two stems count as one token when equal or when they differ only in the ending (see the
+/// module docs).
+pub fn same_token(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }

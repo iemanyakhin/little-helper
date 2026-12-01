@@ -6,9 +6,13 @@
 //! - [`similarity`]: duplicate/conflict heuristics without embeddings.
 //! - [`extract`]: the extraction prompt, schema and candidate post-processing.
 //! - [`lock`]: the single-owner lock of a store.
+//! - [`search`]: hybrid fact search (tantivy full text + entity neighborhood, RRF).
+//! - [`context`]: the memory block of a model call within a token budget.
 
+pub mod context;
 pub mod extract;
 pub mod lock;
+pub mod search;
 pub mod similarity;
 pub mod sqlite;
 

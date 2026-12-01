@@ -1,13 +1,15 @@
 //! Long-term memory in the daemon (specs: memory-graph-store, memory-facts, memory-review;
 //! add-memory-facts design §1–§6): the engine chosen by `memory.engine`, the review queue in
-//! `lh.db`, and extraction after finished turns.
+//! `lh.db`, extraction after finished turns, and retrieval (spec: memory-retrieval): the search
+//! index kept in step with every write, hybrid search and the memory block of model calls.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use lh_memory::{Fact, Filter, Kind, MemoryGraph, NewFact, Source, extract, similarity};
+use lh_memory::search::{SearchIndex, SearchOptions};
+use lh_memory::{Fact, Filter, Kind, MemoryGraph, NewFact, Source, context, extract, similarity};
 use lh_models::{ChatRequest, Event, Message};
 use lh_proto::{EventKind, FactSource, MemoryCandidate, MemoryFact};
 
@@ -17,6 +19,12 @@ use crate::threads::Threads;
 
 /// Directory of the memory stores inside the data directory.
 pub const DIR: &str = "memory";
+
+/// Directory of the search index inside the cache directory (rebuildable, not backed up).
+pub const INDEX_DIR: &str = "memory-index";
+
+/// At most this many ranked facts are considered for a memory block.
+const CONTEXT_CANDIDATES: usize = 100;
 
 /// Candidates older than this expire (spec: memory-review, "Review queue").
 pub const CANDIDATE_TTL_DAYS: i64 = 30;
@@ -102,9 +110,10 @@ pub fn parse_kind(k: Option<&str>) -> Result<Kind> {
     }
 }
 
-/// The opened memory: engine, review queue, clock.
+/// The opened memory: engine, search index, review queue, clock.
 pub struct Memory {
     graph: Arc<dyn MemoryGraph>,
+    index: Arc<SearchIndex>,
     store: Store,
     clock: Clock,
     last_us: Mutex<i64>,
@@ -130,14 +139,43 @@ pub fn open_graph(data_dir: &Path, engine: MemoryEngine) -> anyhow::Result<Arc<d
     })
 }
 
+/// Every fact of the store, current and past (what the search index holds).
+fn all_facts(g: &dyn MemoryGraph) -> lh_memory::Result<Vec<Fact>> {
+    g.list(&Filter {
+        include_history: true,
+        ..Filter::default()
+    })
+}
+
+/// A fact found by search, with its fused score.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub fact: Fact,
+    pub score: f64,
+}
+
 impl Memory {
-    pub fn new(graph: Arc<dyn MemoryGraph>, store: Store, clock: Clock) -> Memory {
-        Memory {
+    /// Open the memory over `graph` with its search index in `<cache>/memory-index/`; a
+    /// missing, corrupt or out-of-step index is rebuilt from the store.
+    pub fn open(
+        graph: Arc<dyn MemoryGraph>,
+        cache_dir: &Path,
+        store: Store,
+        clock: Clock,
+    ) -> anyhow::Result<Memory> {
+        let facts = all_facts(graph.as_ref())?;
+        let dir = cache_dir.join(INDEX_DIR);
+        let (index, rebuilt) = SearchIndex::open(&dir, &facts)?;
+        if rebuilt {
+            tracing::info!(facts = facts.len(), dir = %dir.display(), "memory search index rebuilt");
+        }
+        Ok(Memory {
             graph,
+            index: Arc::new(index),
             store,
             clock,
             last_us: Mutex::new(i64::MIN),
-        }
+        })
     }
 
     pub fn engine(&self) -> &'static str {
@@ -164,6 +202,98 @@ impl Memory {
             .map_err(MemoryError::from)
     }
 
+    /// Run a write on the blocking pool and index the facts it changed before returning
+    /// (spec: memory-retrieval, "Index maintenance"). If indexing fails the index is rebuilt
+    /// from the store; only when that fails too is the error returned.
+    async fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&dyn MemoryGraph) -> lh_memory::Result<(T, Changed)> + Send + 'static,
+    ) -> Result<T> {
+        let idx = self.index.clone();
+        self.call(move |g| {
+            let (out, ch) = f(g)?;
+            let r = match &ch {
+                Changed::Put(v) => idx.put(v),
+                Changed::Removed(ids) => idx.remove(ids),
+            };
+            if let Err(e) = r {
+                tracing::warn!("memory search index update failed, rebuilding: {e}");
+                idx.rebuild(&all_facts(g)?)?;
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Rebuild the search index from the store; returns the number of indexed facts.
+    pub async fn reindex(&self) -> Result<usize> {
+        let idx = self.index.clone();
+        self.call(move |g| {
+            let facts = all_facts(g)?;
+            idx.rebuild(&facts)?;
+            Ok(facts.len())
+        })
+        .await
+    }
+
+    /// Hybrid search (spec: memory-retrieval, "Hybrid fact search"), facts resolved from the
+    /// store, best first.
+    pub async fn search(&self, query: &str, o: SearchOptions) -> Result<Vec<Found>> {
+        let idx = self.index.clone();
+        let q = query.to_string();
+        self.call(move |g| {
+            let mut out = Vec::new();
+            for h in idx.search(&q, &o)? {
+                if let Some(fact) = g.get(&h.id)? {
+                    out.push(Found {
+                        fact,
+                        score: h.score,
+                    });
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// The memory block for a model call answering `query` (spec: memory-retrieval, "Context
+    /// for each model call"): pinned current facts, then the best ranked current facts, within
+    /// `budget` tokens; private facts only when `local`. `None` when no fact applies.
+    pub async fn context(
+        &self,
+        query: &str,
+        local: bool,
+        budget: usize,
+    ) -> Result<Option<context::Block>> {
+        let o = SearchOptions {
+            limit: CONTEXT_CANDIDATES,
+            include_history: false,
+            include_private: local,
+        };
+        let pinned_ids = self.index.pinned(&o);
+        let ranked = self.search(query, o).await?;
+        let pinned = self
+            .call(move |g| {
+                let mut v = Vec::new();
+                for id in pinned_ids {
+                    if let Some(f) = g.get(&id)? {
+                        v.push(f);
+                    }
+                }
+                Ok(v)
+            })
+            .await?;
+        // the store has the last word on privacy and validity
+        let ok = |f: &Fact| f.is_current() && (local || !f.private);
+        let pinned: Vec<Fact> = pinned.into_iter().filter(|f| ok(f)).collect();
+        let ranked: Vec<Fact> = ranked
+            .into_iter()
+            .map(|h| h.fact)
+            .filter(|f| ok(f))
+            .collect();
+        Ok(context::build(&pinned, &ranked, budget))
+    }
+
     /// Synchronous read (approval descriptions are prepared synchronously).
     pub fn get_now(&self, id: &str) -> Result<Option<Fact>> {
         Ok(self.graph.get(id)?)
@@ -186,7 +316,23 @@ impl Memory {
 
     pub async fn add(&self, f: NewFact) -> Result<Fact> {
         let now = self.now();
-        self.call(move |g| g.add(f, &now)).await
+        self.write(move |g| {
+            let f = g.add(f, &now)?;
+            Ok((f.clone(), Changed::Put(vec![f])))
+        })
+        .await
+    }
+
+    /// Replace a current fact by a new version.
+    async fn supersede(&self, old: String, new: NewFact) -> Result<Fact> {
+        let now = self.now();
+        self.write(move |g| {
+            let f = g.supersede(&old, new, &now)?;
+            let mut v = vec![f.clone()];
+            v.extend(g.get(&old)?);
+            Ok((f, Changed::Put(v)))
+        })
+        .await
     }
 
     /// A new version of a current fact; absent fields keep their value.
@@ -207,20 +353,30 @@ impl Memory {
             private: old.private,
             pinned: old.pinned,
         };
-        let now = self.now();
-        let id = id.to_string();
-        self.call(move |g| g.supersede(&id, new, &now)).await
+        self.supersede(id.to_string(), new).await
     }
 
     pub async fn forget(&self, id: &str) -> Result<Fact> {
         let now = self.now();
         let id = id.to_string();
-        self.call(move |g| g.end(&id, &now)).await
+        self.write(move |g| {
+            let f = g.end(&id, &now)?;
+            Ok((f.clone(), Changed::Put(vec![f])))
+        })
+        .await
     }
 
     pub async fn erase(&self, id: &str) -> Result<()> {
         let id = id.to_string();
-        self.call(move |g| g.erase(&id)).await
+        self.write(move |g| {
+            let chain = g.history(&id)?;
+            g.erase(&id)?;
+            Ok((
+                (),
+                Changed::Removed(chain.into_iter().map(|f| f.id).collect()),
+            ))
+        })
+        .await
     }
 
     pub async fn set_flags(
@@ -230,7 +386,11 @@ impl Memory {
         private: Option<bool>,
     ) -> Result<Fact> {
         let id = id.to_string();
-        self.call(move |g| g.set_flags(&id, pinned, private)).await
+        self.write(move |g| {
+            let f = g.set_flags(&id, pinned, private)?;
+            Ok((f.clone(), Changed::Put(vec![f])))
+        })
+        .await
     }
 
     /// Drop candidates older than [`CANDIDATE_TTL_DAYS`].
@@ -293,10 +453,7 @@ impl Memory {
             None => None,
         };
         let fact = match replace {
-            Some(old) => {
-                let now = self.now();
-                self.call(move |g| g.supersede(&old.id, new, &now)).await?
-            }
+            Some(old) => self.supersede(old.id, new).await?,
             None => self.add(new).await?,
         };
         let cid = id.to_string();
@@ -340,6 +497,14 @@ impl Memory {
         }
         Ok(out)
     }
+}
+
+/// Facts a write changed, for the search index.
+enum Changed {
+    /// New or changed facts.
+    Put(Vec<Fact>),
+    /// Erased fact ids.
+    Removed(Vec<String>),
 }
 
 /// What extraction needs from a finished turn.

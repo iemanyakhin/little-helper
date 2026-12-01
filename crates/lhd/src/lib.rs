@@ -33,6 +33,8 @@ pub use threads::{Live, ModelClient, Threads};
 pub struct Options {
     pub data_dir: PathBuf,
     pub config_dir: PathBuf,
+    /// Rebuildable caches (the memory search index). Default: `cache` next to `data_dir`.
+    pub cache_dir: PathBuf,
     pub models: Arc<dyn ModelClient>,
     /// Tools offered to the model (the built-in ones unless a test injects others).
     pub tools: Arc<tools::Registry>,
@@ -41,13 +43,21 @@ pub struct Options {
 
 impl Options {
     pub fn new(data_dir: PathBuf, config_dir: PathBuf, models: Arc<dyn ModelClient>) -> Options {
+        let cache_dir = data_dir.with_file_name("cache");
         Options {
             data_dir,
             config_dir,
+            cache_dir,
             models,
             tools: Arc::new(tools::Registry::builtin()),
             clock: store::system_clock(),
         }
+    }
+
+    /// Use this cache directory.
+    pub fn with_cache(mut self, dir: PathBuf) -> Options {
+        self.cache_dir = dir;
+        self
     }
 
     /// Replace the tool registry.
@@ -88,12 +98,18 @@ impl Daemon {
         let engine = settings.current().memory.engine;
         let graph = memory::open_graph(&o.data_dir, engine)?;
         tracing::info!(engine = engine.as_str(), "memory store opened");
-        let memory = Arc::new(memory::Memory::new(graph, store.clone(), o.clock.clone()));
+        let memory = Arc::new(memory::Memory::open(
+            graph,
+            &o.cache_dir,
+            store.clone(),
+            o.clock.clone(),
+        )?);
         // Memory tools need the opened store, so they join the registry here.
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => Arc::new(
                 r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
-                    .with(Arc::new(tools::memory::Forget::new(memory.clone()))),
+                    .with(Arc::new(tools::memory::Forget::new(memory.clone())))
+                    .with(Arc::new(tools::memory::Search::new(memory.clone()))),
             ),
             Err(shared) => {
                 tracing::warn!("tool registry is shared; memory tools not registered");

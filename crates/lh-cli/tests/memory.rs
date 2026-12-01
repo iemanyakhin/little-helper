@@ -252,3 +252,22 @@ fn cli_review_accept_with_edit() {
         .success()
         .stdout(contains("nothing to review"));
 }
+
+/// add-memory-retrieval: `lh memory reindex` rebuilds the search index from the store.
+#[test]
+fn cli_reindex() {
+    let env = Env::start(vec![], "");
+    env.lh()
+        .args(["memory", "add", "Пишу отчёты по ГОСТ"])
+        .assert()
+        .success();
+    env.lh()
+        .args(["memory", "add", "Не пьёт кофе"])
+        .assert()
+        .success();
+    env.lh()
+        .args(["memory", "reindex"])
+        .assert()
+        .success()
+        .stdout(contains("search index rebuilt: 2 facts"));
+}

@@ -1,10 +1,12 @@
 //! Agent memory tools (spec: memory-facts, "Agent memory tools"; design §7): `memory_remember`
 //! and `memory_forget`, both risk `write`, so the user approves each call; the approval card
-//! shows the exact fact text. Neither can erase.
+//! shows the exact fact text. Neither can erase. `memory_search` (risk `read`; spec:
+//! memory-retrieval, "Search tool") looks facts up, with history on request.
 
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use lh_memory::search::SearchOptions;
 use lh_memory::{NewFact, Source};
 use lh_proto::Risk;
 use serde_json::{Value, json};
@@ -166,6 +168,93 @@ impl Tool for Forget {
             let id = args["fact_id"].as_str().unwrap_or("");
             let f = self.memory.forget(id).await.map_err(|e| e.to_string())?;
             Ok(json!({"forgotten": f.id, "text": f.text}).to_string())
+        })
+    }
+}
+
+/// Default and largest number of `memory_search` results.
+const SEARCH_DEFAULT: usize = 10;
+const SEARCH_MAX: usize = 50;
+
+/// `memory_search {query, include_history?, limit?}`: hybrid search over remembered facts.
+/// Private facts are left out unless the turn's model is local.
+pub struct Search {
+    memory: Arc<Memory>,
+}
+
+impl Search {
+    pub fn new(memory: Arc<Memory>) -> Search {
+        Search { memory }
+    }
+}
+
+impl Tool for Search {
+    fn name(&self) -> &str {
+        "memory_search"
+    }
+
+    fn description(&self) -> &str {
+        "Search long-term memory about the user (facts, preferences, people, rules). Relevant facts are already listed in the Memory block of the system prompt; use this for an explicit lookup, or with include_history: true for what used to be true (past addresses, old preferences). Returns {facts: [{id, text, kind, current, valid_from, valid_to, source, score}]}, best first."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to look for, in words (any language)."},
+                "include_history": {"type": "boolean", "description": "Also return facts that were replaced or forgotten, with their validity periods. Default: false."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": SEARCH_MAX, "description": "At most this many facts (default 10)."}
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        })
+    }
+
+    fn risk(&self) -> Risk {
+        Risk::Read
+    }
+
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let query = args["query"].as_str().unwrap_or("").trim().to_string();
+            if query.is_empty() {
+                return Err("`query` must not be empty".into());
+            }
+            let limit = args["limit"]
+                .as_u64()
+                .map_or(SEARCH_DEFAULT, |n| n as usize)
+                .clamp(1, SEARCH_MAX);
+            let o = SearchOptions {
+                limit,
+                include_history: args["include_history"].as_bool().unwrap_or(false),
+                // Private facts never go to a cloud model (spec: memory-retrieval).
+                include_private: ctx.model_local,
+            };
+            let found = self
+                .memory
+                .search(&query, o)
+                .await
+                .map_err(|e| e.to_string())?;
+            let facts: Vec<Value> = found
+                .into_iter()
+                .filter(|h| ctx.model_local || !h.fact.private)
+                .map(|h| {
+                    let current = h.fact.is_current();
+                    let score = (h.score * 10_000.0).round() / 10_000.0;
+                    let f = crate::memory::wire(h.fact);
+                    json!({
+                        "id": f.id,
+                        "text": f.text,
+                        "kind": f.kind,
+                        "current": current,
+                        "valid_from": f.valid_from,
+                        "valid_to": f.valid_to,
+                        "source": f.source,
+                        "score": score,
+                    })
+                })
+                .collect();
+            Ok(json!({ "facts": facts }).to_string())
         })
     }
 }

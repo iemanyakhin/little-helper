@@ -278,6 +278,13 @@ pub enum EventKind {
         turn_id: String,
         user_seq: u64,
     },
+    /// The remembered facts sent with the turn's model call (spec: memory-retrieval,
+    /// "Transparency event"): journaled before the first call that carries facts and again
+    /// when a later call of the turn carries another set.
+    MemoryContext {
+        turn_id: String,
+        fact_ids: Vec<String>,
+    },
 }
 
 impl EventKind {
@@ -295,6 +302,7 @@ impl EventKind {
             EventKind::ApprovalRequested { .. } => "approval_requested",
             EventKind::ApprovalResolved { .. } => "approval_resolved",
             EventKind::SteerApplied { .. } => "steer_applied",
+            EventKind::MemoryContext { .. } => "memory_context",
         }
     }
 
@@ -311,7 +319,8 @@ impl EventKind {
             | EventKind::ToolResult { turn_id, .. }
             | EventKind::ApprovalRequested { turn_id, .. }
             | EventKind::ApprovalResolved { turn_id, .. }
-            | EventKind::SteerApplied { turn_id, .. } => Some(turn_id),
+            | EventKind::SteerApplied { turn_id, .. }
+            | EventKind::MemoryContext { turn_id, .. } => Some(turn_id),
         }
     }
 }
@@ -467,6 +476,13 @@ pub struct MemoryFact {
     /// The fact that replaced this one.
     #[serde(default)]
     pub superseded_by: Option<String>,
+}
+
+/// `POST /v1/memory/reindex` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reindexed {
+    /// Facts (current and past) in the rebuilt index.
+    pub facts: usize,
 }
 
 /// `GET /v1/memory/facts` and `GET /v1/memory/facts/{id}/history` response.

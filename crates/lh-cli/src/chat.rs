@@ -492,6 +492,11 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
                 out.push_str(&format!("[approval {tool}: {}]\n", decision.as_str()))
             }
             EventKind::SteerApplied { .. } => out.push_str("[delivered into the running turn]\n"),
+            EventKind::MemoryContext { fact_ids, .. } => out.push_str(&format!(
+                "[memory_context: {} fact(s): {}]\n",
+                fact_ids.len(),
+                fact_ids.join(", ")
+            )),
         }
     }
     out
