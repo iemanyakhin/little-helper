@@ -26,7 +26,9 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().unwrap();
+    // Not under /tmp: inside the Linux sandbox /tmp is a throwaway tmpfs, so writes there
+    // succeed without touching the real disk and would hide the "outside" check.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
     let work = home.join("work");
     std::fs::create_dir(&work).unwrap();
