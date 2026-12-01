@@ -14,6 +14,20 @@ ADR 0005 and the Tauri spike (`spikes/tauri/`): debug build ~63 s cold / ~4 s in
 8. **CI:** new job `desktop` on macOS (`cargo build -p lh-desktop`) and Ubuntu (installs `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`), plus `node --test apps/desktop/ui/tests`.
 9. **Testing:** Rust commands tested against an in-process `lhd` (as CLI tests do); UI logic via node tests; end-to-end UI by a live check with the user (WebDriver for Tauri on macOS is not available).
 
+## Deviations during implementation
+
+1. **SSE parser moved to `lh-proto::sse`** (`lh-models` re-exports it as `lh_models::sse`). `lh-client` needs it, and depending on `lh-models` would compile `jsonschema`, OAuth and model protocols into the desktop app for one parser.
+2. **`lh-client` also holds the service install** (`lh_client::service::{Ctx, install}`), moved from `lh-cli`, so the app and `lh service install` share it. The CLI keeps its own `lhd` lookup (`--lhd` or next to `lh`); the app searches next to its executable (where a bundled sidecar lands), then, in debug builds only, `target/debug/lhd` of the checkout.
+3. **Stream items** are `{event}`, `{delta}` or `{reconnecting: {error}}`; the last tells the UI the connection broke (banner) while `follow` reconnects with backoff (250 ms doubling to 5 s) from the last committed seq. `lh chat` keeps a single, non-resuming stream, as before.
+4. **Commands added** to the list in §2: `unfollow`, `get_shortcut`, `set_shortcut`, `hide_quick`, `open_in_main`. `send_message` without a thread id creates the thread first, titled after the first line of the text (≤ 60 characters), because the daemon does not title threads. A window has at most one `follow` (keyed by window label); a new one replaces it. Text deltas are ephemeral: deltas sent before the window subscribed are not replayed, the committed `assistant_message` fills them in.
+5. **Capabilities:** the app's commands are declared with `tauri_build::AppManifest` and granted one by one (`allow-<command>`), plus `core:default` for IPC, channels and events. The three plugins are used from Rust only, so no plugin permission is granted to the webview. CSP also has `style-src 'self'`, `img-src 'self' data:` and `freezePrototype`; still no loopback `connect-src`.
+6. **`GET /v1/models` key states:** a secret-store read error maps to `missing` (static keys) or `signed_out` (OAuth) with a `key_error` text (no secret); a failed or slow (10 s) catalog gives `catalog_error` instead of failing the request. `ModelClient` gained `providers()` and `has_provider()` with defaults, so test fakes keep compiling.
+7. **`PATCH /v1/settings`** edits only the top-level `default_model:` line (or adds it first), keeping comments and other keys, then writes atomically. A `settings.yaml` that does not parse is left untouched and the request fails with 500 `settings_write`.
+8. **Quick ask shortcut** is stored in `<config>/desktop.json` (`quick_shortcut`), not in `settings.yaml`: only the app reads it. A shortcut that cannot be registered is reported in the settings dialog (`get_shortcut` returns `registered: false` and the error); the previous one stays active.
+9. **Closing the main window hides it** (the app keeps the shortcut); the Dock icon (macOS `Reopen`) or a second launch shows it again. Window state is saved by the plugin in Tauri's app config dir, not in the Little Helper config dir.
+10. **Tests:** `lhd` has a `testing` feature (scripted offline `EchoModel`, a `note_write` tool with risk `write`, `TestDaemon`) used by `lh-client` and `lh-desktop` tests; "Daemon down then installed" uses a fake `ServiceManager` whose `load` starts that daemon. The single-instance scenario has no automated test (needs two GUI processes); it is in the live check 4.2.
+11. **CI:** `cargo test --workspace` includes non-default members, so the `rust` job runs `--workspace --exclude lh-desktop`; the `desktop` job builds, lints and tests `lh-desktop` and runs the node tests on macOS and Ubuntu.
+
 ## Risks / Trade-offs
 
 - [No automated UI e2e on macOS] → reducer/unit tests + scripted live checklist.
