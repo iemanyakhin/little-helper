@@ -16,5 +16,5 @@
 
 - [x] 3.1 One live request to Ollama `qwen3:8b` with reasoning off answers without thinking
   - 2026-12-01, Ollama 0.40.19, the chat-completions body of this adapter (`stream: true`, `"reasoning_effort": "none"`): answer "Tuesday", 2 completion tokens, no `reasoning` deltas, 4.3 s including model load.
-- [ ] 3.2 fmt, clippy, tests, `openspec validate --all --strict`
+- [x] 3.2 fmt, clippy, tests, `openspec validate --all --strict`
 - [ ] 3.3 Live temporal fallback with the default ChatGPT model and reasoning off (needs Keychain access without a dialog)
