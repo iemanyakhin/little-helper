@@ -36,3 +36,11 @@
   5. `lh chat "разреши шеллу сеть"` → the call must fail without an approval card (protected key).
   6. `lh module disable productivity`; `lh settings get modules` → enabled false. Optional: edit `settings.yaml` by hand and watch `curl -N -H "Authorization: Bearer $(cat ~/Library/Application\ Support/Little\ Helper/api-token)" http://127.0.0.1:38470/v1/settings/events` print `settings_changed` with source `file`.
   7. Desktop app: the default-model picker still works (settings endpoint is additive).
+
+## 7. Review fixes (2026-12-01, docs/reviews/2026-12-01-night.md)
+
+- [x] 7.1 `settings_change` checks every path of the patch: a parent key (`memory: {engine: …}`, `tools: null`) cannot reach a protected key (`protected_key_behind_a_parent_refused`)
+- [x] 7.2 Module state read for each tool call of a batch (`module_turned_off_in_the_same_batch_stops_its_tools`)
+- [x] 7.3 Free-form objects (`time.prefs`) merged per RFC 7396 (`free_form_object_is_merged`)
+- [x] 7.4 A broken edit keeps the last good settings (`broken_edit_keeps_the_last_good_settings`)
+- [x] 7.5 Settings and module routes need the token (`settings_routes_require_the_token`)

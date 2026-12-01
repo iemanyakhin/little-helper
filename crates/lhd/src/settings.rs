@@ -474,25 +474,26 @@ fn stamp(path: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
-fn parse(path: &Path) -> SettingsFile {
+/// The settings in the file; a missing or empty file is the defaults, an unreadable or invalid
+/// one an error.
+fn try_parse(path: &Path) -> Result<SettingsFile, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SettingsFile::default(),
-        Err(e) => {
-            tracing::warn!(file = %path.display(), "cannot read settings: {e}");
-            return SettingsFile::default();
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SettingsFile::default()),
+        Err(e) => return Err(format!("cannot read settings: {e}")),
     };
     if text.trim().is_empty() {
-        return SettingsFile::default();
+        return Ok(SettingsFile::default());
     }
-    match serde_norway::from_str::<SettingsFile>(&text) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(file = %path.display(), "invalid settings, ignored: {e}");
-            SettingsFile::default()
-        }
-    }
+    serde_norway::from_str::<SettingsFile>(&text).map_err(|e| format!("invalid settings: {e}"))
+}
+
+/// [`try_parse`] at start: an invalid file means the defaults.
+fn parse(path: &Path) -> SettingsFile {
+    try_parse(path).unwrap_or_else(|e| {
+        tracing::warn!(file = %path.display(), "{e}; using the defaults");
+        SettingsFile::default()
+    })
 }
 
 /// The settings as a JSON document (every key present; unset options are `null`).
@@ -749,7 +750,16 @@ impl Settings {
         let now = stamp(&self.0.path);
         let mut s = self.0.state.lock().expect("settings");
         if s.stamp != now {
-            let new = parse(&self.0.path);
+            // A broken edit (half-saved file, typo) keeps the last good settings instead of
+            // falling back to the defaults, which could widen e.g. `tools.fs.roots`.
+            let new = match try_parse(&self.0.path) {
+                Ok(new) => new,
+                Err(e) => {
+                    tracing::warn!(file = %self.0.path.display(), "{e}; keeping the last good settings");
+                    s.stamp = now;
+                    return s.file.clone();
+                }
+            };
             let keys = diff_keys(&to_doc(&s.file), &to_doc(&new));
             *s = State {
                 stamp: now,
@@ -1105,6 +1115,24 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         std::fs::write(t.path().join(FILE_NAME), "default_model: [").unwrap();
         assert_eq!(Settings::load(t.path()).default_model(), None);
+    }
+
+    /// settings "Broken edit keeps the last good settings".
+    #[test]
+    fn broken_edit_keeps_the_last_good_settings() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "tools:\n  fs:\n    roots: [\"~/Notes\"]\n").unwrap();
+        let s = Settings::load(t.path());
+        let roots = Some(vec!["~/Notes".to_string()]);
+        assert_eq!(s.current().tools.fs.roots, roots);
+        let mut rx = s.subscribe();
+        std::fs::write(&p, "tools:\n  fs:\n    roots: [\"~/Notes\"\n  oops").unwrap();
+        assert_eq!(s.current().tools.fs.roots, roots);
+        assert!(rx.try_recv().is_err(), "no change event for a broken edit");
+        // a fixed file is read again
+        std::fs::write(&p, "tools:\n  fs:\n    roots: [\"~/Work\"]\n").unwrap();
+        assert_eq!(s.current().tools.fs.roots, Some(vec!["~/Work".to_string()]));
     }
 
     fn ok(_: &SettingsFile) -> Result<(), String> {
