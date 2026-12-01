@@ -5,11 +5,18 @@ Shares the user's memory with other AI agents through MCP, read-mostly and witho
 ## ADDED Requirements
 
 ### Requirement: MCP server over stdio
-`lh mcp serve` SHALL run an MCP server on stdio that connects to the running daemon; if the daemon is not running it SHALL fail the MCP initialization (or, for clients of protocol versions without `initialize`, each request) with an error telling how to start it. The client name for the access log SHALL come from the request's `_meta` client info when present, else from the handshake. It SHALL expose `memory_search` (query, limit, include_history) and `memory_get` (id) returning fact text, kind, validity and source.
+`lh mcp serve` SHALL run an MCP server on stdio that connects to the running daemon; if the daemon is not running it SHALL fail the MCP initialization (or, for clients of protocol versions without `initialize`, each request) with an error telling how to start it. It SHALL expose `memory_search` (query, limit, include_history) and `memory_get` (id) returning fact text, kind, validity and source.
 
 #### Scenario: Search from another agent
 - **WHEN** an MCP client calls `memory_search` with "отчёты"
 - **THEN** it receives matching current facts such as "Пишу отчёты по ГОСТ" with ids
+
+### Requirement: Client identity
+The client name used in the access log SHALL come from the request's `_meta` client info (MCP versions without `initialize`) when present, else from the `initialize` handshake, else `unknown`.
+
+#### Scenario: Stateless client named in request meta
+- **WHEN** a client sends `tools/call` without `initialize`, naming itself `codex-mcp-client` in `_meta`
+- **THEN** the access log entry shows `codex-mcp-client`
 
 ### Requirement: No private facts over MCP
 Facts marked private SHALL never be returned by any MCP tool, regardless of query or id.
