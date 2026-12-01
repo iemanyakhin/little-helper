@@ -568,6 +568,30 @@ fn leaves(patch: &Value, defaults: &Value) -> Result<Vec<(Vec<String>, Value)>, 
     Ok(out)
 }
 
+/// RFC 7396 merge of `patch` into `target`: objects merge member-wise, `null` removes a member,
+/// anything else replaces.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(p) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(Map::new());
+    }
+    let t = target.as_object_mut().expect("object");
+    for (k, v) in p {
+        if v.is_null() {
+            t.remove(k);
+        } else {
+            merge_patch(t.entry(k.clone()).or_insert(Value::Null), v);
+        }
+    }
+}
+
+fn value_at<'a>(doc: &'a Value, path: &[String]) -> Option<&'a Value> {
+    path.iter().try_fold(doc, |v, k| v.as_object()?.get(k))
+}
+
 /// Set (or, for `null`, remove) a leaf in a raw document; parents left empty are removed.
 fn apply_leaf(doc: &mut Value, path: &[String], value: &Value) {
     if !doc.is_object() {
@@ -576,10 +600,15 @@ fn apply_leaf(doc: &mut Value, path: &[String], value: &Value) {
     let obj = doc.as_object_mut().expect("object");
     let (first, rest) = path.split_first().expect("non-empty path");
     if rest.is_empty() {
-        if value.is_null() {
-            obj.remove(first);
-        } else {
-            obj.insert(first.clone(), value.clone());
+        match value {
+            Value::Null => {
+                obj.remove(first);
+            }
+            // a free-form object (e.g. `time.prefs`) is merged, not replaced (RFC 7396)
+            Value::Object(_) => merge_patch(obj.entry(first.clone()).or_insert(Value::Null), value),
+            v => {
+                obj.insert(first.clone(), v.clone());
+            }
         }
         return;
     }
@@ -825,6 +854,17 @@ impl Settings {
                 return Err(PatchError::Invalid(e.to_string()));
             }
         };
+        // a merged free-form object is written as its merged value
+        let leaves: Vec<(Vec<String>, Value)> = leaves
+            .into_iter()
+            .map(|(p, v)| match v {
+                Value::Object(_) => {
+                    let merged = value_at(&raw_new, &p).cloned().unwrap_or(Value::Null);
+                    (p, merged)
+                }
+                v => (p, v),
+            })
+            .collect();
         let keys: Vec<String> = leaves.iter().map(|(p, _)| p.join(".")).collect();
         if let Some((k, m)) = validate(&new)
             .into_iter()
@@ -1231,6 +1271,35 @@ mod tests {
             std::fs::read_to_string(&p).unwrap(),
             "agent:\n  max_steps: 3\n"
         );
+    }
+
+    /// A free-form object (`time.prefs`) is merged per RFC 7396, not replaced.
+    #[test]
+    fn free_form_object_is_merged() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join(FILE_NAME);
+        std::fs::write(&p, "# mine\ntime:\n  prefs:\n    week_start: sun\n").unwrap();
+        let s = Settings::load(t.path());
+        s.patch(
+            &serde_json::json!({"time": {"prefs": {"deadline_time": "17:00"}}}),
+            &ok,
+        )
+        .unwrap();
+        let prefs = s.current().time.prefs.unwrap();
+        assert_eq!(
+            prefs,
+            serde_json::json!({"week_start": "sun", "deadline_time": "17:00"})
+        );
+        s.patch(
+            &serde_json::json!({"time": {"prefs": {"week_start": null}}}),
+            &ok,
+        )
+        .unwrap();
+        assert_eq!(
+            s.current().time.prefs.unwrap(),
+            serde_json::json!({"deadline_time": "17:00"})
+        );
+        assert!(std::fs::read_to_string(&p).unwrap().starts_with("# mine\n"));
     }
 
     /// settings "Comments kept".
