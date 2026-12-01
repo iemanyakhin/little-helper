@@ -41,7 +41,15 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
         .collect();
     assert_eq!(
         ids,
-        ["os", "data_dir", "git", "local_model", "office", "daemon"]
+        [
+            "os",
+            "data_dir",
+            "git",
+            "local_model",
+            "office",
+            "sandbox",
+            "daemon"
+        ]
     );
     let model = v["checks"]
         .as_array()
@@ -57,6 +65,32 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
     // git is present on dev machines and CI, so the only possible fail is absent here
     assert_eq!(v["ok"], true);
     out.success();
+}
+
+/// platform-sandbox "Availability probe": `ok` with the mechanism name, or `warn` with what to
+/// install.
+#[test]
+fn availability_probe() {
+    let home = tempfile::tempdir().unwrap();
+    let out = lh(&home).args(["doctor", "--json"]).assert();
+    let v: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let c = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "sandbox")
+        .expect("sandbox check")
+        .clone();
+    let msg = c["message"].as_str().unwrap();
+    if cfg!(target_os = "macos") {
+        assert_eq!(c["status"], "ok", "{c}");
+        assert!(msg.contains("Seatbelt"), "{msg}");
+    } else if c["status"] == "ok" {
+        assert!(msg.contains("bubblewrap"), "{msg}");
+    } else {
+        assert_eq!(c["status"], "warn", "{c}");
+        assert!(msg.contains("bwrap"), "{msg}");
+    }
 }
 
 #[test]

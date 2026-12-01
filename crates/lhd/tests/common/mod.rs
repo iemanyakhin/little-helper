@@ -407,12 +407,20 @@ pub async fn start() -> Harness {
 }
 
 pub async fn start_in(home: tempfile::TempDir) -> Harness {
+    start_with(home, test_tools).await
+}
+
+/// A daemon whose tools come from `registry` (given the test-tool controls).
+pub async fn start_with(
+    home: tempfile::TempDir,
+    registry: impl FnOnce(&TestTools) -> Registry,
+) -> Harness {
     lh_models::init_tls();
     let (model, calls) = fake_model();
     let tools = TestTools::default();
     let d = lhd::Daemon::open(
         lhd::Options::new(home.path().join("data"), home.path().join("config"), model)
-            .with_tools(test_tools(&tools)),
+            .with_tools(registry(&tools)),
     )
     .unwrap();
     let listener = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();

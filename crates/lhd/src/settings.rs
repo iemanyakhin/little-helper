@@ -20,6 +20,69 @@ pub struct SettingsFile {
     /// Agent loop limits (spec: agent-loop, "Turn limits").
     #[serde(default)]
     pub agent: AgentLimits,
+    /// Built-in tools (spec: file-tools, shell-tool).
+    #[serde(default)]
+    pub tools: ToolSettings,
+}
+
+/// `tools:` section of `settings.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ToolSettings {
+    pub fs: FsSettings,
+    pub web: Toggle,
+    pub shell: ShellSettings,
+}
+
+/// `tools.fs`: file tools and the folders they may touch.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct FsSettings {
+    /// Register `fs_*` tools (read at daemon start).
+    pub enabled: bool,
+    /// Root folders (`~` allowed). `None`: the defaults from `lh_platform::paths::default_roots`.
+    pub roots: Option<Vec<String>>,
+}
+
+impl Default for FsSettings {
+    fn default() -> Self {
+        FsSettings {
+            enabled: true,
+            roots: None,
+        }
+    }
+}
+
+/// An `enabled` flag (read at daemon start).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Toggle {
+    pub enabled: bool,
+}
+
+impl Default for Toggle {
+    fn default() -> Self {
+        Toggle { enabled: true }
+    }
+}
+
+/// `tools.shell`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ShellSettings {
+    /// Register `shell_run` (read at daemon start).
+    pub enabled: bool,
+    /// Allow network access inside the sandbox (default off).
+    pub network: bool,
+}
+
+impl Default for ShellSettings {
+    fn default() -> Self {
+        ShellSettings {
+            enabled: true,
+            network: false,
+        }
+    }
 }
 
 /// `agent:` section of `settings.yaml`.
@@ -125,6 +188,24 @@ mod tests {
         assert_eq!(a.max_steps, 3);
         assert_eq!(a.max_turn_seconds, 600);
         assert_eq!(a.max_turn_tokens, 200_000);
+    }
+
+    #[test]
+    fn tool_settings_default_and_partial() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        let d = s.current().tools;
+        assert!(d.fs.enabled && d.web.enabled && d.shell.enabled);
+        assert!(!d.shell.network);
+        assert_eq!(d.fs.roots, None);
+        std::fs::write(
+            t.path().join(FILE_NAME),
+            "tools:\n  fs:\n    roots: [\"~/Work\"]\n  shell:\n    network: true\n",
+        )
+        .unwrap();
+        let d = s.current().tools;
+        assert_eq!(d.fs.roots, Some(vec!["~/Work".to_string()]));
+        assert!(d.shell.network && d.shell.enabled);
     }
 
     #[test]

@@ -686,8 +686,30 @@ impl Turn<'_> {
             let risk = reg.risk(&c.name);
             // Unknown tools and invalid arguments never reach the user: they fail at once.
             let valid = reg.check(&c.name, &c.args).is_ok();
+            // Risky calls are checked and described (diff, command) before anyone is asked;
+            // a call that cannot run fails at once instead of asking the user (design §3).
+            let mut details = None;
+            if valid && risk != Risk::Read {
+                match reg.prepare(&c.name, &c.args) {
+                    Ok(d) => details = d,
+                    Err(e) => {
+                        self.record(
+                            c,
+                            Outcome {
+                                content: e,
+                                is_error: true,
+                                original_bytes: None,
+                                untrusted: false,
+                                duration: Duration::ZERO,
+                            },
+                        )
+                        .await?;
+                        continue;
+                    }
+                }
+            }
             if valid && risk != Risk::Read && self.needs_approval(&c.name, risk).await? {
-                match self.wait_approval(c, risk).await? {
+                match self.wait_approval(c, risk, details).await? {
                     Some(Decision::Deny) => {
                         self.record(
                             c,
@@ -731,7 +753,12 @@ impl Turn<'_> {
     }
 
     /// Journal the request, wait for the user or a stop; `None` when stopped.
-    async fn wait_approval(&mut self, c: &ToolCall, risk: Risk) -> Result<Option<Decision>> {
+    async fn wait_approval(
+        &mut self,
+        c: &ToolCall,
+        risk: Risk,
+        details: Option<String>,
+    ) -> Result<Option<Decision>> {
         let (tx, rx) = oneshot::channel();
         // register before the request is visible, so an immediate answer finds it
         self.runner
@@ -745,6 +772,7 @@ impl Turn<'_> {
             tool: c.name.clone(),
             args: c.args.clone(),
             risk,
+            details,
         })
         .await?;
         self.threads

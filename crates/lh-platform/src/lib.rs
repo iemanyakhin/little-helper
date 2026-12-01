@@ -3,4 +3,5 @@
 pub mod browser;
 pub mod fs;
 pub mod paths;
+pub mod sandbox;
 pub mod secrets;

@@ -15,6 +15,11 @@ anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 futures.workspace = true
+globset.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+html2text.workspace = true
+ignore.workspace = true
 jiff.workspace = true
 jsonschema.workspace = true
 ring.workspace = true
@@ -22,6 +27,9 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_norway.workspace = true
+similar.workspace = true
+reqwest.workspace = true
+url.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true
 tokio.workspace = true
@@ -31,7 +39,6 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 lh-models = { workspace = true, features = ["mock"] }
 tempfile.workspace = true
-reqwest.workspace = true
 assert_cmd.workspace = true
 predicates.workspace = true
 

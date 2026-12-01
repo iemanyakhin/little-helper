@@ -16,7 +16,15 @@ fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> Check {
 pub async fn run(daemon: &str, json: bool) -> ExitCode {
     let ollama = std::env::var("LH_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
     let (model, daemon_check) = tokio::join!(local_model(&ollama), daemon_reachable(daemon));
-    let report = DoctorReport::new(vec![os(), data_dir(), git(), model, office(), daemon_check]);
+    let report = DoctorReport::new(vec![
+        os(),
+        data_dir(),
+        git(),
+        model,
+        office(),
+        sandbox(),
+        daemon_check,
+    ]);
     if json {
         println!(
             "{}",
@@ -106,6 +114,14 @@ fn office() -> Check {
             CheckStatus::Warn,
             "LibreOffice (soffice) not found; office previews will be unavailable",
         ),
+    }
+}
+
+/// OS sandbox for `shell_run` (spec: platform-sandbox, "Availability probe").
+fn sandbox() -> Check {
+    match lh_platform::sandbox::probe() {
+        Ok(m) => check("sandbox", CheckStatus::Ok, m.name()),
+        Err(e) => check("sandbox", CheckStatus::Warn, e.message),
     }
 }
 

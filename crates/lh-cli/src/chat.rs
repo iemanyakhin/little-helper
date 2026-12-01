@@ -204,6 +204,9 @@ async fn chat_inner(
         // skip requests already answered elsewhere (seen later in the same batch)
         asks.retain(|a| !follow.resolved.contains(&a.call_id));
         for a in asks {
+            if let Some(d) = &a.details {
+                eprintln!("{d}");
+            }
             if !interactive {
                 eprintln!(
                     "approval needed: {} ({}) {}\n  run: lh approve {id} {} allow|deny|allow-thread",
@@ -295,6 +298,7 @@ struct Ask {
     tool: String,
     risk: Risk,
     args: serde_json::Value,
+    details: Option<String>,
 }
 
 enum Action {
@@ -421,6 +425,7 @@ impl Follow {
                 tool,
                 args,
                 risk,
+                details,
                 ..
             } => {
                 self.end_line();
@@ -429,6 +434,7 @@ impl Follow {
                     tool,
                     risk,
                     args,
+                    details,
                 })
             }
             EventKind::ApprovalResolved {
@@ -547,10 +553,23 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
                 };
                 out.push_str(&format!("[{tool} {status}: {first}{more}]\n"));
             }
-            EventKind::ApprovalRequested { tool, risk, .. } => out.push_str(&format!(
-                "[approval requested: {tool} ({})]\n",
-                risk.as_str()
-            )),
+            EventKind::ApprovalRequested {
+                tool,
+                risk,
+                details,
+                ..
+            } => {
+                out.push_str(&format!(
+                    "[approval requested: {tool} ({})]\n",
+                    risk.as_str()
+                ));
+                if let Some(d) = details {
+                    out.push_str(d);
+                    if !d.ends_with('\n') {
+                        out.push('\n');
+                    }
+                }
+            }
             EventKind::ApprovalResolved { tool, decision, .. } => {
                 out.push_str(&format!("[approval {tool}: {}]\n", decision.as_str()))
             }

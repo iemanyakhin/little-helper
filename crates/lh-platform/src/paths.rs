@@ -98,6 +98,58 @@ pub fn current() -> Paths {
     resolve(Os::current(), &Env::from_process())
 }
 
+/// Home directory of the current user.
+pub fn home() -> PathBuf {
+    Env::from_process().home
+}
+
+/// Directories holding secrets that tools and sandboxed commands must never read
+/// (spec: file-tools "Secret deny-list", platform-sandbox "Sandbox policy"): SSH, GnuPG, cloud
+/// and tool credentials, the OS keychain, and Little Helper's own data and config.
+pub fn secret_dirs(home: &Path, lh: &Paths) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".config/gh",
+        ".codex",
+        ".lor",
+        "Library/Keychains",
+    ]
+    .iter()
+    .map(|d| home.join(d))
+    .collect();
+    for d in [&lh.data, &lh.config] {
+        if !v.contains(d) {
+            v.push(d.clone());
+        }
+    }
+    v
+}
+
+/// File name patterns (globs) of secret files refused by file tools wherever they are.
+pub const SECRET_FILE_NAMES: &[&str] = &[
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "id_ed25519*",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    "credentials.json",
+];
+
+/// Default root folders for file tools: `~/Documents`, `~/Desktop`, `~/Downloads`,
+/// `~/Projects` (callers skip the ones that do not exist).
+pub fn default_roots(home: &Path) -> Vec<PathBuf> {
+    ["Documents", "Desktop", "Downloads", "Projects"]
+        .iter()
+        .map(|d| home.join(d))
+        .collect()
+}
+
 /// Create `dir` (with parents) if missing and check that it is writable.
 pub fn ensure_dir(dir: &Path) -> Result<()> {
     let io = |context, source| Error::Io {

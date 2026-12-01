@@ -1,0 +1,161 @@
+//! platform-sandbox scenarios on the host OS: real `sandbox-exec` on macOS, real `bwrap` on
+//! Linux. When the mechanism is missing or blocked (e.g. user namespaces disabled on a CI
+//! runner) the tests print why and pass without running anything.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use lh_platform::sandbox::{self, Mechanism, Policy};
+
+fn mechanism() -> Option<Mechanism> {
+    match sandbox::probe() {
+        Ok(m) => Some(m),
+        Err(e) => {
+            eprintln!("SKIPPED: no usable sandbox on this machine: {e}");
+            None
+        }
+    }
+}
+
+/// A fake home with `work/` (the working folder) and `.ssh/id_ed25519`.
+struct Fixture {
+    _dir: tempfile::TempDir,
+    home: PathBuf,
+    work: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(dir.path()).unwrap();
+    let work = home.join("work");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519"), "PRIVATE KEY MATERIAL").unwrap();
+    Fixture {
+        _dir: dir,
+        home,
+        work,
+    }
+}
+
+fn policy(f: &Fixture) -> Policy {
+    let mut p = Policy::new(&f.work);
+    p.deny_read = vec![f.home.join(".ssh")];
+    p.env = sandbox::scrub_env(std::env::vars_os());
+    p.timeout = Duration::from_secs(30);
+    p
+}
+
+#[tokio::test]
+async fn environment_scrubbed() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let mut p = policy(&f);
+    let daemon_env: Vec<(OsString, OsString)> = vec![
+        ("PATH".into(), "/usr/bin:/bin".into()),
+        ("OPENROUTER_API_KEY".into(), "sk-or-test".into()),
+        ("GITHUB_TOKEN".into(), "ghp_test".into()),
+        ("LANG".into(), "C".into()),
+    ];
+    p.env = sandbox::scrub_env(daemon_env);
+    let o = sandbox::run(&m, &p, "env").await.unwrap();
+    assert_eq!(o.exit_code, Some(0), "{o:?}");
+    assert!(!o.stdout.contains("OPENROUTER_API_KEY"), "{}", o.stdout);
+    assert!(!o.stdout.contains("sk-or-test"), "{}", o.stdout);
+    assert!(!o.stdout.contains("GITHUB_TOKEN"), "{}", o.stdout);
+    assert!(o.stdout.contains("LANG=C"), "{}", o.stdout);
+}
+
+#[tokio::test]
+async fn availability_probe() {
+    // The host probe either finds a working mechanism or says what to install.
+    match sandbox::probe() {
+        Ok(m) => {
+            let name = m.name();
+            if cfg!(target_os = "macos") {
+                assert!(name.starts_with("Seatbelt"), "{name}");
+            } else {
+                assert!(name.starts_with("bubblewrap"), "{name}");
+            }
+        }
+        Err(e) => {
+            if cfg!(target_os = "macos") {
+                panic!("sandbox-exec must work on macOS: {e}");
+            }
+            assert!(e.message.contains("bwrap"), "{e}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn write_inside_workdir_and_tmp_allowed_outside_denied() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let outside = f.home.join("outside.txt");
+    let cmd = format!(
+        "touch inside.txt && touch \"$TMPDIR/t.txt\" && echo ok; touch '{}'",
+        outside.display()
+    );
+    let o = sandbox::run(&m, &policy(&f), &cmd).await.unwrap();
+    assert!(o.stdout.contains("ok"), "{o:?}");
+    assert!(f.work.join("inside.txt").exists());
+    assert_ne!(o.exit_code, Some(0), "{o:?}");
+    let err = o.stderr.to_lowercase();
+    assert!(
+        err.contains("operation not permitted")
+            || err.contains("read-only file system")
+            || err.contains("permission denied"),
+        "{}",
+        o.stderr
+    );
+    assert!(!outside.exists(), "file created outside the working folder");
+}
+
+#[tokio::test]
+async fn network_denied() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let cmd = format!("curl -sS --max-time 5 http://127.0.0.1:{port}/ && echo CONNECTED");
+    let o = sandbox::run(&m, &policy(&f), &cmd).await.unwrap();
+    assert!(!o.stdout.contains("CONNECTED"), "{o:?}");
+    assert_ne!(o.exit_code, Some(0), "{o:?}");
+    assert!(listener.accept().is_err(), "a connection reached the host");
+}
+
+#[tokio::test]
+async fn secret_not_readable() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let cmd = format!("cat '{}'", f.home.join(".ssh/id_ed25519").display());
+    let o = sandbox::run(&m, &policy(&f), &cmd).await.unwrap();
+    assert_ne!(o.exit_code, Some(0), "{o:?}");
+    assert!(!o.stdout.contains("PRIVATE KEY"), "{o:?}");
+}
+
+#[tokio::test]
+async fn timeout_kills_process_group() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let mut p = policy(&f);
+    p.timeout = Duration::from_secs(1);
+    let start = std::time::Instant::now();
+    let o = sandbox::run(&m, &p, "sleep 1000 & echo $! > bg.pid; sleep 1000")
+        .await
+        .unwrap();
+    assert!(o.timed_out, "{o:?}");
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let pid = std::fs::read_to_string(f.work.join("bg.pid")).unwrap();
+    // On Linux the pid is inside bwrap's pid namespace; the namespace dies with bwrap.
+    if cfg!(target_os = "macos") {
+        let alive = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "background process {pid} survived");
+    }
+}

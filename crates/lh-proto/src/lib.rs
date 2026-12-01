@@ -260,6 +260,10 @@ pub enum EventKind {
         tool: String,
         args: serde_json::Value,
         risk: Risk,
+        /// What the call will do, for the user: a unified diff for file writes, the exact
+        /// command, working folder and network setting for shell commands.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<String>,
     },
     ApprovalResolved {
         turn_id: String,

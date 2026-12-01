@@ -22,9 +22,14 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Linux system deps (Secret Service client for keyring)
+      - name: Linux system deps (Secret Service client for keyring, bubblewrap for the shell sandbox)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config bubblewrap
+      # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor, which bwrap needs.
+      # Lift it so the sandbox tests really run; if that fails they print SKIPPED and pass.
+      - name: Allow unprivileged user namespaces (bwrap)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

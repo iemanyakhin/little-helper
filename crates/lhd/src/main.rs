@@ -38,11 +38,25 @@ fn models(paths: &lh_platform::paths::Paths) -> anyhow::Result<lh_models::Client
 async fn run(args: Args) -> anyhow::Result<()> {
     let addr = lhd::parse_listen(&args.listen)?;
     let paths = lh_platform::paths::current();
-    let daemon = lhd::Daemon::open(lhd::Options::new(
-        paths.data.clone(),
-        paths.config.clone(),
-        Arc::new(models(&paths)?),
-    ))?;
+    let tool_env = Arc::new(lhd::tools::ToolEnv::system(paths.clone()));
+    if let Err(e) = &tool_env.sandbox {
+        tracing::warn!("shell_run disabled: {e}");
+    }
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .date();
+    let removed = lhd::tools::fs::cleanup_backups(&paths.cache, today);
+    if removed > 0 {
+        tracing::info!(folders = removed, "removed file backups older than 7 days");
+    }
+    let daemon = lhd::Daemon::open(
+        lhd::Options::new(
+            paths.data.clone(),
+            paths.config.clone(),
+            Arc::new(models(&paths)?),
+        )
+        .with_tools(lhd::tools::Registry::standard(tool_env)),
+    )?;
     // Install signal handlers before the port opens, so a SIGTERM that arrives right after
     // the service becomes reachable is handled instead of killing the process.
     let shutdown = shutdown_signal()?;

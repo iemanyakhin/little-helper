@@ -11,6 +11,11 @@ lh-core.workspace = true
 directories.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { workspace = true, features = ["apple-native"] }
@@ -19,7 +24,7 @@ keyring = { workspace = true, features = ["apple-native"] }
 keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
-tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
 
 [lints]
 workspace = true
