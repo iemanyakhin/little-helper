@@ -120,8 +120,18 @@ impl TimeCtx {
         text: &str,
         local_only: bool,
     ) -> Result<Vec<Resolved>, String> {
-        let now = self.now();
-        let zone = self.zone();
+        self.resolve_text_at(text, self.now(), local_only).await
+    }
+
+    /// [`TimeCtx::resolve_text`] against another "now", e.g. the capture time of an Inbox item
+    /// (add-tasks-clarify: "завтра" written yesterday means today).
+    pub async fn resolve_text_at(
+        &self,
+        text: &str,
+        now: ZonedDateTime,
+        local_only: bool,
+    ) -> Result<Vec<Resolved>, String> {
+        let zone = now.time_zone().clone();
         let prefs = self.prefs().await;
         let parsed = parse_rules(text);
         let resolve = |e: &TemporalExpr| lh_time::resolve(e, now.timestamp(), &zone, &prefs);

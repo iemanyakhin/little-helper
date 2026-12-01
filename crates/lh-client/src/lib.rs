@@ -330,6 +330,63 @@ impl Daemon {
         Ok(Self::check(r).await?.json().await?)
     }
 
+    /// `POST /v1/inbox/{id}/clarify` (spec: tasks-clarify): a model call and a date fallback.
+    pub async fn clarify(&self, id: &str) -> Result<lh_proto::ClarifyCard, Error> {
+        self.post_with_timeout(
+            &format!("/v1/inbox/{id}/clarify"),
+            &serde_json::json!({}),
+            Duration::from_secs(150),
+        )
+        .await
+    }
+
+    /// `POST /v1/inbox/clarify`: one model call per item, sequentially.
+    pub async fn clarify_batch(
+        &self,
+        req: &lh_proto::BatchClarifyRequest,
+    ) -> Result<lh_proto::ClarifyBatch, Error> {
+        self.post_with_timeout("/v1/inbox/clarify", req, Duration::from_secs(60 * 60))
+            .await
+    }
+
+    /// `POST /v1/inbox/{id}/accept`.
+    pub async fn accept_card(
+        &self,
+        id: &str,
+        req: &lh_proto::AcceptRequest,
+    ) -> Result<lh_proto::ClarifyOutcome, Error> {
+        self.post(&format!("/v1/inbox/{id}/accept"), req).await
+    }
+
+    /// `POST /v1/inbox/accept`.
+    pub async fn accept_cards(
+        &self,
+        req: &lh_proto::BatchAcceptRequest,
+    ) -> Result<lh_proto::AcceptBatch, Error> {
+        self.post("/v1/inbox/accept", req).await
+    }
+
+    /// `POST /v1/inbox/{id}/reject`.
+    pub async fn reject_card(&self, id: &str) -> Result<lh_proto::Rejected, Error> {
+        self.post(&format!("/v1/inbox/{id}/reject"), &serde_json::json!({}))
+            .await
+    }
+
+    /// `GET /v1/inbox/suggestions`.
+    pub async fn cards(&self) -> Result<lh_proto::CardList, Error> {
+        self.get("/v1/inbox/suggestions").await
+    }
+
+    /// `GET /v1/tasks?status=` (`next`, `waiting`, …, or `all`).
+    pub async fn tasks(&self, status: &str) -> Result<lh_proto::TaskList, Error> {
+        self.get(&format!("/v1/tasks?status={status}")).await
+    }
+
+    /// `GET /v1/projects?status=` (`active`, …, or `all`).
+    pub async fn projects(&self, status: &str) -> Result<lh_proto::ProjectList, Error> {
+        self.get(&format!("/v1/projects?status={status}")).await
+    }
+
     /// One connection to `/v1/threads/{id}/stream?after=`: committed events after `after`, then
     /// live events and deltas. Ends with an error item when the connection breaks.
     pub async fn stream(

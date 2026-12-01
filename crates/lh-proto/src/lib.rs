@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 
 pub mod inbox;
 pub mod sse;
+pub mod tasks;
 
 pub use inbox::*;
+pub use tasks::*;
 
 /// Integer API version; bumped on incompatible changes.
 pub const API_VERSION: u32 = 1;
