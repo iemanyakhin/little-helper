@@ -23,7 +23,7 @@
 
 ## 4. Verification
 
-- [ ] 4.1 fmt, clippy, tests, `openspec validate --all --strict`
+- [x] 4.1 fmt, clippy, tests, `openspec validate --all --strict`; `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test dev_signing` with the entitlements. Not checked: a Linux build (no Linux target here; CI)
 - [ ] 4.2 Live check: EventKit (user, macOS; shows the system permission dialog once). Steps:
   1. `scripts/build-dev.sh` (signs `lhd` with the calendar entitlement), `lh service restart`.
   2. `codesign -d --entitlements - "$(which lhd)"` shows `com.apple.security.personal-information.calendars`; `otool -s __TEXT __info_plist "$(which lhd)" | head` is not empty.
