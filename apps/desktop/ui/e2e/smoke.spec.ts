@@ -2,6 +2,7 @@
 // `vite preview` serves dist/ with the CSP from src-tauri/tauri.conf.json.
 import { createRequire } from 'node:module'
 import { expect, test, type Page } from '@playwright/test'
+import { withFake } from './fake.ts'
 
 const axePath = createRequire(import.meta.url).resolve('axe-core/axe.min.js')
 
@@ -25,6 +26,7 @@ async function recordProblems(page: Page): Promise<string[]> {
 
 test('UI under the app CSP', async ({ page }) => {
   const problems = await recordProblems(page)
+  await withFake(page)
   const response = await page.goto('/#/components')
   expect(response?.headers()['content-security-policy']).toContain("default-src 'self'")
   await expect(page.getByRole('heading', { level: 1, name: 'Компоненты' })).toBeVisible()
@@ -65,6 +67,7 @@ for (const theme of ['light', 'dark'] as const) {
     const context = await browser.newContext({ bypassCSP: true, colorScheme: theme })
     const page = await context.newPage()
     await page.addInitScript((t) => localStorage.setItem('lh.theme', t), theme)
+    await withFake(page)
     await page.goto('/#/components')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await expect(page.getByRole('heading', { level: 1, name: 'Компоненты' })).toBeVisible()
@@ -82,8 +85,11 @@ for (const theme of ['light', 'dark'] as const) {
   })
 }
 
-test('legacy chat reachable', async ({ page }) => {
+test('legacy interface reachable', async ({ page }) => {
+  await withFake(page, { threads: [{ id: 'th-1', title: 'Старый разговор', events: [] }] })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Чат' }).click()
+  await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Старый интерфейс' }).click()
   await expect(page).toHaveURL(/\/legacy\/index\.html$/)
+  // the legacy chat works against the same app commands
+  await expect(page.getByText('Старый разговор')).toBeVisible()
 })

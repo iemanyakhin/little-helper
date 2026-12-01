@@ -1,6 +1,7 @@
 // View models the chat components render. A6 maps lhd thread events onto them.
 
-export type ToolStatus = 'running' | 'done' | 'error'
+/** `waiting`: the call waits for an approval; `cancelled`: denied or the turn ended. */
+export type ToolStatus = 'running' | 'done' | 'error' | 'waiting' | 'cancelled'
 
 export interface ToolCall {
   id: string
@@ -26,7 +27,7 @@ export interface DiffLine {
 }
 
 export type Decision = 'allow' | 'deny' | 'allow-thread'
-export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'auto'
+export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'auto' | 'allowed-thread' | 'cancelled'
 
 export interface Approval {
   id: string
@@ -34,8 +35,13 @@ export interface Approval {
   title: string
   skill: string
   /** Where data goes: «на устройстве» / «облако». */
-  dest: string
-  reversible: boolean
+  dest?: string
+  /** Whether the change can be undone; unknown (no line shown) when absent. */
+  reversible?: boolean
+  /** What the call will do in words or as a command (`approval_requested.details`). */
+  details?: string
+  /** A quoted text, e.g. the fact `memory_remember` will store. */
+  quote?: string
   path?: string
   diff?: DiffLine[]
   /** Raw tool arguments (JSON text), shown in Extended mode. */

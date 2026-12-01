@@ -9,8 +9,8 @@ use std::sync::Mutex;
 
 use lh_client::StreamItem;
 use lh_proto::{
-    CandidateRejected, Decision, FactErased, MemoryCandidate, MemoryFact, ModelList, SettingsView,
-    Thread, ThreadEvent,
+    CandidateRejected, Decision, FactErased, MemoryCandidate, MemoryFact, ModelList, ModuleList,
+    SettingsView, Thread, ThreadEvent,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -105,6 +105,21 @@ async fn get_settings(core: State<'_, Core>) -> Result<SettingsView> {
 #[tauri::command]
 async fn set_default_model(core: State<'_, Core>, model: String) -> Result<SettingsView> {
     core.set_default_model(&model).await
+}
+
+#[tauri::command]
+async fn list_modules(core: State<'_, Core>) -> Result<ModuleList> {
+    core.list_modules().await
+}
+
+#[tauri::command]
+async fn set_module(
+    core: State<'_, Core>,
+    id: String,
+    part: Option<String>,
+    enabled: bool,
+) -> Result<SettingsView> {
+    core.set_module(&id, part, enabled).await
 }
 
 /// Stream a thread to the calling window through `on_event` (replaces that window's
@@ -263,7 +278,7 @@ fn toggle_quick(app: &AppHandle) {
         }
         return;
     }
-    let r = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::App("legacy/quick.html".into()))
+    let r = WebviewWindowBuilder::new(app, QUICK, WebviewUrl::App("quick.html".into()))
         .title("Little Helper")
         .inner_size(560.0, 360.0)
         .resizable(false)
@@ -364,6 +379,8 @@ pub fn run() {
             memory_candidates,
             memory_accept,
             memory_reject,
+            list_modules,
+            set_module,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

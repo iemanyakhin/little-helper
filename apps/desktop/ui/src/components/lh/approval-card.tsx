@@ -12,6 +12,8 @@ const DONE: Record<Exclude<Approval['status'], 'pending'>, string> = {
   allowed: t.approvalAllowed,
   denied: t.approvalDenied,
   auto: t.approvalAuto,
+  'allowed-thread': t.approvalAllowedThread,
+  cancelled: t.approvalCancelled,
 }
 
 interface Props {
@@ -19,12 +21,14 @@ interface Props {
   onDecide: (id: string, d: Decision) => void
   /** Focus the card when it appears (the newest pending card in a chat). */
   autoFocus?: boolean
+  /** A decision was sent and the answer is awaited: buttons are disabled. */
+  busy?: boolean
 }
 
 // What will happen + three buttons, the same in both modes (approvals cannot be hidden
 // by the mode, ui-research §5 rule 4). Extended adds raw arguments and the rule.
 // Keys work while focus is inside the card, so two pending cards never both react.
-export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, autoFocus }: Props) {
+export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, autoFocus, busy = false }: Props) {
   const pending = a.status === 'pending'
   const titleId = `${a.id}-title`
   const ref = useRef<HTMLElement>(null)
@@ -35,7 +39,7 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
   }, [pending, autoFocus])
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (!pending) return
+    if (!pending || busy) return
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       onDecide(a.id, 'allow')
@@ -70,16 +74,25 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
           <Hand className="size-3.5" aria-hidden />
           {a.status === 'pending' ? t.approvalHeading : DONE[a.status]}
         </span>
-        <span className="text-small font-normal">
-          {a.skill} · {a.dest}
-        </span>
+        <span className="text-small font-normal">{a.dest ? `${a.skill} · ${a.dest}` : a.skill}</span>
       </header>
       <div className="flex flex-col gap-3 p-4">
         <h3 id={titleId} className="m-0 text-body-lg font-semibold">
           {a.title}
         </h3>
+        {a.quote && (
+          <blockquote className="m-0 border-l-2 border-accent-subtle-border pl-3 text-body-lg">{a.quote}</blockquote>
+        )}
         {a.diff && <DiffBlock path={a.path} lines={a.diff} />}
-        <p className="m-0 text-fg-2">{a.reversible ? t.approvalReversible : t.approvalIrreversible}</p>
+        {!a.diff && a.details && (
+          <pre className="m-0 overflow-auto rounded-sm bg-inset p-2 font-mono text-small whitespace-pre-wrap">
+            <span className="sr-only">{t.approvalCommand}: </span>
+            {a.details}
+          </pre>
+        )}
+        {a.reversible !== undefined && (
+          <p className="m-0 text-fg-2">{a.reversible ? t.approvalReversible : t.approvalIrreversible}</p>
+        )}
         <Extended>
           {(a.args || a.rule) && (
             <div className="flex flex-col gap-1" data-testid="approval-extended">
@@ -99,11 +112,18 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
         </Extended>
         {pending && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="primary" aria-keyshortcuts="Meta+Enter" onClick={() => onDecide(a.id, 'allow')}>
+            <Button
+              variant="primary"
+              aria-keyshortcuts="Meta+Enter"
+              disabled={busy}
+              onClick={() => onDecide(a.id, 'allow')}
+            >
               {t.approvalAllow} <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">⌘↩</Kbd>
             </Button>
-            <Button onClick={() => onDecide(a.id, 'allow-thread')}>{t.approvalAllowThread}</Button>
-            <Button variant="ghost" onClick={() => onDecide(a.id, 'deny')}>
+            <Button disabled={busy} onClick={() => onDecide(a.id, 'allow-thread')}>
+              {t.approvalAllowThread}
+            </Button>
+            <Button variant="ghost" disabled={busy} onClick={() => onDecide(a.id, 'deny')}>
               {t.approvalDeny}
             </Button>
             <span className="ml-auto text-small text-fg-2">{t.approvalKeys}</span>

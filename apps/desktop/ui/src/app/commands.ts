@@ -1,5 +1,4 @@
-// The ⌘K command registry. Commands for screens that are not migrated yet open the
-// legacy pages; the rest say they come later.
+// The ⌘K command registry. Screens that do not exist yet say they come later.
 
 import type { Command } from '@/lib/types'
 
@@ -12,6 +11,7 @@ export const COMMANDS: Command[] = [
   { id: 'go.chat', title: 'Чат', group: 'Перейти', keywords: ['chat', 'агент', 'спросить'] },
   { id: 'go.memory', title: 'Память', group: 'Перейти', keywords: ['memory', 'факты'] },
   { id: 'go.settings', title: 'Настройки', group: 'Перейти', keywords: ['settings', 'параметры'] },
+  { id: 'go.legacy', title: 'Старый интерфейс', group: 'Перейти', keywords: ['legacy', 'old', 'прежний'] },
   { id: 'go.components', title: 'Компоненты', group: 'Перейти', keywords: ['components', 'дизайн', 'storybook'] },
   { id: 'new.chat', title: 'Новый чат', group: 'Создать', keywords: ['chat', 'разговор', 'ветка'] },
   { id: 'new.task', title: 'Новая задача', group: 'Создать', keywords: ['task', 'добавить', 'захват'] },

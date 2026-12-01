@@ -30,6 +30,8 @@
     "allow-memory-erase",
     "allow-memory-candidates",
     "allow-memory-accept",
-    "allow-memory-reject"
+    "allow-memory-reject",
+    "allow-list-modules",
+    "allow-set-module"
   ]
 }

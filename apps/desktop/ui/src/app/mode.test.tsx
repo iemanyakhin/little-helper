@@ -6,6 +6,7 @@ import { ApprovalCard } from '@/components/lh/approval-card'
 import type { Approval } from '@/lib/types'
 import { memoryStorage, renderWith, stores } from '@/test-utils'
 import { App } from './App'
+import { installFakeTauri } from '@/testing/fake-tauri'
 import { Extended } from './mode'
 
 const approval: Approval = {
@@ -31,7 +32,9 @@ describe('modes', () => {
     const user = userEvent.setup()
     const storage = memoryStorage()
     const s = stores(storage)
+    installFakeTauri()
     render(<App {...s} />)
+    await screen.findByRole('textbox', { name: 'Сообщение' })
     expect(screen.queryByTestId('status-bar')).toBeNull()
     await user.keyboard('{Meta>}k{/Meta}')
     const dialog = await screen.findByRole('dialog')

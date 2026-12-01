@@ -14,6 +14,17 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
-  build: { target: 'safari16', outDir: 'dist', emptyOutDir: true },
+  build: {
+    target: 'safari16',
+    outDir: 'dist',
+    emptyOutDir: true,
+    // The main window and the quick ask window (src-tauri: WebviewUrl "quick.html").
+    rollupOptions: {
+      input: {
+        main: path.resolve(import.meta.dirname, 'index.html'),
+        quick: path.resolve(import.meta.dirname, 'quick.html'),
+      },
+    },
+  },
   preview: { headers: { 'Content-Security-Policy': csp } },
 })

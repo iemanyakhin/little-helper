@@ -26,4 +26,6 @@ pub const COMMANDS: &[&str] = &[
     "memory_candidates",
     "memory_accept",
     "memory_reject",
+    "list_modules",
+    "set_module",
 ];

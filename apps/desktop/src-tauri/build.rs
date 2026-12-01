@@ -47,5 +47,13 @@ fn ensure_frontend() {
          <a href=\"legacy/index.html\">Открыть текущий интерфейс</a></p></body></html>\n",
     )
     .expect("write placeholder index.html");
+    // The quick ask window loads `quick.html`; without the new UI it gets the legacy page.
+    fs::write(
+        dist.join("quick.html"),
+        "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"refresh\" content=\"0; url=legacy/quick.html\">\
+         <title>Little Helper</title></head><body></body></html>\n",
+    )
+    .expect("write placeholder quick.html");
     fs::write(&marker, "written by apps/desktop/src-tauri/build.rs\n").expect("write marker");
 }

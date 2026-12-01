@@ -675,3 +675,43 @@ async fn shortcut_setting() {
     e.core.save_desktop_settings(&s).unwrap();
     assert_eq!(e.core.shortcut(), "CmdOrCtrl+Shift+K");
 }
+
+/// redesign-desktop-shell "Toggle the productivity module": the Settings page turns a module
+/// and one of its parts on and off through `set_module`; other keys are out of its reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn toggle_the_productivity_module() {
+    let e = Env::running().await;
+    let m = e.core.list_modules().await.unwrap();
+    let p = m.modules.iter().find(|m| m.id == "productivity").unwrap();
+    assert!(!p.enabled);
+    let v = e.core.set_module("productivity", None, true).await.unwrap();
+    assert_eq!(v.values["modules"]["productivity"]["enabled"], true);
+    let m = e.core.list_modules().await.unwrap();
+    assert!(
+        m.modules
+            .iter()
+            .find(|m| m.id == "productivity")
+            .unwrap()
+            .enabled
+    );
+    let part = p.parts[0].id.clone();
+    let v = e
+        .core
+        .set_module("productivity", Some(part.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(v.values["modules"]["productivity"][&part], false);
+    // names are checked: no path tricks, unknown parts rejected by the daemon
+    let err = e
+        .core
+        .set_module("productivity", Some("../tools".into()), true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+    let err = e
+        .core
+        .set_module("productivity", Some("enabeld".into()), true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request", "{err:?}");
+}

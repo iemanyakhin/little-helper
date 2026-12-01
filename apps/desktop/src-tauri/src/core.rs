@@ -11,8 +11,8 @@ use lh_client::service::{self, Ctx};
 use lh_client::{Daemon, StreamItem};
 use lh_proto::{
     AcceptCandidate, CandidateList, CandidateRejected, Decision, EditFact, EraseFact, FactErased,
-    FactList, MemoryCandidate, MemoryFact, ModelList, SetPinned, SetPrivate, SettingsView, Thread,
-    ThreadEvent,
+    FactList, MemoryCandidate, MemoryFact, ModelList, ModuleList, SetPinned, SetPrivate,
+    SettingsView, Thread, ThreadEvent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -287,6 +287,30 @@ impl Core {
 
     pub async fn set_default_model(&self, model: &str) -> Result<SettingsView> {
         Ok(self.daemon().set_default_model(model).await?)
+    }
+
+    /// Modules with their parts and what is active now (`GET /v1/modules`).
+    pub async fn list_modules(&self) -> Result<ModuleList> {
+        Ok(self.daemon().modules().await?)
+    }
+
+    /// Turn a module (or one of its parts) on or off: `PATCH /v1/settings` with
+    /// `modules.<id>.enabled` (or `modules.<id>.<part>`). The webview gets no general settings
+    /// write: keys such as `tools.fs.roots` stay out of its reach (redesign-desktop-shell
+    /// design §3); the daemon validates module and part names.
+    pub async fn set_module(
+        &self,
+        id: &str,
+        part: Option<String>,
+        enabled: bool,
+    ) -> Result<SettingsView> {
+        let id = path_segment(id)?;
+        let key = match part.as_deref() {
+            Some(p) => path_segment(p)?.to_string(),
+            None => "enabled".to_string(),
+        };
+        let patch = serde_json::json!({ "modules": { id: { key: enabled } } });
+        Ok(self.daemon().patch_settings(&patch).await?)
     }
 
     // ---- memory (add-memory-ui; proxies `/v1/memory/*`) ----

@@ -10,6 +10,9 @@ if (typeof window !== 'undefined') {
     window.localStorage.clear()
     delete document.documentElement.dataset.theme
     window.location.hash = ''
+    // the fake app bridge (src/testing/fake-tauri.ts)
+    delete (window as { __TAURI__?: unknown }).__TAURI__
+    delete (window as { __LH_FAKE__?: unknown }).__LH_FAKE__
   })
 
   // jsdom lacks these; cmdk and Radix use them.

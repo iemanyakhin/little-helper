@@ -5,6 +5,8 @@ import { ThemeProvider, THEMES, type Theme } from '@/app/theme'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { persisted, type Storage } from '@/lib/store'
 import { MODES } from '@/app/mode'
+import { App } from '@/app/App'
+import { installFakeTauri, type FakeOptions } from '@/testing/fake-tauri'
 
 /** In-memory storage that survives "reloads" (new stores over the same object). */
 export function memoryStorage(): Storage & { data: Map<string, string> } {
@@ -36,3 +38,17 @@ export function renderWith(ui: ReactNode, { mode = 'simple' as Mode } = {}) {
   )
   return { ...result, ...s }
 }
+
+/** The main window against the fake app bridge; returns the fake to inspect and drive. */
+export function renderApp(opts: FakeOptions = {}, { mode = 'simple' as Mode, hash = '' } = {}) {
+  const fake = installFakeTauri(opts)
+  window.location.hash = hash
+  const s = stores()
+  s.modeStore.set(mode)
+  const result = render(<App {...s} />)
+  return { ...result, ...s, fake }
+}
+
+/** Commands the window called, by name. */
+export const called = (fake: { calls: [string, unknown][] }, cmd: string) =>
+  fake.calls.filter(([c]) => c === cmd).map(([, a]) => a)

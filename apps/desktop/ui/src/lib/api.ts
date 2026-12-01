@@ -1,0 +1,221 @@
+// Wire types of the app commands (src-tauri/src/lib.rs, lh-proto) and the bridge to them.
+// The webview never talks to lhd directly: everything goes through Tauri commands
+// (desktop-app spec, Daemon connection boundary). Tests install a fake `window.__TAURI__`
+// (src/testing/fake-tauri.ts) instead of mocking this module.
+
+export interface Thread {
+  id: string
+  title: string | null
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+/** A committed journal event (`ThreadEvent`): `{seq, ts, type, ...fields}`. */
+export interface ThreadEvent {
+  seq: number
+  ts?: string
+  type: string
+  turn_id?: string
+  [field: string]: unknown
+}
+
+/** One item of the `follow` channel. */
+export type StreamItem =
+  | { event: ThreadEvent; delta?: undefined; reconnecting?: undefined }
+  | { delta: { turn_id: string; text: string }; event?: undefined; reconnecting?: undefined }
+  | { reconnecting: { error: string }; event?: undefined; delta?: undefined }
+
+export type KeyState = 'ok' | 'missing' | 'not_needed' | 'signed_in' | 'signed_out'
+
+export interface ProviderInfo {
+  id: string
+  protocol?: string
+  models: string[]
+  key: KeyState
+  key_error?: string
+  catalog?: { id: string; display_name: string }[] | null
+}
+
+export interface ModelList {
+  providers: ProviderInfo[]
+}
+
+export interface SettingsView {
+  default_model: string | null
+  values?: Record<string, unknown>
+  restart_required?: string[]
+}
+
+export interface DaemonStatus {
+  running: boolean
+  address?: string
+  version?: string | null
+  error?: string | null
+}
+
+export interface Sent {
+  thread: Thread
+  seq: number
+}
+
+export type FactSource =
+  | { type: 'manual' }
+  | { type: 'thread'; thread_id: string; seq: number }
+  | { type: 'mcp'; client: string }
+
+export interface MemoryFact {
+  id: string
+  text: string
+  kind: string
+  entities: string[]
+  scope?: string
+  valid_from: string
+  valid_to: string | null
+  recorded_at?: string
+  source: FactSource
+  confidence?: number
+  private: boolean
+  pinned: boolean
+  supersedes?: string | null
+  superseded_by?: string | null
+}
+
+export interface MemoryCandidate {
+  id: string
+  text: string
+  kind: string
+  entities?: string[]
+  private: boolean
+  source: FactSource
+  replaces?: string | null
+  replaces_text?: string | null
+  created_at?: string
+}
+
+export interface FactDetail {
+  fact: MemoryFact
+  history: MemoryFact[]
+}
+
+export interface ShortcutStatus {
+  shortcut: string
+  registered: boolean
+  error: string | null
+}
+
+export interface ModuleItem {
+  id: string
+  title?: string
+  part?: string | null
+  active: boolean
+}
+
+export interface ModulePart {
+  id: string
+  title: string
+  enabled: boolean
+}
+
+export interface ModuleInfo {
+  id: string
+  title: string
+  description: string
+  enabled: boolean
+  parts: ModulePart[]
+  screens: ModuleItem[]
+  tools: ModuleItem[]
+  jobs: ModuleItem[]
+}
+
+export interface ModuleList {
+  modules: ModuleInfo[]
+}
+
+/** Error of a rejected command: `not_running`, an API error code, or `failed`. */
+export interface CmdError {
+  code: string
+  message: string
+}
+
+/** Commands, their arguments and results. */
+export interface Commands {
+  health: [undefined, DaemonStatus]
+  install_service: [undefined, DaemonStatus]
+  list_threads: [undefined, Thread[]]
+  get_events: [{ threadId: string; after: number }, ThreadEvent[]]
+  send_message: [{ threadId: string | null; text: string; model: string | null }, Sent]
+  create_thread: [{ text: string }, Thread]
+  stop: [{ threadId: string }, boolean]
+  resolve_approval: [{ threadId: string; callId: string; decision: WireDecision }, WireDecision]
+  list_models: [undefined, ModelList]
+  get_settings: [undefined, SettingsView]
+  set_default_model: [{ model: string }, SettingsView]
+  unfollow: [undefined, null]
+  get_shortcut: [undefined, ShortcutStatus]
+  set_shortcut: [{ shortcut: string }, ShortcutStatus]
+  hide_quick: [undefined, null]
+  open_in_main: [{ threadId: string }, null]
+  choose_model: [undefined, null]
+  memory_list: [undefined, MemoryFact[]]
+  memory_get: [{ id: string }, FactDetail]
+  memory_update: [{ id: string; update: FactUpdate }, MemoryFact]
+  memory_forget: [{ id: string }, MemoryFact]
+  memory_erase: [{ id: string }, { erased: string }]
+  memory_candidates: [undefined, MemoryCandidate[]]
+  memory_accept: [{ id: string; text: string | null }, MemoryFact]
+  memory_reject: [{ id: string }, { rejected: string }]
+  list_modules: [undefined, ModuleList]
+  set_module: [{ id: string; part: string | null; enabled: boolean }, SettingsView]
+}
+
+export type WireDecision = 'allow' | 'deny' | 'allow_thread'
+
+export interface FactUpdate {
+  text?: string
+  kind?: string
+  pinned?: boolean
+  private?: boolean
+}
+
+export type Invoke = <C extends keyof Commands>(
+  cmd: C,
+  ...args: Commands[C][0] extends undefined ? [] : [Commands[C][0]]
+) => Promise<Commands[C][1]>
+
+interface Channel {
+  onmessage: (item: StreamItem) => void
+}
+
+interface TauriGlobal {
+  core: {
+    invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+    Channel: new () => Channel
+  }
+  event: { listen: (name: string, cb: (e: { payload: unknown }) => void) => Promise<() => void> }
+}
+
+function tauri(): TauriGlobal {
+  const T = (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__
+  if (!T) throw { code: 'no_app', message: 'Окно открыто вне приложения: нет связи со службой.' } satisfies CmdError
+  return T
+}
+
+export const invoke: Invoke = (cmd, ...args) =>
+  Promise.resolve().then(() => tauri().core.invoke(cmd, args[0] as Record<string, unknown> | undefined)) as never
+
+/**
+ * Follow a thread after `after` in this window (replaces the window's previous follow);
+ * resolves once the daemon has subscribed it, so nothing sent afterwards is missed.
+ */
+export async function follow(threadId: string, after: number, onItem: (item: StreamItem) => void): Promise<void> {
+  const T = tauri()
+  const ch = new T.core.Channel()
+  ch.onmessage = onItem
+  await T.core.invoke('follow', { threadId, after, onEvent: ch })
+}
+
+export const unfollow = () => invoke('unfollow')
+
+/** True inside the app (or a test that installed a fake bridge). */
+export const inApp = () => Boolean((window as unknown as { __TAURI__?: unknown }).__TAURI__)

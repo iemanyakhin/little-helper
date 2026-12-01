@@ -1,0 +1,477 @@
+// A fake of the app's Rust side (`window.__TAURI__`: the commands of src-tauri/src/lib.rs and
+// a thread daemon behind them) for Vitest and Playwright. It keeps the daemon's rules that
+// the screens rely on: journal seqs, replay after `after` on follow, approvals that wait,
+// Stop, memory versioning (an edit closes the old version), replacing candidates, settings
+// merge for modules. The model is scripted by the message text (see `script`).
+//
+// The function is self-contained (no imports, no outer references) so Playwright can pass it
+// to `page.addInitScript(installFakeTauri, options)`.
+
+export interface FakeOptions {
+  /** Is the daemon running at start (false shows the service screen). */
+  running?: boolean
+  defaultModel?: string | null
+  /** Milliseconds between scripted steps of a turn. */
+  delay?: number
+  facts?: { id?: string; text: string; kind?: string; source?: unknown; pinned?: boolean; private?: boolean }[]
+  candidates?: {
+    id: string
+    text: string
+    kind?: string
+    source?: unknown
+    replaces?: string | null
+    replaces_text?: string | null
+    private?: boolean
+  }[]
+  /** Threads with their journals, oldest first. */
+  threads?: { id: string; title: string; events: { type: string; [k: string]: unknown }[] }[]
+}
+
+export interface FakeHandle {
+  calls: [string, unknown][]
+  emit(name: string, payload: unknown): void
+  facts: Map<string, Record<string, unknown>>
+  candidates: Map<string, Record<string, unknown>>
+  settings: { default_model: string | null; values: Record<string, unknown> }
+  threads: Map<string, { id: string; title: string; created_at: string; updated_at: string; status: string }>
+  events: Map<string, Record<string, unknown>[]>
+  running: boolean
+}
+
+export function installFakeTauri(opts: FakeOptions = {}) {
+  const w = window as unknown as Record<string, unknown>
+  const delay = opts.delay ?? 5
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  let clock = Date.parse('2026-11-01T10:00:00Z')
+  const now = () => new Date((clock += 60_000)).toISOString()
+  let n = 0
+  const id = (p: string) => `${p}${++n}`
+  const err = (code: string, message: string) => ({ code, message })
+
+  const calls: [string, unknown][] = []
+  const listeners = new Map<string, Set<(e: { payload: unknown }) => void>>()
+  const threads: FakeHandle['threads'] = new Map()
+  const events: FakeHandle['events'] = new Map()
+  const facts: FakeHandle['facts'] = new Map()
+  const candidates: FakeHandle['candidates'] = new Map()
+  const settings: FakeHandle['settings'] = {
+    default_model: opts.defaultModel === undefined ? 'fake/echo' : opts.defaultModel,
+    values: { modules: { productivity: { enabled: false, goals: true, weekly_review: true } } },
+  }
+  let shortcut = { shortcut: 'Alt+Shift+Space', registered: true, error: null as string | null }
+  let follower: { threadId: string; ch: { onmessage: (i: unknown) => void } } | null = null
+  const turns = new Map<string, { stop: boolean; allowThread: Set<string>; thread: string }>()
+  const waiting = new Map<string, (d: string) => void>()
+
+  // ---- facts with versions (as lhd: an edit supersedes; history = the chain) ----
+  const fact = (text: string, extra: Record<string, unknown> = {}) => {
+    const f: Record<string, unknown> = {
+      id: id('f'),
+      text,
+      kind: 'fact',
+      entities: [],
+      scope: 'personal',
+      valid_from: now(),
+      valid_to: null,
+      source: { type: 'manual' },
+      private: false,
+      pinned: false,
+      supersedes: null,
+      superseded_by: null,
+      ...extra,
+    }
+    facts.set(f.id as string, f)
+    return f
+  }
+  const supersede = (old: Record<string, unknown>, text: string, extra: Record<string, unknown> = {}) => {
+    const f = fact(text, { kind: old.kind, pinned: old.pinned, private: old.private, supersedes: old.id, ...extra })
+    old.valid_to = f.valid_from
+    old.superseded_by = f.id
+    return f
+  }
+  const history = (fid: string) => {
+    let f = facts.get(fid)!
+    while (f.supersedes) f = facts.get(f.supersedes as string)!
+    const out = [f]
+    while (f.superseded_by) out.push((f = facts.get(f.superseded_by as string)!))
+    return out
+  }
+  for (const f of opts.facts ?? []) {
+    const { id: fid, ...rest } = f
+    const made = fact(f.text, rest)
+    if (fid) {
+      facts.delete(made.id as string)
+      made.id = fid
+      facts.set(fid, made)
+    }
+  }
+  for (const c of opts.candidates ?? [])
+    candidates.set(c.id, { kind: 'fact', private: false, entities: [], source: { type: 'manual' }, created_at: now(), ...c })
+
+  // ---- threads and journal ----
+  const push = (threadId: string, ev: Record<string, unknown>) => {
+    const list = events.get(threadId)!
+    const e = { seq: list.length + 1, ts: now(), ...ev }
+    list.push(e)
+    const th = threads.get(threadId)!
+    th.updated_at = e.ts
+    deliver(threadId, { event: e })
+    return e
+  }
+  const deliver = (threadId: string, item: unknown) => {
+    const f = follower
+    if (f && f.threadId === threadId) setTimeout(() => f.ch.onmessage(item), 0)
+  }
+  const createThread = (title: string) => {
+    const t = { id: id('th'), title, status: 'idle', created_at: now(), updated_at: '' }
+    t.updated_at = t.created_at
+    threads.set(t.id, t)
+    events.set(t.id, [])
+    return t
+  }
+  for (const t of opts.threads ?? []) {
+    const th = createThread(t.title)
+    threads.delete(th.id)
+    events.delete(th.id)
+    th.id = t.id
+    threads.set(t.id, th)
+    events.set(t.id, [])
+    for (const e of t.events) push(t.id, e)
+  }
+
+  // ---- the scripted model ----
+  async function stream(threadId: string, turnId: string, text: string, step = delay) {
+    const parts = text.match(/.{1,6}/gsu) ?? [text]
+    let sent = ''
+    for (const p of parts) {
+      if (turns.get(turnId)!.stop) return { stopped: true, sent }
+      await sleep(step)
+      sent += p
+      deliver(threadId, { delta: { turn_id: turnId, text: p } })
+    }
+    return { stopped: false, sent }
+  }
+
+  async function toolWithApproval(
+    threadId: string,
+    turnId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    risk: string,
+    details: string | null,
+  ) {
+    const callId = id('call')
+    push(threadId, { type: 'tool_call', turn_id: turnId, call_id: callId, tool, args })
+    let decision = 'allow'
+    if (!turns.get(turnId)!.allowThread.has(tool)) {
+      await sleep(delay)
+      push(threadId, {
+        type: 'approval_requested',
+        turn_id: turnId,
+        call_id: callId,
+        tool,
+        args,
+        risk,
+        ...(details ? { details } : {}),
+      })
+      decision = await new Promise<string>((r) => waiting.set(callId, r))
+      push(threadId, { type: 'approval_resolved', turn_id: turnId, call_id: callId, tool, decision })
+    }
+    if (turns.get(turnId)!.stop) return 'stopped'
+    await sleep(delay)
+    const denied = decision === 'deny'
+    push(threadId, {
+      type: 'tool_result',
+      turn_id: turnId,
+      call_id: callId,
+      tool,
+      content: denied ? 'the user denied this call' : 'ok',
+      is_error: denied,
+      duration_ms: 12,
+    })
+    return decision
+  }
+
+  async function runTurn(threadId: string, text: string, model: string | null) {
+    const turnId = id('turn')
+    const prev = [...turns.values()].find((x) => x.allowThread.size && x.thread === threadId)
+    const turn = { stop: false, allowThread: new Set<string>(prev?.allowThread ?? []), thread: threadId }
+    turns.set(turnId, turn)
+    threads.get(threadId)!.status = 'running'
+    await sleep(delay)
+    push(threadId, { type: 'turn_started', turn_id: turnId, model: model ?? settings.default_model, user_seq: 1 })
+    let answer = `Ответ: ${text}`
+    let step = delay
+    const lower = text.toLowerCase()
+    try {
+      if (lower.includes('ошибк')) {
+        await sleep(delay)
+        push(threadId, { type: 'turn_failed', turn_id: turnId, class: 'auth', message: 'no key for fake' })
+        return
+      }
+      if (lower.includes('шарик') || lower.includes('памят')) {
+        const ids = [...facts.values()].filter((f) => !f.valid_to).map((f) => f.id as string).slice(0, 2)
+        push(threadId, { type: 'memory_context', turn_id: turnId, fact_ids: ids })
+        answer = 'Шарик любит морковку.'
+      }
+      if (lower.includes('файл')) {
+        const d = await toolWithApproval(
+          threadId,
+          turnId,
+          'fs_write',
+          { path: 'notes/plan.md', content: 'план' },
+          'write',
+          '--- a/notes/plan.md\n+++ b/notes/plan.md\n@@ -1 +1 @@\n-старый план\n+план\n',
+        )
+        if (d === 'stopped') throw new Error('stopped')
+        answer = d === 'deny' ? 'Не стал менять файл.' : 'Готово: файл записан.'
+        if (d === 'allow_thread') turn.allowThread.add('fs_write')
+      }
+      if (lower.includes('запомни')) {
+        const d = await toolWithApproval(threadId, turnId, 'memory_remember', { text: 'Не пьёт кофе', kind: 'preference' }, 'write', null)
+        answer = d === 'deny' ? 'Не запомнил.' : 'Запомнил.'
+      }
+      if (lower.includes('медленно')) {
+        answer = 'Это длинный ответ, который пишется медленно, чтобы его можно было остановить. '.repeat(4)
+        step = Math.max(delay, 40)
+      }
+      const r = await stream(threadId, turnId, answer, step)
+      if (r.stopped || turn.stop) {
+        if (r.sent) push(threadId, { type: 'assistant_message', turn_id: turnId, text: r.sent, partial: true })
+        push(threadId, { type: 'turn_stopped', turn_id: turnId })
+        return
+      }
+      push(threadId, { type: 'assistant_message', turn_id: turnId, text: answer, partial: false })
+      push(threadId, { type: 'turn_finished', turn_id: turnId, stop_reason: 'end_turn', usage: {} })
+      if (lower.includes('запомни')) {
+        candidates.set('cand-new', {
+          id: 'cand-new',
+          text: 'Любит чай',
+          kind: 'preference',
+          private: false,
+          entities: [],
+          source: { type: 'thread', thread_id: threadId, seq: 1 },
+          created_at: now(),
+        })
+      }
+    } catch {
+      push(threadId, { type: 'turn_stopped', turn_id: turnId })
+    } finally {
+      threads.get(threadId)!.status = 'idle'
+      turns.get(turnId)!.stop = true
+    }
+  }
+
+  const modules = () => {
+    const p = (settings.values.modules as Record<string, Record<string, boolean>>).productivity
+    const part = (k: string) => p.enabled && p[k] !== false
+    return {
+      modules: [
+        {
+          id: 'productivity',
+          title: 'Продуктивность и цели',
+          description: 'Входящие, следующие действия, цели и еженедельный обзор.',
+          enabled: p.enabled,
+          parts: [
+            { id: 'goals', title: 'Цели', enabled: p.goals !== false },
+            { id: 'weekly_review', title: 'Еженедельный обзор', enabled: p.weekly_review !== false },
+          ],
+          screens: [
+            { id: 'inbox', title: 'Входящие', active: p.enabled },
+            { id: 'goals', title: 'Цели', part: 'goals', active: part('goals') },
+          ],
+          tools: [{ id: 'inbox_add', active: p.enabled }],
+          jobs: [{ id: 'weekly_review', part: 'weekly_review', active: part('weekly_review') }],
+        },
+      ],
+    }
+  }
+
+  const need = () => {
+    if (!handle.running) throw err('not_running', 'the daemon is not running')
+  }
+  const view = () => ({ default_model: settings.default_model, values: settings.values })
+
+  async function call(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
+    switch (cmd) {
+      case 'health':
+        return handle.running
+          ? { running: true, address: 'http://127.0.0.1:38470', version: '0.3.0', error: null }
+          : { running: false, address: 'http://127.0.0.1:38470', version: null, error: 'connection refused' }
+      case 'install_service':
+        await sleep(delay)
+        handle.running = true
+        return call('health')
+      case 'hide_quick':
+      case 'open_in_main':
+      case 'choose_model':
+        return null
+      case 'get_shortcut':
+        return shortcut
+      case 'set_shortcut': {
+        const s = String(a.shortcut ?? '').trim()
+        if (!s.includes('+')) shortcut = { ...shortcut, error: `cannot register ${s}: invalid` }
+        else shortcut = { shortcut: s, registered: true, error: null }
+        return shortcut
+      }
+    }
+    need()
+    switch (cmd) {
+      case 'list_threads':
+        return [...threads.values()].sort((x, y) => (x.updated_at < y.updated_at ? 1 : -1)).map((t) => ({ ...t }))
+      case 'get_events': {
+        const list = events.get(a.threadId as string)
+        if (!list) throw err('not_found', 'no such thread')
+        return list.filter((e) => (e.seq as number) > (a.after as number))
+      }
+      case 'create_thread':
+        if (!String(a.text ?? '').trim()) throw err('invalid_request', 'empty message')
+        return { ...createThread(String(a.text).split('\n')[0].slice(0, 60)) }
+      case 'send_message': {
+        const text = String(a.text ?? '').trim()
+        if (!text) throw err('invalid_request', 'empty message')
+        const th = a.threadId ? threads.get(a.threadId as string) : createThread(text.slice(0, 60))
+        if (!th) throw err('not_found', 'no such thread')
+        if (!a.model && !settings.default_model) throw err('no_model', 'no default model')
+        const e = push(th.id, { type: 'user_message', text })
+        void runTurn(th.id, text, (a.model as string) || null)
+        return { thread: { ...th }, seq: e.seq }
+      }
+      case 'stop': {
+        let stopped = false
+        for (const t of turns.values()) {
+          if (t.thread === a.threadId && !t.stop) {
+            t.stop = true
+            stopped = true
+          }
+        }
+        for (const [callId, r] of waiting) {
+          waiting.delete(callId)
+          r('deny')
+        }
+        return stopped
+      }
+      case 'resolve_approval': {
+        const r = waiting.get(a.callId as string)
+        if (!r) throw err('not_found', 'no pending approval')
+        waiting.delete(a.callId as string)
+        r(a.decision as string)
+        return a.decision
+      }
+      case 'list_models':
+        return {
+          providers: [
+            { id: 'fake', protocol: 'fake', models: ['echo', 'smart'], key: 'not_needed' },
+            { id: 'openai', protocol: 'openai-responses', models: ['gpt-5'], key: 'missing' },
+          ],
+        }
+      case 'get_settings':
+        return view()
+      case 'set_default_model':
+        settings.default_model = String(a.model)
+        return view()
+      case 'follow': {
+        const list = events.get(a.threadId as string)
+        if (!list) throw err('not_found', 'no such thread')
+        const ch = a.onEvent as { onmessage: (i: unknown) => void }
+        follower = { threadId: a.threadId as string, ch }
+        const replay = list.filter((e) => (e.seq as number) > (a.after as number))
+        setTimeout(() => replay.forEach((e) => ch.onmessage({ event: e })), 0)
+        return null
+      }
+      case 'unfollow':
+        follower = null
+        return null
+      case 'memory_list':
+        return [...facts.values()].filter((f) => !f.valid_to).reverse()
+      case 'memory_get': {
+        const f = facts.get(a.id as string)
+        if (!f) throw err('not_found', 'no such fact')
+        return { fact: f, history: history(f.id as string) }
+      }
+      case 'memory_update': {
+        const u = a.update as Record<string, unknown>
+        let f = facts.get(a.id as string)
+        if (!f) throw err('not_found', 'no such fact')
+        if (u.text !== undefined || u.kind !== undefined)
+          f = supersede(f, (u.text as string) ?? (f.text as string), { kind: u.kind ?? f.kind })
+        if (u.pinned !== undefined) f.pinned = u.pinned
+        if (u.private !== undefined) f.private = u.private
+        return f
+      }
+      case 'memory_forget': {
+        const f = facts.get(a.id as string)
+        if (!f) throw err('not_found', 'no such fact')
+        f.valid_to = now()
+        return f
+      }
+      case 'memory_erase':
+        for (const v of history(a.id as string)) facts.delete(v.id as string)
+        return { erased: a.id }
+      case 'memory_candidates':
+        return [...candidates.values()]
+      case 'memory_accept': {
+        const c = candidates.get(a.id as string)
+        if (!c) throw err('not_found', 'no such candidate')
+        candidates.delete(a.id as string)
+        const text = (a.text as string) ?? (c.text as string)
+        const old = c.replaces ? facts.get(c.replaces as string) : null
+        return old && !old.valid_to
+          ? supersede(old, text, { source: c.source })
+          : fact(text, { source: c.source, kind: c.kind })
+      }
+      case 'memory_reject':
+        candidates.delete(a.id as string)
+        return { rejected: a.id }
+      case 'list_modules':
+        return modules()
+      case 'set_module': {
+        const p = (settings.values.modules as Record<string, Record<string, boolean>>)[a.id as string]
+        const key = (a.part as string | null) ?? 'enabled'
+        if (!p || !(key in p)) throw err('invalid_request', `unknown key modules.${a.id}.${key}`)
+        p[key] = a.enabled as boolean
+        return view()
+      }
+      default:
+        throw err('failed', `fake: unknown command ${cmd}`)
+    }
+  }
+
+  const handle: FakeHandle = {
+    calls,
+    facts,
+    candidates,
+    settings,
+    threads,
+    events,
+    running: opts.running ?? true,
+    emit(name, payload) {
+      for (const cb of listeners.get(name) ?? []) cb({ payload })
+    },
+  }
+
+  class Channel {
+    onmessage: (i: unknown) => void = () => {}
+  }
+
+  w.__LH_FAKE__ = handle
+  w.__TAURI__ = {
+    core: {
+      Channel,
+      invoke(cmd: string, a?: Record<string, unknown>) {
+        calls.push([cmd, a ?? {}])
+        // results are copies, as over IPC
+        return call(cmd, a ?? {}).then((r) => (r === undefined ? null : JSON.parse(JSON.stringify(r))))
+      },
+    },
+    event: {
+      listen(name: string, cb: (e: { payload: unknown }) => void) {
+        const set = listeners.get(name) ?? new Set()
+        set.add(cb)
+        listeners.set(name, set)
+        return Promise.resolve(() => set.delete(cb))
+      },
+    },
+  }
+  return handle
+}
