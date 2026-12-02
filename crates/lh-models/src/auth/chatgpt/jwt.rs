@@ -5,6 +5,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use serde_json::Value;
 
+/// The payload of a JWT without checking it (for claims of a token this program stored after
+/// validating it, such as the ChatGPT account id for Codex).
+pub fn unverified_claims(token: &str) -> Option<Value> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = B64.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// Clock skew allowed for `exp`.
 pub const LEEWAY_S: u64 = 60;
 
@@ -95,4 +103,26 @@ pub fn validate(token: &str, jwks: &Value, expect: &Expect<'_>) -> Result<IdClai
         sub,
         email: c["email"].as_str().map(str::to_string),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Scenario: The ChatGPT account id for Codex comes from the token claims.
+    #[test]
+    fn unverified_claims_read_the_payload() {
+        let payload = B64.encode(
+            serde_json::json!({"https://api.openai.com/auth": {"chatgpt_account_id": "acc-9"}})
+                .to_string(),
+        );
+        let token = format!("e30.{payload}.sig");
+        let c = unverified_claims(&token).unwrap();
+        assert_eq!(
+            c["https://api.openai.com/auth"]["chatgpt_account_id"],
+            "acc-9"
+        );
+        assert!(unverified_claims("not-a-jwt").is_none());
+        assert!(unverified_claims("a.!!!.c").is_none());
+    }
 }

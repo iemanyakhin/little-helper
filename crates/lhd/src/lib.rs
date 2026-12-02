@@ -12,6 +12,8 @@ pub mod calendar_api;
 pub mod calendar_live;
 pub mod clarify;
 pub mod clarify_api;
+pub mod codex;
+pub mod codex_api;
 pub mod composer;
 pub mod files;
 pub mod files_api;
@@ -88,6 +90,8 @@ pub struct Options {
     pub brief_telegram: Option<Arc<dyn brief::BriefChannel>>,
     /// File roots for `@file` context (the file tools' environment; none in most tests).
     pub fs_env: Option<Arc<tools::ToolEnv>>,
+    /// ChatGPT tokens for Codex code tasks (`lhd` passes its sign-in; tests a fake).
+    pub codex_auth: Option<Arc<dyn codex::CodexAuth>>,
     /// Run scheduled jobs in the background (`lhd` sets it; tests tick by hand).
     pub run_scheduler: bool,
     /// Long-poll the Telegram Bot API in the background (`lhd` sets it).
@@ -108,6 +112,7 @@ impl Options {
             telegram: telegram::Config::offline(),
             brief_telegram: None,
             fs_env: None,
+            codex_auth: None,
             run_scheduler: false,
             run_telegram: false,
         }
@@ -149,6 +154,12 @@ impl Options {
         self
     }
 
+    /// Use these ChatGPT tokens for Codex code tasks.
+    pub fn with_codex_auth(mut self, auth: Arc<dyn codex::CodexAuth>) -> Options {
+        self.codex_auth = Some(auth);
+        self
+    }
+
     /// Replace the tool registry.
     pub fn with_tools(mut self, tools: tools::Registry) -> Options {
         self.tools = Arc::new(tools);
@@ -177,6 +188,7 @@ pub struct Daemon {
     skills: Arc<skills::Skills>,
     mcp: Arc<mcp_client::McpClients>,
     router: Arc<routing::Router>,
+    codex: Arc<codex::Codex>,
 }
 
 impl Daemon {
@@ -493,7 +505,16 @@ impl Daemon {
                 tracing::warn!("no async runtime: the Telegram bot is off");
             }
         }
+        let codex = Arc::new(codex::Codex::new(
+            o.config_dir.clone(),
+            o.data_dir.clone(),
+            lh_platform::paths::home(),
+            workspaces.clone(),
+            router.clone(),
+            o.codex_auth.clone(),
+        ));
         Ok(Daemon {
+            codex,
             router,
             mcp,
             skills,
@@ -657,6 +678,10 @@ impl Daemon {
             .add(
                 &[f::ROUTING],
                 routing_api::routes().with_state(self.router.clone()),
+            )
+            .add(
+                &[f::CODE],
+                codex_api::routes().with_state(self.codex.clone()),
             )
             .add(
                 &[f::COMPOSER],

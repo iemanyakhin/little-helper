@@ -48,11 +48,19 @@ type Store = Arc<dyn lh_platform::secrets::SecretStore>;
 
 /// The production model client: presets + `providers.yaml`, the daemon's secret store, ChatGPT
 /// sign-in.
-fn models(paths: &lh_platform::paths::Paths, store: Store) -> anyhow::Result<lh_models::Client> {
+fn models(
+    paths: &lh_platform::paths::Paths,
+    store: Store,
+) -> anyhow::Result<(
+    lh_models::Client,
+    Arc<lh_models::auth::chatgpt::ChatgptAuth>,
+)> {
     use lh_models::auth::chatgpt::{self, ChatgptAuth, Config};
     let registry = lh_models::Registry::load(&paths.config)?;
     let auth = Arc::new(ChatgptAuth::new(Config::from_env(paths), store.clone()));
-    Ok(lh_models::Client::new(registry, store).with_token_source(chatgpt::NAME, auth))
+    let client =
+        lh_models::Client::new(registry, store).with_token_source(chatgpt::NAME, auth.clone());
+    Ok((client, auth))
 }
 
 /// Accounts that older versions stored as separate items and the daemon knows at start: the
@@ -113,21 +121,19 @@ async fn run(args: Args) -> anyhow::Result<()> {
     // One store for the whole daemon: the vault item is read once and shared.
     let secrets: Store = Arc::from(lh_platform::secrets::default_store()?);
     load_secrets(secrets.clone(), legacy_accounts(&paths));
+    let (client, chatgpt) = models(&paths, secrets.clone())?;
     let daemon = lhd::Daemon::open(
-        lhd::Options::new(
-            paths.data.clone(),
-            paths.config.clone(),
-            Arc::new(models(&paths, secrets.clone())?),
-        )
-        .with_cache(paths.cache.clone())
-        .with_tools(lhd::tools::Registry::standard(tool_env.clone()))
-        .with_fs_env(tool_env)
-        .with_scheduler()
-        .with_telegram()
-        .with_telegram_config(lhd::telegram::Config::system(secrets.clone()))
-        // EventKit is touched only by `lh calendar connect eventkit` and by reads of a
-        // connected account (add-calendar-read design §4).
-        .with_calendar(lhd::calendar::Backends::system(secrets)),
+        lhd::Options::new(paths.data.clone(), paths.config.clone(), Arc::new(client))
+            .with_codex_auth(Arc::new(lhd::codex::SiwcAuth(chatgpt)))
+            .with_cache(paths.cache.clone())
+            .with_tools(lhd::tools::Registry::standard(tool_env.clone()))
+            .with_fs_env(tool_env)
+            .with_scheduler()
+            .with_telegram()
+            .with_telegram_config(lhd::telegram::Config::system(secrets.clone()))
+            // EventKit is touched only by `lh calendar connect eventkit` and by reads of a
+            // connected account (add-calendar-read design §4).
+            .with_calendar(lhd::calendar::Backends::system(secrets)),
     )?;
     // Install signal handlers before the port opens, so a SIGTERM that arrives right after
     // the service becomes reachable is handled instead of killing the process.

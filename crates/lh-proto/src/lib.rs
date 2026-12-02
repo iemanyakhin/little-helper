@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod brief;
 pub mod calendar;
+pub mod code;
 pub mod compat;
 pub mod composer;
 pub mod files;

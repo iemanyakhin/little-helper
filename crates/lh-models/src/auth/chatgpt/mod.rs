@@ -515,6 +515,33 @@ impl ChatgptAuth {
         })
     }
 
+    /// Tokens for the Codex app-server's `chatgptAuthTokens` login (change add-codex-executor):
+    /// a usable access token, and the ChatGPT account id and plan from the
+    /// `https://api.openai.com/auth` claims of the stored ID token (else the access token).
+    /// The account id is `None` when neither token carries it.
+    pub async fn codex_tokens(
+        &self,
+    ) -> Result<(Secret, Option<String>, Option<String>), ModelError> {
+        let token = self.access_token().await?;
+        let (_, a) = self.select(None).map_err(auth_err)?;
+        let rec = Record::load(self.secrets.as_ref(), &a.client_id).map_err(auth_err)?;
+        let claim = |key: &str| {
+            let from = |jwt: Option<&str>| {
+                jwt.and_then(jwt::unverified_claims).and_then(|c| {
+                    c.get("https://api.openai.com/auth")
+                        .and_then(|a| a.get(key))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+            };
+            from(rec.as_ref().and_then(|r| r.id_token.as_deref()))
+                .or_else(|| from(Some(token.expose())))
+        };
+        let account = claim("chatgpt_account_id");
+        let plan = claim("chatgpt_plan_type");
+        Ok((token, account, plan))
+    }
+
     /// A usable access token of the active account, refreshed first when it expires within
     /// [`REFRESH_MARGIN`].
     pub async fn access_token(&self) -> Result<Secret, ModelError> {

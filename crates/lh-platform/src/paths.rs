@@ -183,6 +183,31 @@ pub mod skill_sources {
     }
 }
 
+/// The Codex program for code tasks (change add-codex-executor): the CLI bundled with the
+/// Codex app on macOS, else `codex` in the usual install folders. `None` when none exists.
+pub fn codex_binary(home: &Path) -> Option<PathBuf> {
+    codex_candidates(Os::current(), home)
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// Where [`codex_binary`] looks, in order.
+pub fn codex_candidates(os: Os, home: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if os == Os::Macos {
+        v.push(PathBuf::from(
+            "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex",
+        ));
+        v.push(home.join("Applications/Codex.app/Contents/Resources/codex-cli/bin/codex"));
+        v.push(PathBuf::from("/opt/homebrew/bin/codex"));
+    }
+    v.push(home.join(".local/bin/codex"));
+    v.push(home.join(".cargo/bin/codex"));
+    v.push(PathBuf::from("/usr/local/bin/codex"));
+    v.push(PathBuf::from("/usr/bin/codex"));
+    v
+}
+
 /// Directories holding secrets that tools and sandboxed commands must never read
 /// (spec: file-tools "Secret deny-list", platform-sandbox "Sandbox policy"): SSH, GnuPG, cloud
 /// and tool credentials, the OS keychain, and Little Helper's own data and config.

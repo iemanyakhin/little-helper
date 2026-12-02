@@ -8,6 +8,7 @@ mod capture;
 mod chat;
 mod chatgpt;
 mod clarify;
+mod code;
 mod doctor;
 mod eval;
 mod goals;
@@ -225,6 +226,9 @@ enum Command {
         #[command(subcommand)]
         command: project::ProjectCommand,
     },
+    /// A code task in a code project through Codex (with your ChatGPT sign-in): lh code app
+    /// "добавь тесты для парсера".
+    Code(Box<code::CodeArgs>),
     /// Model routing: which model a task would use and why, budgets and spending.
     Route {
         #[command(subcommand)]
@@ -965,6 +969,7 @@ async fn main() -> ExitCode {
         Command::Index { command } => index::run(&cli.daemon, command).await,
         Command::Skills { command } => skills::run(&cli.daemon, command).await,
         Command::Route { command } => route::run(&cli.daemon, command).await,
+        Command::Code(a) => code::run(&cli.daemon, *a).await,
         Command::Search {
             query,
             project,
