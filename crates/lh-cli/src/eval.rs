@@ -4,8 +4,9 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use lh_models::{ChatRequest, Client, Message, Reasoning};
+use lh_models::{ChatRequest, Client, ErrorKind, Message, Reasoning, StopReason};
 use lh_time::eval::{Case, Score, Verdict, load, matches, run_rules};
 use lh_time::parse::parse_rules;
 use lh_time::{TemporalExpr, context, fallback};
@@ -24,7 +25,61 @@ pub struct Options<'a> {
     pub baseline_all: bool,
     /// Only the full pipeline: no model-alone request for the cases the rules leave.
     pub pipeline_only: bool,
+    /// Deadline of one model request (default: the fallback's, [`fallback::DEADLINE`]).
+    pub deadline: Option<Duration>,
     pub verbose: bool,
+}
+
+/// What the model requests of a run cost (add-generation-limits): latency of the answered
+/// ones, and how many hit the deadline, were cut as degenerate or failed otherwise.
+#[derive(Default)]
+struct Stats {
+    /// Seconds per request that got an answer (valid or not).
+    answered: Vec<f64>,
+    /// Longest request, answered or not.
+    max: f64,
+    timeouts: usize,
+    degenerate: usize,
+    errors: usize,
+    /// Answers cut at the token limit.
+    truncated: usize,
+    output_tokens: Vec<u64>,
+}
+
+impl Stats {
+    fn report(&self, deadline: Duration) -> String {
+        let mut t = self.answered.clone();
+        t.sort_by(f64::total_cmp);
+        let pct = |p: f64| -> f64 {
+            if t.is_empty() {
+                return 0.0;
+            }
+            // nearest rank
+            let i = ((p * t.len() as f64).ceil() as usize).clamp(1, t.len()) - 1;
+            t[i]
+        };
+        let tokens = if self.output_tokens.is_empty() {
+            "n/a".to_string()
+        } else {
+            format!(
+                "{:.0}",
+                self.output_tokens.iter().sum::<u64>() as f64 / self.output_tokens.len() as f64
+            )
+        };
+        format!(
+            "model latency: {} answered, p50 {:.1} s, p95 {:.1} s, max {:.1} s (all requests); timeouts {} (deadline {} s), degenerate {}, other errors {}, cut at max_tokens {}, output tokens avg {}\n",
+            t.len(),
+            pct(0.5),
+            pct(0.95),
+            self.max,
+            self.timeouts,
+            deadline.as_secs_f64(),
+            self.degenerate,
+            self.errors,
+            self.truncated,
+            tokens,
+        )
+    }
 }
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
@@ -36,8 +91,10 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 async fn extract(
     client: &Client,
     model: &str,
+    deadline: Duration,
     c: &Case,
     span: &str,
+    stats: &mut Stats,
 ) -> Result<Option<TemporalExpr>, String> {
     let now = c.now()?.to_zoned_datetime(c.zone()?);
     let prefs = c.preferences()?;
@@ -50,19 +107,48 @@ async fn extract(
             &line, &facts, &c.text, span,
         ))],
         response_schema: Some(fallback::schema()),
-        // a fast, bounded answer: thinking models (Ollama qwen3*) never finish otherwise
+        // the same bounded request as the daemon's fallback: no thinking, deterministic,
+        // short, with a deadline (a timeout is a miss, not a hang)
         reasoning: Some(Reasoning::Off),
+        temperature: Some(fallback::TEMPERATURE),
+        max_tokens: Some(fallback::MAX_TOKENS),
+        deadline: Some(deadline),
         ..ChatRequest::default()
     };
-    let a = client
-        .complete(req)
-        .await
-        .map_err(|e| format!("[{}] {}", e.kind.as_str(), e.message))?;
+    let started = Instant::now();
+    let result = client.complete(req).await;
+    let secs = started.elapsed().as_secs_f64();
+    stats.max = stats.max.max(secs);
+    let a = match result {
+        Ok(a) => a,
+        Err(e) => {
+            match e.kind {
+                ErrorKind::Timeout => stats.timeouts += 1,
+                ErrorKind::DegenerateOutput => stats.degenerate += 1,
+                _ => stats.errors += 1,
+            }
+            return Err(format!("[{}] {}", e.kind.as_str(), e.message));
+        }
+    };
+    stats.answered.push(secs);
+    if a.stop == Some(StopReason::MaxTokens) {
+        stats.truncated += 1;
+    }
+    if let Some(n) = a.usage.and_then(|u| u.output_tokens) {
+        stats.output_tokens.push(n);
+    }
     fallback::parse_answer(&a.text, &facts)
 }
 
-async fn model_verdict(client: &Client, model: &str, c: &Case, span: &str) -> Verdict {
-    match extract(client, model, c, span).await {
+async fn model_verdict(
+    client: &Client,
+    model: &str,
+    deadline: Duration,
+    c: &Case,
+    span: &str,
+    stats: &mut Stats,
+) -> Verdict {
+    match extract(client, model, deadline, c, span, stats).await {
         Err(e) => Verdict::Fail(format!("model error: {e}")),
         Ok(None) => Verdict::Fail("the model found no expression".into()),
         Ok(Some(e)) => {
@@ -126,6 +212,8 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
     let mut pipeline = Score::default();
     let mut model_only = Score::default();
     let mut requests = 0usize;
+    let deadline = o.deadline.unwrap_or(fallback::DEADLINE);
+    let mut stats = Stats::default();
     for c in &cases {
         let v = run_rules(c);
         rules.add(&c.category, v == Verdict::Pass);
@@ -145,11 +233,11 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
                     .map(|s| s.text)
                     .unwrap_or_else(|| c.text.clone());
                 requests += 1;
-                let mv = model_verdict(client, model, c, &span).await;
+                let mv = model_verdict(client, model, deadline, c, &span, &mut stats).await;
                 if !o.baseline_all && !o.pipeline_only {
                     // the model alone, on the whole text, for the same cases
                     requests += 1;
-                    let bv = model_verdict(client, model, c, &c.text).await;
+                    let bv = model_verdict(client, model, deadline, c, &c.text, &mut stats).await;
                     model_only.add(&c.category, bv == Verdict::Pass);
                     show(o.verbose, "model", c, &bv);
                 }
@@ -161,7 +249,7 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
         show(o.verbose, "pipeline", c, &pv);
         if o.baseline_all {
             requests += 1;
-            let bv = model_verdict(client, model, c, &c.text).await;
+            let bv = model_verdict(client, model, deadline, c, &c.text, &mut stats).await;
             model_only.add(&c.category, bv == Verdict::Pass);
             show(o.verbose, "model", c, &bv);
         }
@@ -172,7 +260,9 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
         "{}",
         covered.table("rules on the rule-covered subset (must be 100%)")
     );
-    let mut ok = covered.accuracy() >= 1.0;
+    // an empty rule-covered subset (a set of model cases only) misses nothing
+    let rules_miss = covered.total().1 > 0 && covered.accuracy() < 1.0;
+    let mut ok = !rules_miss;
     if let Some(model) = o.model.filter(|_| !o.rules_only) {
         let (_, n) = model_only.total();
         if !o.pipeline_only {
@@ -186,6 +276,7 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
             pipeline.table(&format!("full pipeline: rules + {model}"))
         );
         println!("model requests: {requests}");
+        print!("{}", stats.report(deadline));
         if pipeline.accuracy() < PIPELINE_TARGET {
             eprintln!(
                 "full pipeline accuracy {:.1}% is below {:.0}%",
@@ -196,7 +287,7 @@ pub async fn temporal(o: Options<'_>) -> ExitCode {
         }
     }
     if !ok {
-        if covered.accuracy() < 1.0 {
+        if rules_miss {
             eprintln!("the rules miss cases they must cover (run with --verbose)");
         }
         return ExitCode::from(1);

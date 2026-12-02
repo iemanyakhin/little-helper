@@ -15,6 +15,8 @@ pub enum ErrorKind {
     Server,
     Network,
     Timeout,
+    /// The model got stuck repeating the same short text (e.g. `000…`); the stream was cut.
+    DegenerateOutput,
 }
 
 impl ErrorKind {
@@ -29,6 +31,7 @@ impl ErrorKind {
             ErrorKind::Server => "server",
             ErrorKind::Network => "network",
             ErrorKind::Timeout => "timeout",
+            ErrorKind::DegenerateOutput => "degenerate_output",
         }
     }
 

@@ -354,6 +354,10 @@ async fn modules_listed() {
         [
             "calendar_events",
             "goal_add",
+            "goal_analyze",
+            "goal_checkin",
+            "goal_reflect",
+            "goals_list",
             "inbox_add",
             "inbox_clarify",
             "inbox_list",

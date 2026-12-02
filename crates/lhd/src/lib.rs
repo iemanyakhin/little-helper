@@ -12,6 +12,8 @@ pub mod calendar_api;
 pub mod clarify;
 pub mod clarify_api;
 pub mod composer;
+pub mod goals;
+pub mod goals_api;
 pub mod inbox;
 pub mod inbox_api;
 pub mod lists;
@@ -142,6 +144,7 @@ pub struct Daemon {
     inbox: Arc<inbox::Inbox>,
     clarify: Arc<clarify::Clarify>,
     tasks: Arc<tasks::Tasks>,
+    goals: Arc<goals::Goals>,
     token: Arc<str>,
     started: Instant,
     calendar: Arc<calendar::Calendar>,
@@ -229,6 +232,13 @@ impl Daemon {
                 .unwrap_or_else(|| Arc::new(telegram::TelegramChannel(telegram.clone()))),
         ));
         telegram.set_briefs(&briefs);
+        let goals = Arc::new(goals::Goals::new(
+            store.clone(),
+            time.clone(),
+            modules.clone(),
+            tasks.clone(),
+        ));
+        briefs.set_goals(&goals);
         let scheduler = Arc::new(scheduler::Scheduler::new(
             store.clone(),
             time.clone(),
@@ -305,6 +315,26 @@ impl Daemon {
                             inbox::MODULE,
                             None,
                             Arc::new(tools::tasks::TaskUpdate(tasks.clone())),
+                        )
+                        .with_in(
+                            goals::MODULE,
+                            Some(goals::PART),
+                            Arc::new(tools::goals::GoalsList(goals.clone())),
+                        )
+                        .with_in(
+                            goals::MODULE,
+                            Some(goals::PART),
+                            Arc::new(tools::goals::GoalCheckin(goals.clone())),
+                        )
+                        .with_in(
+                            goals::MODULE,
+                            Some(goals::PART),
+                            Arc::new(tools::goals::GoalAnalyze(goals.clone())),
+                        )
+                        .with_in(
+                            goals::MODULE,
+                            Some(goals::PART),
+                            Arc::new(tools::goals::GoalReflect(goals.clone())),
                         ),
                     time.clone(),
                 ));
@@ -351,6 +381,7 @@ impl Daemon {
             inbox,
             clarify,
             tasks,
+            goals,
             token: Arc::from(token),
             started: Instant::now(),
             calendar,
@@ -386,6 +417,10 @@ impl Daemon {
         &self.tasks
     }
 
+    pub fn goals(&self) -> &Arc<goals::Goals> {
+        &self.goals
+    }
+
     pub fn briefs(&self) -> &Arc<brief::Briefs> {
         &self.briefs
     }
@@ -419,6 +454,7 @@ impl Daemon {
             .merge(inbox_api::routes().with_state(self.inbox.clone()))
             .merge(clarify_api::routes().with_state(self.clarify.clone()))
             .merge(tasks_api::routes().with_state(self.tasks.clone()))
+            .merge(goals_api::routes().with_state(self.goals.clone()))
             .merge(brief_api::routes().with_state(brief_api::BriefState {
                 briefs: self.briefs.clone(),
                 scheduler: self.scheduler.clone(),

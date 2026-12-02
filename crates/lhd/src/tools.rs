@@ -9,6 +9,7 @@ pub mod calendar;
 pub mod clarify;
 pub mod fs;
 pub mod fs_policy;
+pub mod goals;
 pub mod inbox;
 pub mod memory;
 pub mod settings;

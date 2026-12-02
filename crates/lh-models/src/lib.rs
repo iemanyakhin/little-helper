@@ -16,7 +16,7 @@ pub use lh_proto::sse;
 mod types;
 
 pub use client::{Client, KeyStatus, RetryPolicy, TokenSource, init_tls};
-pub use config::{KeySource, ProtocolKind, ProviderConfig, Registry};
+pub use config::{GenerationDefaults, KeySource, ProtocolKind, ProviderConfig, Registry};
 pub use error::{ErrorKind, ModelError};
 pub use protocol::siwc::CatalogModel;
 pub use secret::Secret;

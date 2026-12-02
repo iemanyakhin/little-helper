@@ -1,5 +1,7 @@
 //! Provider-independent request and stream types (spec: model-providers).
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -16,10 +18,25 @@ pub struct ChatRequest {
     pub tools: Vec<ToolSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
+    /// Upper bound on generated tokens (`max_output_tokens` on Responses, `max_tokens` on
+    /// chat-completions and Anthropic Messages). `None`: the provider configuration's default,
+    /// else the provider's own (spec: model-providers, "Generation options").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+    /// Stop sequences (chat-completions `stop`, Anthropic `stop_sequences`; Responses has none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop: Vec<String>,
+    /// Total wall time of the call, retries and streaming included; past it the stream ends with
+    /// a `timeout` error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Duration>,
+    /// Longest silence between stream chunks (overrides the provider's `idle_timeout_s`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout: Option<Duration>,
     /// JSON schema the final answer must match (structured output).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_schema: Option<Value>,

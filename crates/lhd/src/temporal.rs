@@ -20,8 +20,9 @@ use crate::settings::Settings;
 use crate::store::Clock;
 use crate::threads::ModelClient;
 
-/// Longest wait for a fallback extraction.
-const FALLBACK_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest wait for a fallback extraction: the request's own deadline plus a margin, in case a
+/// model client does not enforce it.
+const FALLBACK_TIMEOUT: Duration = Duration::from_secs(fallback::DEADLINE.as_secs() + 5);
 
 /// At most this many known facts go into a fallback prompt.
 const FALLBACK_FACTS: usize = 5;
@@ -210,8 +211,12 @@ impl TimeCtx {
             system: Some(fallback::SYSTEM.to_string()),
             messages: vec![Message::user(&fallback::prompt(&line, &facts, text, span))],
             response_schema: Some(fallback::schema()),
-            // a fast, bounded answer: thinking models (Ollama qwen3*) never finish otherwise
+            // a fast, bounded answer: thinking models (Ollama qwen3*) never finish otherwise, and
+            // a local runner can loop or stall (add-generation-limits)
             reasoning: Some(Reasoning::Off),
+            temperature: Some(fallback::TEMPERATURE),
+            max_tokens: Some(fallback::MAX_TOKENS),
+            deadline: Some(fallback::DEADLINE),
             ..ChatRequest::default()
         };
         let answer = tokio::time::timeout(FALLBACK_TIMEOUT, collect(self.models.stream(req)))

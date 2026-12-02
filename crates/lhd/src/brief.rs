@@ -94,6 +94,8 @@ pub struct Facts {
     pub projects: Vec<Project>,
     pub inbox: u32,
     pub calendar: BriefCalendar,
+    /// Goals behind schedule, stalled or due for a reflection (add-goals; part `goals` on).
+    pub goals: Vec<lh_proto::goals::BriefGoal>,
 }
 
 fn due_key(it: &TaskItem) -> (String, String, String) {
@@ -171,6 +173,7 @@ pub fn build(as_of: &ZonedDateTime, f: Facts, quiet_day: bool) -> BriefData {
         suggested,
         stalled_projects: ranked.stalled_projects,
         inbox: f.inbox,
+        goals: f.goals,
     }
 }
 
@@ -353,6 +356,10 @@ pub fn render(d: &BriefData) -> String {
             .map(|p| format!("• {}", p.outcome))
             .collect(),
     );
+    if let Some(line) = crate::goals::brief_line(&d.goals) {
+        out.push(String::new());
+        out.push(line);
+    }
     let mut tail = Vec::new();
     if d.overdue.is_empty() && d.due_today.is_empty() && d.suggested.is_empty() {
         tail.push("Дел со сроком на сегодня нет.".to_string());
@@ -452,6 +459,8 @@ pub struct Briefs {
     calendar: Arc<Calendar>,
     telegram: Arc<dyn BriefChannel>,
     events: broadcast::Sender<BriefReady>,
+    /// Goals for the brief line (add-goals), set once the service exists.
+    goals: std::sync::OnceLock<std::sync::Weak<crate::goals::Goals>>,
 }
 
 impl Briefs {
@@ -469,7 +478,13 @@ impl Briefs {
             calendar,
             telegram,
             events: broadcast::channel(16).0,
+            goals: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Goals for the brief line (add-goals).
+    pub fn set_goals(&self, g: &Arc<crate::goals::Goals>) {
+        let _ = self.goals.set(Arc::downgrade(g));
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BriefReady> {
@@ -556,6 +571,13 @@ impl Briefs {
             })
             .await?;
         let quiet = scheduler::is_quiet_day(as_of.date(), &self.time.settings.current().nudges);
+        let goals = match self.goals.get().and_then(std::sync::Weak::upgrade) {
+            Some(g) => g.brief_goals().await.unwrap_or_else(|e| {
+                tracing::warn!("brief: goals unreadable: {e}");
+                Vec::new()
+            }),
+            None => Vec::new(),
+        };
         Ok(build(
             &as_of,
             Facts {
@@ -563,6 +585,7 @@ impl Briefs {
                 projects,
                 inbox,
                 calendar,
+                goals,
             },
             quiet,
         ))

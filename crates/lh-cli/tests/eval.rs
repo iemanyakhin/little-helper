@@ -126,6 +126,13 @@ fn full_pipeline_sends_only_uncovered_cases_to_the_model() {
             .iter()
             .all(|r| r.json()["reasoning_effort"] == "none")
     );
+    // add-generation-limits: deterministic and short, like the daemon's fallback
+    assert!(m.requests().iter().all(|r| {
+        let b = r.json();
+        b["temperature"] == 0.0 && b["max_tokens"] == lh_time::fallback::MAX_TOKENS
+    }));
+    assert!(out.contains("model latency: 24 answered"), "{out}");
+    assert!(out.contains("timeouts 0"), "{out}");
     let prompt = req["messages"].to_string();
     assert!(
         prompt.contains("Span: через неделю после релиза"),
@@ -148,4 +155,44 @@ fn full_pipeline_sends_only_uncovered_cases_to_the_model() {
     assert!(out.contains("model requests: 12"), "{out}");
     assert_eq!(m.requests().len(), 36);
     assert!(!out.contains("model only:"), "{out}");
+}
+
+/// add-generation-limits (spec: temporal, "Bounded fallback request"): a model that never
+/// answers costs the deadline and counts as a miss; the run goes on.
+#[test]
+fn slow_model_is_a_miss_not_a_hang() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let m = rt.block_on(MockServer::start(vec![Reply::Hang]));
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("config");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("providers.yaml"),
+        format!(
+            "mock:\n  protocol: chat-completions\n  base_url: {}\n  key: none\n",
+            m.url()
+        ),
+    )
+    .unwrap();
+    let set = home.path().join("model.jsonl");
+    std::fs::write(
+        &set,
+        r#"{"id": "model-000", "category": "model", "lang": "ru", "text": "через неделю после релиза", "now": "2026-12-01T09:48:00+03:00", "tz": "Europe/Moscow", "facts": ["Релиз запланирован на 10 декабря 2026"], "rules": false, "expect": {"value": "2026-12-17"}}"#,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let out = lh(home.path())
+        .args(["eval", "temporal", "-m", "mock/x", "--pipeline-only", "-v"])
+        .args(["--deadline", "0.5", "--file"])
+        .arg(&set)
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("[timeout]"), "{out}");
+    assert!(out.contains("timeouts 1 (deadline 0.5 s)"), "{out}");
+    assert!(out.contains("model requests: 1"), "{out}");
 }

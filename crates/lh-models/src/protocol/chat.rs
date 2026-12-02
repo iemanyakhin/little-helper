@@ -125,6 +125,12 @@ impl Protocol for ChatCompletions {
         if let Some(t) = req.temperature {
             b.insert("temperature".into(), json!(t));
         }
+        if let Some(t) = req.top_p {
+            b.insert("top_p".into(), json!(t));
+        }
+        if !req.stop.is_empty() {
+            b.insert("stop".into(), json!(req.stop));
+        }
         // OpenAI's field; Ollama's OpenAI-compatible endpoint maps it to `think`
         // (`none` = `think: false`).
         if let Some(r) = reasoning(req, model, cfg) {

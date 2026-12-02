@@ -123,6 +123,72 @@ pub(crate) fn rejects_reasoning(err: &ModelError) -> bool {
     .any(|w| m.contains(w))
 }
 
+/// A change to a request body after the provider rejected a field the adapter set (spec:
+/// model-providers, "Rejected reasoning field" and "Rejected sampling parameters").
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Fix {
+    /// Omit this top-level field.
+    Drop(&'static str),
+    /// Send the value under another name (`max_tokens` → `max_completion_tokens`).
+    Rename(&'static str, &'static str),
+}
+
+impl Fix {
+    /// The body field this fix touches.
+    pub(crate) fn field(&self) -> &'static str {
+        match self {
+            Fix::Drop(f) | Fix::Rename(f, _) => f,
+        }
+    }
+
+    pub(crate) fn apply(&self, body: &mut Value) {
+        let Value::Object(b) = body else { return };
+        match self {
+            Fix::Drop(f) => {
+                b.remove(*f);
+            }
+            Fix::Rename(from, to) => {
+                if let Some(v) = b.remove(*from) {
+                    b.insert((*to).to_string(), v);
+                }
+            }
+        }
+    }
+}
+
+/// The fix for an `invalid_request` error that rejects one of the optional fields the adapter
+/// put into `body` (never one set through `extra`, which is the caller's explicit choice):
+/// a token limit under its old chat-completions name, `top_p`, `temperature`, stop sequences,
+/// then the reasoning field. `None` when the error is about something else.
+pub(crate) fn rejected_field(
+    err: &ModelError,
+    kind: ProtocolKind,
+    body: &Value,
+    extra: &Map<String, Value>,
+) -> Option<Fix> {
+    if err.kind != ErrorKind::InvalidRequest {
+        return None;
+    }
+    let m = err.message.to_lowercase();
+    let has = |f: &str| body.get(f).is_some() && !extra.contains_key(f);
+    if kind == ProtocolKind::ChatCompletions
+        && has("max_tokens")
+        && m.contains("max_completion_tokens")
+    {
+        return Some(Fix::Rename("max_tokens", "max_completion_tokens"));
+    }
+    for f in ["top_p", "temperature", "stop_sequences", "stop"] {
+        let word = if f == "stop_sequences" { "stop" } else { f };
+        if has(f) && m.contains(word) {
+            return Some(Fix::Drop(f));
+        }
+    }
+    match reasoning_field(kind) {
+        Some(f) if has(f) && rejects_reasoning(err) => Some(Fix::Drop(f)),
+        _ => None,
+    }
+}
+
 /// Merge `extra` into the top level of a request body (extra wins).
 pub(crate) fn merge_extra(body: &mut Value, extra: &Map<String, Value>) {
     if let Value::Object(map) = body {

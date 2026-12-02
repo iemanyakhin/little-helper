@@ -223,6 +223,35 @@ async fn fallback_request_disables_reasoning() {
     h.wait_until(&t.id, is_end).await;
 }
 
+/// add-generation-limits: the fallback request is deterministic, short and has a deadline.
+#[tokio::test]
+async fn fallback_request_is_bounded() {
+    let h = daemon().await;
+    let t = h.create().await;
+    h.say(&t.id, "напомни через неделю после релиза", Some(M))
+        .await;
+    let c1 = h.calls.next().await;
+    assert_eq!(
+        c1.req.deadline, None,
+        "chat turns keep the provider defaults"
+    );
+    assert_eq!(c1.req.temperature, None);
+    c1.call_tools(&[(
+        "c1",
+        "time_resolve",
+        json!({"text": "через неделю после релиза"}),
+    )]);
+    let x = h.calls.next().await;
+    assert!(x.req.response_schema.is_some(), "the fallback request");
+    assert_eq!(x.req.temperature, Some(0.0));
+    assert_eq!(x.req.max_tokens, Some(300));
+    assert_eq!(x.req.deadline, Some(std::time::Duration::from_secs(30)));
+    x.answer(&[r#"{"kind": "relative", "offset": {"years": null, "months": null, "weeks": 1, "days": null, "hours": null, "minutes": null}, "anchor": null, "time": null}"#]);
+    let c3 = h.calls.next().await;
+    c3.answer(&["ок"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
 #[tokio::test]
 async fn stored_rule_reused() {
     let h = daemon().await;

@@ -1,6 +1,6 @@
 //! `Client`: provider registry + key resolution + retries + timeouts + structured output.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
@@ -12,10 +12,7 @@ use lh_platform::secrets::SecretStore;
 use serde_json::Value;
 
 use crate::config::{KeySource, ProviderConfig, Registry};
-use crate::protocol::{
-    HttpRequest, Protocol, StreamParser, protocol, reasoning, reasoning_field, rejects_reasoning,
-    siwc,
-};
+use crate::protocol::{Fix, HttpRequest, Protocol, StreamParser, protocol, rejected_field, siwc};
 use crate::sse::SseParser;
 use crate::{Answer, CatalogModel, ChatRequest, ErrorKind, Event, ModelError, Secret};
 
@@ -81,6 +78,9 @@ pub enum KeyStatus {
     Error(String),
 }
 
+/// `(provider id, model id)`.
+type ModelKey = (String, String);
+
 type EnvFn = dyn Fn(&str) -> Option<String> + Send + Sync;
 
 /// Credentials obtained by an OAuth sign-in (key source `oauth:<name>`), e.g. ChatGPT.
@@ -103,9 +103,10 @@ pub struct Client {
     http: reqwest::Client,
     retry: RetryPolicy,
     tokens: Arc<BTreeMap<String, Arc<dyn TokenSource>>>,
-    /// `(provider id, model)` pairs that rejected the reasoning field; it is omitted for them
-    /// for the life of this client (spec: model-providers, "Reasoning control").
-    no_reasoning: Arc<Mutex<HashSet<(String, String)>>>,
+    /// Per `(provider id, model)`: optional fields it rejected (reasoning, temperature, …),
+    /// omitted or renamed for the life of this client (spec: model-providers, "Rejected
+    /// reasoning field", "Rejected sampling parameters").
+    fixes: Arc<Mutex<HashMap<ModelKey, Vec<Fix>>>>,
 }
 
 impl Client {
@@ -122,7 +123,7 @@ impl Client {
             http,
             retry: RetryPolicy::default(),
             tokens: Arc::new(BTreeMap::new()),
-            no_reasoning: Arc::new(Mutex::new(HashSet::new())),
+            fixes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -329,6 +330,8 @@ impl Client {
     async fn run(&self, req: ChatRequest, tx: &mut mpsc::UnboundedSender<Event>) {
         let prepared = async {
             let (p, model) = self.registry.resolve(&req.model)?;
+            let mut req = req.clone();
+            p.generation_for(model).apply(&mut req);
             let validator = match &req.response_schema {
                 Some(s) => Some(jsonschema::validator_for(s).map_err(|e| {
                     ModelError::new(
@@ -344,61 +347,112 @@ impl Client {
             if p.siwc {
                 siwc::apply_policy(&mut http.body);
             }
-            // The reasoning field this adapter put into the body (not one set through `extra`,
-            // which is the user's explicit choice and is never removed).
-            let mut field = reasoning_field(p.protocol)
-                .filter(|f| reasoning(&req, model, p).is_some() && !req.extra.contains_key(*f))
-                .filter(|f| http.body.get(*f).is_some());
             let pair = (p.id.clone(), model.to_string());
-            if field.is_some() && self.reasoning_unsupported(&pair) {
-                strip(&mut http.body, field.take());
+            // Fields this provider and model rejected before (never ones set through `extra`).
+            for fix in self.remembered(&pair) {
+                if !req.extra.contains_key(fix.field()) {
+                    fix.apply(&mut http.body);
+                }
             }
-            Ok::<_, ModelError>((p.clone(), proto, http, key, validator, field, pair))
+            Ok::<_, ModelError>((p.clone(), req, proto, http, key, validator, pair))
         }
         .await;
-        let (p, proto, mut http, key, validator, mut field, pair) = match prepared {
+        let (p, req, proto, http, key, validator, pair) = match prepared {
             Ok(v) => v,
             Err(e) => {
                 let _ = tx.send(Event::Error(e)).await;
                 return;
             }
         };
+        let Some(deadline) = req.deadline else {
+            self.attempts(
+                &req,
+                &p,
+                proto,
+                http,
+                key.as_ref(),
+                validator.as_ref(),
+                pair,
+                tx,
+            )
+            .await;
+            return;
+        };
+        let call = self.attempts(
+            &req,
+            &p,
+            proto,
+            http,
+            key.as_ref(),
+            validator.as_ref(),
+            pair,
+            tx,
+        );
+        if tokio::time::timeout(deadline, call).await.is_err() {
+            // The call was dropped mid-way; nothing terminal was sent yet.
+            let _ = tx
+                .send(Event::Error(
+                    ModelError::new(
+                        ErrorKind::Timeout,
+                        format!(
+                            "no complete answer within the request deadline of {} s",
+                            deadline.as_secs_f64()
+                        ),
+                    )
+                    .no_retry(),
+                ))
+                .await;
+        }
+    }
+
+    /// Attempts of one call: retries, and one retry per rejected optional field.
+    #[allow(clippy::too_many_arguments)]
+    async fn attempts(
+        &self,
+        req: &ChatRequest,
+        p: &ProviderConfig,
+        proto: &'static dyn Protocol,
+        mut http: HttpRequest,
+        key: Option<&Secret>,
+        validator: Option<&jsonschema::Validator>,
+        pair: (String, String),
+        tx: &mut mpsc::UnboundedSender<Event>,
+    ) {
         let mut attempt = 0;
-        // Set after the reasoning field was dropped because the provider rejected it.
-        let mut stripped = false;
+        // Fields dropped or renamed during this call because the provider rejected them; they
+        // are remembered once a request gets past validation.
+        let mut pending: Vec<Fix> = Vec::new();
         loop {
             let mut out = Output {
                 tx,
                 emitted: false,
                 text: String::new(),
-                validator: validator.as_ref(),
+                validator,
                 closed: false,
+                guard: Degenerate::default(),
             };
-            match self
-                .attempt(&req, &p, proto, &http, key.as_ref(), &mut out)
-                .await
-            {
+            match self.attempt(req, p, proto, &http, key, &mut out).await {
                 None => {
-                    if stripped {
-                        self.remember_no_reasoning(pair);
-                    }
+                    self.remember(&pair, &mut pending);
                     return;
                 }
                 Some(err) => {
-                    let err = match &key {
+                    let err = match key {
                         Some(k) => err.redact(k.expose()),
                         None => err,
                     };
-                    if !out.emitted && field.is_some() && rejects_reasoning(&err) {
+                    if !out.emitted
+                        && let Some(fix) = rejected_field(&err, p.protocol, &http.body, &req.extra)
+                        && !pending.contains(&fix)
+                    {
                         // Retry once at once without the field: the model does not take it.
-                        strip(&mut http.body, field.take());
-                        stripped = true;
+                        fix.apply(&mut http.body);
+                        pending.push(fix);
                         continue;
                     }
-                    if stripped && err.kind != ErrorKind::InvalidRequest {
-                        // The request got past validation without the field.
-                        self.remember_no_reasoning(pair.clone());
-                        stripped = false;
+                    if err.kind != ErrorKind::InvalidRequest {
+                        // The request got past validation without the fields.
+                        self.remember(&pair, &mut pending);
                     }
                     if out.emitted || !err.is_retryable() || attempt >= self.retry.max_retries {
                         out.send(Event::Error(err)).await;
@@ -411,16 +465,24 @@ impl Client {
         }
     }
 
-    fn reasoning_unsupported(&self, pair: &(String, String)) -> bool {
-        self.no_reasoning
+    fn remembered(&self, pair: &(String, String)) -> Vec<Fix> {
+        self.fixes
             .lock()
-            .map(|s| s.contains(pair))
-            .unwrap_or(false)
+            .map(|s| s.get(pair).cloned().unwrap_or_default())
+            .unwrap_or_default()
     }
 
-    fn remember_no_reasoning(&self, pair: (String, String)) {
-        if let Ok(mut s) = self.no_reasoning.lock() {
-            s.insert(pair);
+    fn remember(&self, pair: &(String, String), pending: &mut Vec<Fix>) {
+        if pending.is_empty() {
+            return;
+        }
+        if let Ok(mut s) = self.fixes.lock() {
+            let known = s.entry(pair.clone()).or_default();
+            for f in pending.drain(..) {
+                if !known.contains(&f) {
+                    known.push(f);
+                }
+            }
         }
     }
 
@@ -448,7 +510,7 @@ impl Client {
             let (name, value) = proto.auth(k);
             rb = rb.header(name, sensitive(&value));
         }
-        let idle = p.idle_timeout;
+        let idle = req.idle_timeout.unwrap_or(p.idle_timeout);
         let resp = match tokio::time::timeout(idle, rb.send()).await {
             Err(_) => return Some(idle_timeout(idle)),
             Ok(Err(e)) => return Some(net_error(&e)),
@@ -494,7 +556,7 @@ impl Client {
                 }
                 let terminal = ev.is_terminal();
                 out.send(ev).await;
-                if terminal || out.closed {
+                if terminal || out.closed || out.guard.tripped {
                     return None;
                 }
             }
@@ -509,10 +571,22 @@ struct Output<'a, 'b> {
     text: String,
     validator: Option<&'b jsonschema::Validator>,
     closed: bool,
+    guard: Degenerate,
 }
 
 impl Output<'_, '_> {
     async fn send(&mut self, ev: Event) {
+        if let Event::TextDelta(t) = &ev
+            && let Some(e) = self.guard.feed(t)
+        {
+            // Pass the text that tripped the guard on, then end the stream.
+            let _ = self.tx.send(Event::TextDelta(t.clone())).await;
+            self.emitted = true;
+            if self.tx.send(Event::Error(e)).await.is_err() {
+                self.closed = true;
+            }
+            return;
+        }
         let ev = match (ev, self.validator) {
             (Event::TextDelta(t), Some(_)) => {
                 self.text.push_str(&t);
@@ -528,6 +602,56 @@ impl Output<'_, '_> {
         if self.tx.send(ev).await.is_err() {
             self.closed = true;
         }
+    }
+}
+
+/// Length of a run of one repeated short unit after which a stream is cut (spec:
+/// model-providers, "Degenerate output guard").
+pub const DEGENERATE_RUN: usize = 200;
+/// Longest repeated unit, in characters.
+const DEGENERATE_UNIT: usize = 8;
+
+/// Watches streamed text for a model stuck repeating one short unit (`000…`, `ab ab ab …`).
+#[derive(Debug, Default)]
+struct Degenerate {
+    /// The last `DEGENERATE_RUN + DEGENERATE_UNIT` characters.
+    tail: std::collections::VecDeque<char>,
+    tripped: bool,
+}
+
+impl Degenerate {
+    /// Add a delta; `Some(error)` once the tail is one unit of up to 8 characters repeated over
+    /// at least `DEGENERATE_RUN` characters.
+    fn feed(&mut self, delta: &str) -> Option<ModelError> {
+        if self.tripped {
+            return None;
+        }
+        let cap = DEGENERATE_RUN + DEGENERATE_UNIT;
+        for c in delta.chars() {
+            if self.tail.len() == cap {
+                self.tail.pop_front();
+            }
+            self.tail.push_back(c);
+            if self.tail.len() == cap && self.repeats() {
+                self.tripped = true;
+                let unit: String = self.tail.iter().rev().take(DEGENERATE_UNIT).rev().collect();
+                return Some(ModelError::new(
+                    ErrorKind::DegenerateOutput,
+                    format!(
+                        "the model repeated the same text for over {DEGENERATE_RUN} characters (`…{}`); the stream was cut",
+                        unit.escape_debug()
+                    ),
+                ));
+            }
+        }
+        None
+    }
+
+    /// Whether the last `DEGENERATE_RUN` characters have a period of at most `DEGENERATE_UNIT`.
+    fn repeats(&self) -> bool {
+        let n = self.tail.len();
+        (1..=DEGENERATE_UNIT)
+            .any(|p| (n - DEGENERATE_RUN..n).all(|i| self.tail[i] == self.tail[i - p]))
     }
 }
 
@@ -556,13 +680,6 @@ fn classify(
         siwc::classify_http(status, headers, body)
     } else {
         proto.classify(status, headers, body)
-    }
-}
-
-/// Remove the reasoning field `field` from a request body.
-fn strip(body: &mut Value, field: Option<&str>) {
-    if let (Value::Object(b), Some(f)) = (body, field) {
-        b.remove(f);
     }
 }
 
