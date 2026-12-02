@@ -72,3 +72,49 @@ The repository SHALL contain `temporal-ru-en` with at least 500 cases (text, now
 #### Scenario: Pipeline accuracy
 - **WHEN** `lh eval temporal --rules-only` runs on the set
 - **THEN** it prints per-category and total accuracy and exits non-zero if the rule-covered subset is below 100%
+
+### Requirement: Bounded fallback request
+A model fallback request for a time span (time tools and `lh eval temporal`) SHALL set temperature 0, `max_tokens` 300 and a 30 s request deadline. A fallback that times out, is cut as degenerate or fails otherwise SHALL count as unresolved (the time tool reports the error and asks for `expr`; the evaluation counts a miss) and SHALL NOT hold the caller longer than the deadline.
+
+#### Scenario: Fallback request is bounded
+- **WHEN** the rules do not cover "через неделю после релиза" and the span is sent to the model
+- **THEN** the model request sets temperature 0, `max_tokens` 300 and a 30 s deadline, while the chat turn itself sets none of them
+
+### Requirement: Evaluation reports model cost
+`lh eval temporal` SHALL report the latency of model requests (p50, p95, max) and the number of timeouts, degenerate outputs and answers cut at the token limit, and SHALL accept `--deadline <seconds>` for its model requests.
+
+#### Scenario: Slow model is a miss, not a hang
+- **WHEN** `lh eval temporal --deadline 0.5` sends a model case to a server that never answers
+- **THEN** the run finishes, the case fails with a `timeout` error, and the report shows one timeout
+
+### Requirement: Fallback without reasoning
+A model fallback request for a time span (time tools and `lh eval temporal`) SHALL set reasoning `off`, for every provider, so thinking models answer directly.
+
+#### Scenario: Fallback request disables reasoning
+- **WHEN** the rules do not cover "через неделю после релиза" and the span is sent to the model
+- **THEN** the model request sets reasoning `off`
+
+### Requirement: Fallback anchors come from code
+When known facts go into a model fallback request, the dates in them SHALL be resolved by code and shown with each fact (a date without a year is its next occurrence). An `anchor` in the model's answer SHALL be used only when it is one of those dates; any other anchor SHALL be dropped, so the expression counts from now.
+
+#### Scenario: Known fact date resolved for the anchor
+- **WHEN** the fallback prompt is built at 2026-12-01 with the fact "День рождения мамы — 20 декабря"
+- **THEN** the fact is sent as "День рождения мамы — 20 декабря [date: 2026-12-20]"
+
+#### Scenario: Unknown anchor dropped
+- **WHEN** the model answers `anchor` 2026-12-02 and no known fact has that date
+- **THEN** the expression is resolved without the anchor
+
+### Requirement: Pipeline-only evaluation
+`lh eval temporal --pipeline-only -m <model>` SHALL run only the full pipeline, one model request per case the rules do not cover, without the model-alone run.
+
+#### Scenario: Pipeline-only request count
+- **WHEN** `lh eval temporal -m <model> --pipeline-only` runs on the set with 12 cases the rules do not cover
+- **THEN** it makes 12 model requests and prints no model-only table
+
+### Requirement: Fallback keeps local conversations local
+A model fallback started by a tool call in a turn that runs on a local model SHALL NOT be sent to a model that is not local: the tool SHALL return an error asking for `expr` instead, so text of a local conversation (which may hold private facts) never reaches a cloud model.
+
+#### Scenario: Local turn with a cloud default model
+- **WHEN** a turn on a local model calls `time_resolve` with a phrase the rules do not cover and the default model is a cloud model
+- **THEN** no extraction request is made and the tool result is an error that asks for `expr`
