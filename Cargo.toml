@@ -78,6 +78,15 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
+# Smaller debug builds: line tables only for our crates, no debug info for dependencies.
+# Backtraces still show file:line. (The disk filled on 2026-12-02 mostly from stale build
+# hashes of parallel agent runs; clean those with scripts/clean-target.sh.)
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
