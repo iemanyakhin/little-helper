@@ -332,6 +332,71 @@ async fn daemon_already_running() {
     assert!(s.running, "{s:?}");
     assert_eq!(s.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(e.loaded.lock().unwrap().is_empty());
+    // same build: nothing missing
+    assert!(!s.outdated && s.missing.is_empty(), "{s:?}");
+    assert_eq!(s.api, Some(lh_proto::API_VERSION));
+}
+
+/// A daemon of an older build: `/v1/health` without `features` (api 1), the fallback 404 for
+/// everything else, as lhd answered before add-api-compat-check.
+async fn old_daemon() -> SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if req.starts_with("GET /v1/health ") {
+                    (
+                        "200 OK",
+                        r#"{"status":"ok","version":"0.1.0","api":1,"os":"macos","uptime_s":5}"#,
+                    )
+                } else {
+                    (
+                        "404 Not Found",
+                        r#"{"error":{"code":"not_found","message":"unknown route"}}"#,
+                    )
+                };
+                let res = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(res.as_bytes()).await;
+            });
+        }
+    });
+    addr
+}
+
+/// desktop-app "Outdated service": the health check names the missing features, and a call
+/// the old daemon does not know fails with `service_outdated` instead of the raw 404.
+#[tokio::test(flavor = "multi_thread")]
+async fn outdated_service() {
+    let home = tempfile::tempdir().unwrap();
+    let addr = old_daemon().await;
+    let core = Core::new(
+        &format!("http://{addr}"),
+        &lh_paths(home.path()),
+        Some("t".into()),
+        Arc::new(|| panic!("no service context")),
+        vec![],
+    );
+    let s = core.health().await;
+    assert!(s.running && s.outdated, "{s:?}");
+    assert_eq!(s.api, Some(1));
+    assert!(
+        s.missing.iter().any(|f| f == lh_proto::compat::WORKSPACES),
+        "{s:?}"
+    );
+    let err = core.workspaces_list().await.unwrap_err();
+    assert_eq!(err.code, lh_proto::compat::OUTDATED_CODE, "{err:?}");
+    assert!(err.message.contains("lh service update"), "{err:?}");
 }
 
 /// desktop-app "Streamed answer": deltas reach the window before the committed answer, and the

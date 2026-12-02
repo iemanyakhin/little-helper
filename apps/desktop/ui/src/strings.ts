@@ -77,6 +77,13 @@ export const t = {
   serviceStarting: 'Запускаю службу…',
   retry: 'Повторить',
   loading: 'Подключаюсь к службе…',
+  // ---- add-api-compat-check ----
+  serviceOutdated: 'Служба устарела: обновите её — lh service update',
+  serviceOutdatedTitle: 'Служба устарела',
+  serviceOutdatedText: 'Этот экран появился в новой версии, а запущенная служба старее приложения. Обновите её в Терминале:',
+  copyCommand: 'Копировать команду',
+  copied: 'Скопировано',
+  copyFailed: 'Не удалось скопировать',
   composerLabel: 'Сообщение',
   composerPlaceholder: 'Спросите или поручите… «/» — команды, «@» — контекст',
   composerMenuCommands: 'Команды',

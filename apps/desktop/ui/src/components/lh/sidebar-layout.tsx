@@ -11,12 +11,15 @@ export function SidebarLayout({
   header,
   statusBar,
   sidebarHidden = false,
+  banner,
   children,
   className,
 }: {
   sidebar: ReactNode
   header?: ReactNode
   statusBar?: ReactNode
+  /** A window-wide notice above the content (it does not scroll with it). */
+  banner?: ReactNode
   sidebarHidden?: boolean
   children: ReactNode
   className?: string
@@ -26,9 +29,18 @@ export function SidebarLayout({
       {header ?? <div />}
       <div className="lh-main" data-sidebar={sidebarHidden ? 'hidden' : 'shown'}>
         {sidebar}
-        <main className="lh-content" id="content" tabIndex={-1}>
-          {children}
-        </main>
+        {banner ? (
+          <div className="lh-banner-stack">
+            {banner}
+            <main className="lh-content" id="content" tabIndex={-1}>
+              {children}
+            </main>
+          </div>
+        ) : (
+          <main className="lh-content" id="content" tabIndex={-1}>
+            {children}
+          </main>
+        )}
       </div>
       {statusBar ? <Extended>{statusBar}</Extended> : <div />}
     </div>

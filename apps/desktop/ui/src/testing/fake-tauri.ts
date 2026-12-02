@@ -8,6 +8,11 @@
 // to `page.addInitScript(installFakeTauri, options)`.
 
 export interface FakeOptions {
+  /**
+   * An older service (add-api-compat-check): health reports these feature groups missing, and
+   * their commands fail with `service_outdated` as the Rust side maps the daemon's unknown route.
+   */
+  missing?: string[]
   /** Is the daemon running at start (false shows the service screen). */
   running?: boolean
   defaultModel?: string | null
@@ -695,11 +700,39 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   }
   const view = () => ({ default_model: settings.default_model, values: settings.values })
 
+  const missing = opts.missing ?? []
+  // command prefix → feature group (lh_proto::compat)
+  const FEATURE_OF: [RegExp, string][] = [
+    [/^(workspace|template)/, 'workspaces'],
+    [/^(goal_nudges|set_goal_nudges|reminder)/, 'reminders'],
+    [/^goal/, 'goals'],
+    [/^review/, 'reviews'],
+    [/^composer_/, 'composer'],
+    [/^inbox_(suggestions|clarify|accept|reject)$/, 'clarify'],
+    [/^inbox_/, 'inbox'],
+    [/^(tasks_|task_|projects_list)/, 'tasks'],
+    [/^brief_/, 'briefs'],
+    [/^calendar_/, 'calendar'],
+    [/^telegram_/, 'telegram'],
+    [/^backup_/, 'backup'],
+  ]
+
   async function call(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
+    const feature = FEATURE_OF.find(([re]) => re.test(cmd))?.[1]
+    if (handle.running && feature && missing.includes(feature))
+      throw err('service_outdated', 'the service is older than the app; update it with `lh service update`')
     switch (cmd) {
       case 'health':
         return handle.running
-          ? { running: true, address: 'http://127.0.0.1:38470', version: '0.3.0', error: null }
+          ? {
+              running: true,
+              address: 'http://127.0.0.1:38470',
+              version: '0.3.0',
+              error: null,
+              api: missing.length ? 1 : 2,
+              missing,
+              outdated: missing.length > 0,
+            }
           : { running: false, address: 'http://127.0.0.1:38470', version: null, error: 'connection refused' }
       case 'install_service':
         await sleep(delay)

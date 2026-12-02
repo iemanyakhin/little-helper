@@ -39,6 +39,9 @@ import { TodayPage } from '@/pages/today-page'
 import { MemoryPage } from '@/pages/memory-page'
 import { ModelChoiceDialog } from '@/pages/model-choice'
 import { ServiceScreen } from '@/pages/service-screen'
+import { OutdatedBanner, OutdatedNotice } from '@/components/lh/outdated'
+import { isOutdated, missingFor } from '@/lib/compat'
+import type { DaemonStatus } from '@/lib/api'
 import { SettingsPage } from '@/pages/settings-page'
 import { t } from '@/strings'
 import { DataContext, isNotRunning, type AppData, type Banner } from './data'
@@ -66,29 +69,65 @@ export function App({ themeStore, modeStore }: { themeStore: Store<Theme>; modeS
   )
 }
 
-type Status = { kind: 'loading' } | { kind: 'service'; error: string | null } | { kind: 'ready'; version: string | null }
+type Status =
+  | { kind: 'loading' }
+  | { kind: 'service'; error: string | null }
+  | { kind: 'ready'; version: string | null; missing: string[]; outdated: boolean }
 
-/** Startup (desktop-app "Startup and service"): health, then the service screen or the shell. */
+/** A health answer as the screen to show (an outdated service still runs the shell). */
+const statusOf = (h: DaemonStatus): Status =>
+  h.running
+    ? { kind: 'ready', version: h.version ?? null, missing: h.missing ?? [], outdated: Boolean(h.outdated) }
+    : { kind: 'service', error: h.error ?? null }
+
+/** Health re-check while the shell runs: a service updated meanwhile drops the banner. */
+const HEALTH_POLL_MS = 30_000
+
+/**
+ * Startup (desktop-app "Startup and service"): health, then the service screen or the shell.
+ * The health answer also says whether the service is older than the app ("Outdated service"),
+ * checked again on reconnect, on a timer and after a call the service did not know.
+ */
 function Main() {
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
   const boot = useCallback(async () => {
     try {
-      const h = await invoke('health')
-      setStatus(h.running ? { kind: 'ready', version: h.version ?? null } : { kind: 'service', error: h.error ?? null })
+      setStatus(statusOf(await invoke('health')))
     } catch (e) {
       setStatus({ kind: 'service', error: commandError(e) })
+    }
+  }, [])
+  // while the shell runs: only the compatibility part changes (a lost daemon shows up in calls)
+  const recheck = useCallback(async () => {
+    try {
+      const h = await invoke('health')
+      if (!h.running) return
+      setStatus((s) =>
+        s.kind === 'ready' &&
+        (s.outdated !== Boolean(h.outdated) || (h.missing ?? []).join() !== s.missing.join() || s.version !== (h.version ?? null))
+          ? statusOf(h)
+          : s,
+      )
+    } catch {
+      // the next call reports it
     }
   }, [])
   useEffect(() => {
     let live = true
     invoke('health').then(
-      (h) => live && setStatus(h.running ? { kind: 'ready', version: h.version ?? null } : { kind: 'service', error: h.error ?? null }),
+      (h) => live && setStatus(statusOf(h)),
       (e) => live && setStatus({ kind: 'service', error: commandError(e) }),
     )
     return () => {
       live = false
     }
   }, [])
+  const ready = status.kind === 'ready'
+  useEffect(() => {
+    if (!ready) return
+    const timer = setInterval(() => void recheck(), HEALTH_POLL_MS)
+    return () => clearInterval(timer)
+  }, [ready, recheck])
 
   if (status.kind === 'loading')
     return (
@@ -97,14 +136,16 @@ function Main() {
       </p>
     )
   if (status.kind === 'service')
-    return (
-      <ServiceScreen
-        error={status.error}
-        onRetry={boot}
-        onStarted={(h) => setStatus({ kind: 'ready', version: h.version ?? null })}
-      />
-    )
-  return <Shell version={status.version} onDown={(error) => setStatus({ kind: 'service', error })} />
+    return <ServiceScreen error={status.error} onRetry={boot} onStarted={(h) => setStatus(statusOf(h))} />
+  return (
+    <Shell
+      version={status.version}
+      missing={status.missing}
+      outdated={status.outdated}
+      onOutdated={recheck}
+      onDown={(error) => setStatus({ kind: 'service', error })}
+    />
+  )
 }
 
 /** Is the "Productivity and goals" module on (its screens are in the sidebar only then). */
@@ -121,7 +162,19 @@ interface Figures {
   facts: number | null
 }
 
-function Shell({ version, onDown }: { version: string | null; onDown: (error: string | null) => void }) {
+function Shell({
+  version,
+  missing,
+  outdated,
+  onOutdated,
+  onDown,
+}: {
+  version: string | null
+  missing: string[]
+  outdated: boolean
+  onOutdated: () => void
+  onDown: (error: string | null) => void
+}) {
   const route = useRoute()
   const [mode, setMode] = useMode()
   const [, setTheme] = useTheme()
@@ -150,9 +203,13 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   const fail = useCallback(
     (e: unknown) => {
       if (isNotRunning(e)) onDown((e as { message?: string }).message ?? null)
-      else setBanner({ text: commandError(e), warn: false })
+      else if (isOutdated(e)) {
+        // the update hint; the window banner says it already once health knows
+        onOutdated()
+        if (!outdated) setBanner({ text: t.serviceOutdated, warn: true })
+      } else setBanner({ text: commandError(e), warn: false })
     },
-    [onDown],
+    [onDown, onOutdated, outdated],
   )
   const refreshThreads = useCallback(async () => {
     try {
@@ -471,6 +528,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   )
 
   const running = (threads ?? []).filter((th) => th.status !== 'idle').length
+  // a screen whose feature the running service lacks shows the update hint instead
+  const gate = (title: string, page: ReactNode) => (missingFor(route.page, missing) ? <OutdatedNotice title={title} /> : page)
 
   return (
     <DataContext value={data}>
@@ -478,6 +537,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         header={header}
         sidebar={sidebar}
         sidebarHidden={sidebarHidden}
+        banner={outdated ? <OutdatedBanner /> : undefined}
         statusBar={
           <StatusBar data-testid="status-bar">
             <span className="inline-flex items-center gap-1.5" title={version ? `lhd ${version}` : undefined}>
@@ -494,14 +554,14 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         <ChatPage active={route.page === 'chat'} threadId={chatRoute.threadId} focusSeq={chatRoute.seq} />
         {route.page === 'memory' && <MemoryPage highlight={route.factId ?? null} />}
         {route.page === 'settings' && <SettingsPage />}
-        {route.page === 'today' && <TodayPage />}
-        {route.page === 'inbox' && <InboxPage />}
-        {route.page === 'actions' && <ActionsPage />}
-        {route.page === 'goals' && <GoalsPage />}
-        {route.page === 'goal' && route.goalId && <GoalPage id={route.goalId} />}
-        {route.page === 'projects' && <ProjectsPage />}
-        {route.page === 'project' && route.workspaceId && <ProjectPage id={route.workspaceId} />}
-        {route.page === 'review' && <ReviewPage />}
+        {route.page === 'today' && gate(t.navToday, <TodayPage />)}
+        {route.page === 'inbox' && gate(t.navInbox, <InboxPage />)}
+        {route.page === 'actions' && gate(t.navActions, <ActionsPage />)}
+        {route.page === 'goals' && gate(g.title, <GoalsPage />)}
+        {route.page === 'goal' && route.goalId && gate(g.title, <GoalPage id={route.goalId} />)}
+        {route.page === 'projects' && gate(pj.nav, <ProjectsPage />)}
+        {route.page === 'project' && route.workspaceId && gate(pj.nav, <ProjectPage id={route.workspaceId} />)}
+        {route.page === 'review' && gate(rv.nav, <ReviewPage />)}
         {route.page === 'activity' && <ActivityPage />}
         {route.page === 'models' && <ModelsPage />}
         {route.page === 'permissions' && <PermissionsPage />}

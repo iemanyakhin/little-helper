@@ -104,6 +104,12 @@ export interface DaemonStatus {
   address?: string
   version?: string | null
   error?: string | null
+  /** The daemon's API level (absent when it is not running). */
+  api?: number | null
+  /** Feature groups this build needs that the running service lacks. */
+  missing?: string[]
+  /** The running service is older than the app (`lh service update`). */
+  outdated?: boolean
 }
 
 export interface Sent {

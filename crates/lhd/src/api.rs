@@ -30,13 +30,18 @@ pub fn routes() -> Router<Arc<Threads>> {
     Router::new()
         .route("/v1/threads", get(list).post(create))
         .route("/v1/threads/{id}", get(get_one).patch(patch_one))
-        .route("/v1/composer/commands", get(composer_commands))
-        .route("/v1/composer/context", get(composer_context))
         .route("/v1/threads/{id}/messages", post(post_message))
         .route("/v1/threads/{id}/events", get(events))
         .route("/v1/threads/{id}/stream", get(stream))
         .route("/v1/threads/{id}/stop", post(stop))
         .route("/v1/threads/{id}/approvals/{call_id}", post(approve))
+}
+
+/// The composer (feature `composer`): `/` commands and `@` context.
+pub fn composer_routes() -> Router<Arc<Threads>> {
+    Router::new()
+        .route("/v1/composer/commands", get(composer_commands))
+        .route("/v1/composer/context", get(composer_context))
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {

@@ -509,35 +509,82 @@ impl Daemon {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
     }
 
-    /// The HTTP router with authentication.
+    /// The HTTP router with authentication. `/v1/health` lists the feature groups merged here
+    /// (spec: daemon-health, "Feature list"), so the list follows the compiled routes.
     pub fn router(&self) -> Router {
-        let health = Router::new()
-            .route("/v1/health", get(health))
-            .with_state(self.started);
-        api::routes()
+        use lh_proto::compat as f;
+        let core = api::routes()
             .merge(models::routes())
             .merge(settings_api::routes())
             .merge(memory_api::routes())
             .merge(insights_api::routes())
-            .with_state(self.threads.clone())
-            .merge(backup_api::routes().with_state(self.backup.clone()))
-            .merge(calendar_api::routes().with_state(self.calendar.clone()))
-            .merge(inbox_api::routes().with_state(self.inbox.clone()))
-            .merge(clarify_api::routes().with_state(self.clarify.clone()))
-            .merge(tasks_api::routes().with_state(self.tasks.clone()))
-            .merge(goals_api::routes().with_state(self.goals.clone()))
-            .merge(brief_api::routes().with_state(brief_api::BriefState {
-                briefs: self.briefs.clone(),
-                scheduler: self.scheduler.clone(),
-            }))
-            .merge(telegram_api::routes().with_state(self.telegram.clone()))
-            .merge(review_api::routes().with_state(self.reviews.clone()))
-            .merge(reminders_api::routes().with_state(self.reminders.clone()))
-            .merge(workspaces_api::routes().with_state(self.workspaces.clone()))
-            .merge(
+            .with_state(self.threads.clone());
+        let features = Features::new(core)
+            .add(
+                &[f::BACKUP],
+                backup_api::routes().with_state(self.backup.clone()),
+            )
+            .add(
+                &[f::CALENDAR],
+                calendar_api::routes().with_state(self.calendar.clone()),
+            )
+            .add(
+                &[f::INBOX],
+                inbox_api::routes().with_state(self.inbox.clone()),
+            )
+            .add(
+                &[f::CLARIFY],
+                clarify_api::routes().with_state(self.clarify.clone()),
+            )
+            .add(
+                &[f::TASKS],
+                tasks_api::routes().with_state(self.tasks.clone()),
+            )
+            .add(
+                &[f::GOALS],
+                goals_api::routes().with_state(self.goals.clone()),
+            )
+            .add(
+                &[f::BRIEFS],
+                brief_api::routes().with_state(brief_api::BriefState {
+                    briefs: self.briefs.clone(),
+                    scheduler: self.scheduler.clone(),
+                }),
+            )
+            // the Telegram chat runs inside the bot these routes pair and test
+            .add(
+                &[f::TELEGRAM, f::TELEGRAM_CHAT],
+                telegram_api::routes().with_state(self.telegram.clone()),
+            )
+            .add(
+                &[f::REVIEWS],
+                review_api::routes().with_state(self.reviews.clone()),
+            )
+            .add(
+                &[f::REMINDERS],
+                reminders_api::routes().with_state(self.reminders.clone()),
+            )
+            .add(
+                &[f::WORKSPACES],
+                workspaces_api::routes().with_state(self.workspaces.clone()),
+            )
+            .add(
+                &[f::COMPOSER],
+                api::composer_routes().with_state(self.threads.clone()),
+            )
+            .add(
+                &[f::SECRETS],
                 secrets_api::routes()
                     .with_state(secrets_api::SecretsState::new(self.telegram.clone())),
-            )
+            );
+        let health = Router::new()
+            .route("/v1/health", get(health))
+            .with_state(HealthState {
+                started: self.started,
+                features: Arc::new(features.names),
+            });
+        features
+            .router
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(
@@ -551,20 +598,49 @@ impl Daemon {
     }
 }
 
-async fn health(State(started): State<Instant>) -> Json<Health> {
+/// Routers merged so far and the feature groups they serve.
+struct Features {
+    router: Router,
+    names: Vec<&'static str>,
+}
+
+impl Features {
+    fn new(router: Router) -> Features {
+        Features {
+            router,
+            names: vec![],
+        }
+    }
+
+    /// Merge `routes`, which serve the feature groups `names`.
+    fn add(mut self, names: &[&'static str], routes: Router) -> Features {
+        self.router = self.router.merge(routes);
+        self.names.extend_from_slice(names);
+        self
+    }
+}
+
+#[derive(Clone)]
+struct HealthState {
+    started: Instant,
+    features: Arc<Vec<&'static str>>,
+}
+
+async fn health(State(s): State<HealthState>) -> Json<Health> {
     Json(Health {
         status: "ok".into(),
         version: lh_core::VERSION.into(),
         api: API_VERSION,
         os: lh_core::os_name().into(),
-        uptime_s: started.elapsed().as_secs(),
+        uptime_s: s.started.elapsed().as_secs(),
+        features: s.features.iter().map(|f| f.to_string()).collect(),
     })
 }
 
 async fn not_found() -> Response {
     (
         StatusCode::NOT_FOUND,
-        Json(ApiError::new("not_found", "unknown route")),
+        Json(ApiError::new("not_found", lh_proto::compat::UNKNOWN_ROUTE)),
     )
         .into_response()
 }

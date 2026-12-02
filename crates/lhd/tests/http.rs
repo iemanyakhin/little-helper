@@ -9,9 +9,55 @@ async fn health_ok() {
     assert_eq!(r.status(), 200);
     let v: lh_proto::Health = r.json().await.unwrap();
     assert_eq!(v.status, "ok");
-    assert_eq!(v.api, 1);
+    assert_eq!(v.api, lh_proto::API_VERSION);
     assert_eq!(v.version, lh_core::VERSION);
     assert!(v.os == "macos" || v.os == "linux");
+}
+
+/// daemon-health "Feature list": the daemon lists exactly the feature groups of this build,
+/// and every group with routes answers them (a probe never hits the unknown-route fallback).
+#[tokio::test]
+async fn health_lists_features() {
+    use lh_proto::compat as f;
+    let h = common::start().await;
+    let v: lh_proto::Health = reqwest::get(h.url("/v1/health"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v.api, 2);
+    assert_eq!(v.features, f::FEATURES);
+    assert!(!f::Compat::check(&v).outdated());
+    let probes = [
+        (f::BACKUP, "/v1/backup"),
+        (f::CALENDAR, "/v1/calendar/accounts"),
+        (f::INBOX, "/v1/inbox"),
+        (f::CLARIFY, "/v1/inbox/suggestions"),
+        (f::TASKS, "/v1/tasks"),
+        (f::GOALS, "/v1/goals"),
+        (f::BRIEFS, "/v1/briefs"),
+        (f::TELEGRAM, "/v1/telegram"),
+        (f::REVIEWS, "/v1/reviews"),
+        (f::REMINDERS, "/v1/reminders"),
+        (f::WORKSPACES, "/v1/workspaces"),
+        (f::COMPOSER, "/v1/composer/commands"),
+        (f::SECRETS, "/v1/secrets"),
+    ];
+    for f in f::FEATURES.iter().filter(|x| **x != f::TELEGRAM_CHAT) {
+        assert!(probes.iter().any(|(p, _)| p == f), "no probe for {f}");
+    }
+    for (feature, path) in probes {
+        // DELETE: none of these paths has it, so no handler runs (405), but the route exists
+        let r = h
+            .http
+            .delete(h.url(path))
+            .bearer_auth(&h.token)
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(r.status(), 404, "{feature}: {path} is not routed");
+    }
 }
 
 #[tokio::test]
@@ -21,6 +67,7 @@ async fn unknown_route_is_json_404() {
     assert_eq!(r.status(), 404);
     let e: lh_proto::ApiError = r.json().await.unwrap();
     assert_eq!(e.error.code, "not_found");
+    assert!(lh_proto::compat::is_unknown_route(&e));
 }
 
 #[tokio::test]

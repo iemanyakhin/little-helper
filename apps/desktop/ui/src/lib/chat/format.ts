@@ -2,6 +2,8 @@
 
 import type { DiffLine } from '@/lib/types'
 import type { ModelList } from '@/lib/api'
+import { isOutdated } from '@/lib/compat'
+import { t } from '@/strings'
 
 /** Cut `s` to `n` characters with an ellipsis. */
 export function truncate(s: unknown, n: number): string {
@@ -23,6 +25,8 @@ export function errorText(errorClass: string | null | undefined, message: unknow
 
 /** Error from a rejected command (`{code, message}`) or anything else. */
 export function commandError(e: unknown): string {
+  // the service is older than the app: the update hint instead of a raw 404
+  if (isOutdated(e)) return t.serviceOutdated
   if (e && typeof e === 'object' && 'code' in e) {
     const c = e as { code: string; message?: unknown }
     return errorText(c.code, c.message)

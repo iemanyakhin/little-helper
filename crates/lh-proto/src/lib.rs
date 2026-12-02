@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod brief;
 pub mod calendar;
+pub mod compat;
 pub mod composer;
 pub mod goals;
 pub mod inbox;
@@ -23,8 +24,9 @@ pub use insights::*;
 pub use lists::*;
 pub use tasks::*;
 
-/// Integer API version; bumped on incompatible changes.
-pub const API_VERSION: u32 = 1;
+/// Integer API version; bumped on incompatible changes. 2: `/v1/health` lists `features`
+/// (spec: daemon-health, "Feature list").
+pub const API_VERSION: u32 = 2;
 
 /// Default daemon address (loopback only until remote access gets auth).
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:38470";
@@ -37,6 +39,9 @@ pub struct Health {
     pub api: u32,
     pub os: String,
     pub uptime_s: u64,
+    /// Feature groups the daemon serves ([`compat::FEATURES`]); absent before API 2.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 /// Error body for every non-2xx response: `{ "error": { "code", "message" } }`.
@@ -318,6 +323,10 @@ pub enum EventKind {
         /// command, working folder and network setting for shell commands.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         details: Option<String>,
+        /// Why the user is asked although the call would otherwise not ask (localized): the
+        /// untrusted-content rule overriding `allow_thread`, or a project policy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     ApprovalResolved {
         turn_id: String,

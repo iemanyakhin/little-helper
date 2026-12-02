@@ -49,6 +49,14 @@ impl From<lh_client::Error> for CmdError {
             lh_client::Error::NotRunning => {
                 CmdError::new("not_running", "the daemon is not running")
             }
+            // an unknown route: the running service is older than the app (add-api-compat-check)
+            lh_client::Error::Api(a) if lh_proto::compat::is_unknown_route(&a) => CmdError::new(
+                lh_proto::compat::OUTDATED_CODE,
+                format!(
+                    "the service is older than the app; update it with `{}`",
+                    lh_proto::compat::UPDATE_COMMAND
+                ),
+            ),
             lh_client::Error::Api(a) => CmdError::new(&a.error.code, a.error.message),
             lh_client::Error::Other(m) => CmdError::new("failed", m),
         }
@@ -68,6 +76,13 @@ pub struct DaemonStatus {
     pub address: String,
     pub version: Option<String>,
     pub error: Option<String>,
+    /// The daemon's API level (absent when it is not running).
+    pub api: Option<u32>,
+    /// Feature groups of this build the running daemon lacks (spec: desktop-app, "Outdated
+    /// service").
+    pub missing: Vec<String>,
+    /// The running service is older than the app: `lh service update`.
+    pub outdated: bool,
 }
 
 /// `send_message` result.
@@ -194,17 +209,26 @@ impl Core {
 
     pub async fn health(&self) -> DaemonStatus {
         match self.daemon().health().await {
-            Ok(h) => DaemonStatus {
-                running: true,
-                address: self.base.clone(),
-                version: Some(h.version),
-                error: None,
-            },
+            Ok(h) => {
+                let compat = lh_proto::compat::Compat::check(&h);
+                DaemonStatus {
+                    running: true,
+                    address: self.base.clone(),
+                    outdated: compat.outdated(),
+                    missing: compat.missing,
+                    api: Some(h.api),
+                    version: Some(h.version),
+                    error: None,
+                }
+            }
             Err(e) => DaemonStatus {
                 running: false,
                 address: self.base.clone(),
                 version: None,
                 error: Some(e.to_string()),
+                api: None,
+                missing: vec![],
+                outdated: false,
             },
         }
     }

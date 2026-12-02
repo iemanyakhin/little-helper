@@ -58,6 +58,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::NotRunning => write!(f, "the daemon is not running"),
+            // an unknown route means the running service is older than this client
+            Error::Api(e) if lh_proto::compat::is_unknown_route(e) => write!(
+                f,
+                "[{}] {}: the service is older than this client; update it with `{}`",
+                e.error.code,
+                e.error.message,
+                lh_proto::compat::UPDATE_COMMAND
+            ),
             Error::Api(e) => write!(f, "[{}] {}", e.error.code, e.error.message),
             Error::Other(m) => write!(f, "{m}"),
         }
@@ -759,6 +767,15 @@ mod tests {
         );
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(token_from(None, empty.path()), None);
+    }
+
+    /// add-api-compat-check: an unknown route from the daemon tells how to update the service.
+    #[test]
+    fn unknown_route_suggests_service_update() {
+        let e = Error::Api(ApiError::new("not_found", lh_proto::compat::UNKNOWN_ROUTE));
+        assert!(e.to_string().contains("lh service update"), "{e}");
+        let e = Error::Api(ApiError::new("not_found", "no such goal"));
+        assert_eq!(e.to_string(), "[not_found] no such goal");
     }
 
     #[test]

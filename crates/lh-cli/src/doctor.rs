@@ -178,18 +178,43 @@ async fn local_model(base: &str) -> Check {
 }
 
 async fn daemon_reachable(base: &str) -> Check {
-    match crate::fetch_health(base).await {
-        Ok(h) => check(
-            "daemon",
-            CheckStatus::Ok,
-            format!("lhd {} at {base}", h.version),
-        ),
-        Err(_) => check(
+    daemon_check(base, crate::fetch_health(base).await.ok().as_ref())
+}
+
+/// The daemon check, with the feature diff against this build (spec: cli-doctor, "Doctor warns
+/// about an outdated service").
+pub(crate) fn daemon_check(base: &str, health: Option<&lh_proto::Health>) -> Check {
+    use lh_proto::compat::{Compat, UPDATE_COMMAND};
+    let Some(h) = health else {
+        return check(
             "daemon",
             CheckStatus::Warn,
             format!("lhd not running at {base}"),
-        ),
+        );
+    };
+    let c = Compat::check(h);
+    if !c.outdated() {
+        return check(
+            "daemon",
+            CheckStatus::Ok,
+            format!("lhd {} at {base}", h.version),
+        );
     }
+    let missing = if c.missing.is_empty() {
+        String::new()
+    } else {
+        format!("; missing features: {}", c.missing.join(", "))
+    };
+    check(
+        "daemon",
+        CheckStatus::Warn,
+        format!(
+            "lhd {} at {base} is older than this lh (api {}, this build {}){missing}; update the service with `{UPDATE_COMMAND}`",
+            h.version,
+            h.api,
+            lh_proto::API_VERSION
+        ),
+    )
 }
 
 /// spec: service-autostart, "Doctor service check".
@@ -404,6 +429,46 @@ mod tests {
         let c = service_check(Ok(&running), Some(&unpinned));
         assert_eq!(c.status, CheckStatus::Warn);
         assert!(c.message.contains("lh service install"), "{}", c.message);
+    }
+
+    fn health(api: u32, features: &[&str]) -> lh_proto::Health {
+        lh_proto::Health {
+            status: "ok".into(),
+            version: "0.1.0".into(),
+            api,
+            os: "macos".into(),
+            uptime_s: 1,
+            features: features.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    /// cli-doctor "Doctor warns about an outdated service": the missing features and the
+    /// `lh service update` hint; a current daemon is ok.
+    #[test]
+    fn doctor_warns_about_an_outdated_service() {
+        use lh_proto::compat::{FEATURES, GOALS, WORKSPACES};
+        let base = "http://127.0.0.1:38470";
+        let c = daemon_check(base, Some(&health(lh_proto::API_VERSION, FEATURES)));
+        assert_eq!(c.status, CheckStatus::Ok, "{}", c.message);
+        let have: Vec<&str> = FEATURES
+            .iter()
+            .copied()
+            .filter(|f| *f != GOALS && *f != WORKSPACES)
+            .collect();
+        let c = daemon_check(base, Some(&health(lh_proto::API_VERSION, &have)));
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(
+            c.message.contains("missing features: goals, workspaces")
+                && c.message.contains("lh service update"),
+            "{}",
+            c.message
+        );
+        // an api 1 daemon lists no features at all
+        let c = daemon_check(base, Some(&health(1, &[])));
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.message.contains("api 1") && c.message.contains(WORKSPACES));
+        let c = daemon_check(base, None);
+        assert!(c.message.contains("not running"));
     }
 
     /// dev-signing "Ad-hoc daemon as a service" (check logic with fake codesign output; the
