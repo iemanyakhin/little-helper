@@ -20,6 +20,7 @@ export const PAGE_FEATURE: Partial<Record<Page, string>> = {
   review: 'reviews',
   projects: 'workspaces',
   project: 'workspaces',
+  extensions: 'skills',
 }
 
 /** A command failed because the service is older than the app. */

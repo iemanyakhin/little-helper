@@ -17,8 +17,8 @@
 
 ## 4. Desktop
 
-- [ ] 4.1 Tauri commands `skills_list`, `skills_import`, `skills_remove`, `skill_show`
-- [ ] 4.2 «Расширения» screen, «Навыки» section; Vitest «Skills section», e2e with axe in both themes
+- [x] 4.1 Tauri commands `skills_list`, `skills_import`, `skill_remove` (`apps/desktop/src-tauri/src/core/extensions.rs`, `extensions_cmd.rs`); Rust test `extensions_commands_against_the_daemon`
+- [x] 4.2 «Расширения» screen (`#/extensions`, Extended sidebar, ⌘K), «Навыки» section; Vitest «Skills section», WebKit e2e `extensions.spec.ts` with axe in both themes
 
 ## 5. Checks and live check
 

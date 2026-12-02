@@ -12,8 +12,8 @@
 
 ## 3. Desktop
 
-- [ ] 3.1 Tauri commands `routing_view`, `routing_save`, `route_explain`
-- [ ] 3.2 «Маршрутизация и бюджет» section; Vitest «Routing section», e2e axe both themes
+- [x] 3.1 Tauri commands `routing_view`, `routing_save` (explain stays in the CLI)
+- [x] 3.2 «Маршрутизация и бюджет» section; Vitest «Routing section», e2e axe both themes
 
 ## 4. Checks and live check
 

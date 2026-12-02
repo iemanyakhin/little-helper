@@ -99,4 +99,13 @@ pub const COMMANDS: &[&str] = &[
     "index_remove_root",
     "index_rebuild",
     "search_open",
+    "skills_list",
+    "skills_import",
+    "skill_remove",
+    "mcp_servers",
+    "mcp_server_add",
+    "mcp_server_remove",
+    "mcp_server_tools",
+    "routing_view",
+    "routing_save",
 ];

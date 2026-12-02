@@ -36,6 +36,8 @@ import { McpLogPage } from '@/pages/mcp-log-page'
 import { MemoryDebugPage } from '@/pages/memory-debug-page'
 import { ModelsPage } from '@/pages/models-page'
 import { PermissionsPage } from '@/pages/permissions-page'
+import { ExtensionsPage } from '@/pages/extensions-page'
+import { ex } from '@/lib/extensions'
 import { TodayPage } from '@/pages/today-page'
 import { MemoryPage } from '@/pages/memory-page'
 import { ModelChoiceDialog } from '@/pages/model-choice'
@@ -395,6 +397,8 @@ function Shell({
         return navigate({ page: 'permissions' })
       case 'go.mcp':
         return navigate({ page: 'mcp' })
+      case 'go.extensions':
+        return navigate({ page: 'extensions' })
       case 'go.memdebug':
         return navigate({ page: 'memdebug' })
       case 'go.legacy':
@@ -574,6 +578,7 @@ function Shell({
         {route.page === 'models' && <ModelsPage />}
         {route.page === 'permissions' && <PermissionsPage />}
         {route.page === 'mcp' && <McpLogPage />}
+        {route.page === 'extensions' && <ExtensionsPage />}
         {route.page === 'memdebug' && <MemoryDebugPage />}
         {route.page === 'components' && (
           <Suspense fallback={null}>
@@ -596,5 +601,6 @@ const EXTENDED_NAV: [Page, string, IconName][] = [
   ['models', t.navModels, 'models'],
   ['permissions', t.navPermissions, 'permissions'],
   ['mcp', t.navMcp, 'mcplog'],
+  ['extensions', ex.nav, 'extensions'],
   ['memdebug', t.navMemDebug, 'search'],
 ]

@@ -94,6 +94,12 @@ export interface FakeOptions {
   files?: { path: string; kind: string; format?: string; projects?: string[]; hits: { locator: string; label: string; text: string }[] }[]
   /** `index_status` fields (default: idle, the files above, one folder per file's parent). */
   index?: Record<string, unknown>
+  /** Installed skills (`skills_list`, add-skills-registry); `skills_import` of `claude` adds `claude-skill`. */
+  skills?: Record<string, unknown>[]
+  /** MCP servers (`mcp_servers`, add-mcp-client) with their tools under `toolList`. */
+  mcpServers?: Record<string, unknown>[]
+  /** `routing_view` (add-model-routing). */
+  routing?: Record<string, unknown>
 }
 
 export interface FakeHandle {
@@ -704,6 +710,20 @@ export function installFakeTauri(opts: FakeOptions = {}) {
 
   // ---- document search and index (add-search-ui) ----
   const docs = opts.files ?? []
+  // ---- add-skills-registry, add-mcp-client, add-model-routing: the «Расширения» screen ----
+  const skills: Record<string, unknown>[] = (opts.skills ?? []).map((s) => ({ files: 1, bytes: 100, has_scripts: false, scope: 'user', path: `/data/skills/${String(s.name)}`, ...s }))
+  const mcpServers: (Record<string, unknown> & { toolList?: Record<string, unknown>[] })[] = (opts.mcpServers ?? []).map((s) => ({ scope: 'user', enabled: true, tools: 0, config: {}, ...s }))
+  const mcpInfo = (s: Record<string, unknown>) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'toolList'))
+  let routing: Record<string, unknown> = {
+    file: '~/config/policy.yaml',
+    configured: false,
+    policy: {},
+    task_classes: { chat: 'default', code: 'deep', brief: 'fast' },
+    key_terms: { chatgpt: 'any', 'kimi-code': 'interactive' },
+    spend: { today_usd: 0, month_usd: 0, exceeded: false },
+    recent: [],
+    ...opts.routing,
+  }
   const indexRoots: Record<string, unknown>[] = [...new Set(docs.map((f) => f.path.replace(/\/[^/]*$/, '')))].map((p) => ({
     path: p,
     source: 'settings',
@@ -1662,6 +1682,64 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         th.project_id = null
         th.project = null
         return { ...th }
+      }
+      case 'skills_list':
+        return {
+          skills: skills.map((s) => ({ ...s })),
+          problems: [],
+          sources: [
+            { id: 'claude', label: 'Claude Code', location: '~/.claude/skills', available: true, skills: 1 },
+            { id: 'codex', label: 'Codex', location: '~/.codex/skills', available: false },
+            { id: 'https://github.com/iemanyakhin/little-helper-skills', label: 'little-helper-skills (git)', location: 'https://github.com/iemanyakhin/little-helper-skills', available: true },
+          ],
+        }
+      case 'skills_import': {
+        const src = String((a.request as Record<string, unknown>)?.source ?? '')
+        if (!src.startsWith('/') && !src.startsWith('~') && !['claude', 'codex'].includes(src) && !src.includes('github'))
+          throw err('invalid_request', `\`${src}\` is not an absolute folder, a known source or a git URL`)
+        const name = src === 'claude' ? 'claude-skill' : src.split('/').filter(Boolean).pop() ?? 'skill'
+        if (skills.some((s) => s.name === name)) return { installed: [], skipped: [{ path: name, name, reason: `skill \`${name}\` is already installed; use --force to replace it` }] }
+        const s = { name, description: `Imported from ${src}.`, files: 1, bytes: 100, has_scripts: false, scope: 'user', path: `/data/skills/${name}`, origin: { source: src, kind: src === 'claude' ? 'claude' : 'git', imported_at: now() } }
+        skills.push(s)
+        return { installed: [s], skipped: [] }
+      }
+      case 'skill_remove': {
+        const i = skills.findIndex((s) => s.name === a.name)
+        if (i < 0) throw err('not_found', `no skill \`${String(a.name)}\` is installed`)
+        skills.splice(i, 1)
+        return { name: a.name, path: `/data/skills/${String(a.name)}` }
+      }
+      case 'mcp_servers':
+        return { servers: mcpServers.map(mcpInfo) }
+      case 'mcp_server_tools': {
+        const s = mcpServers.find((x) => x.name === a.name)
+        if (!s) throw err('not_found', `no MCP server \`${String(a.name)}\``)
+        if (s.state !== 'connected') throw err('mcp_unavailable', `MCP server \`${String(a.name)}\` is unavailable: ${String(s.error)}`)
+        return { server: mcpInfo(s), tools: s.toolList ?? [] }
+      }
+      case 'mcp_server_add': {
+        const r = a.request as { name: string; config: Record<string, unknown> }
+        if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(r.name)) throw err('invalid_request', `invalid MCP server name \`${r.name}\``)
+        if (mcpServers.some((s) => s.name === r.name)) throw err('conflict', `MCP server \`${r.name}\` already exists`)
+        const target = r.config.transport === 'http' ? String(r.config.url) : [r.config.command, ...((r.config.args as string[]) ?? [])].join(' ')
+        const s = { name: r.name, scope: 'user', transport: r.config.transport, target, enabled: true, state: 'connected', tools: 1, protocol: '2026-07-28', config: r.config, toolList: [{ name: 'ping', exposed: `mcp__${r.name}__ping`, description: 'Ping.', risk: 'read', hidden: false, risk_from: 'read_only_hint' }] }
+        mcpServers.push(s)
+        return mcpInfo(s)
+      }
+      case 'mcp_server_remove': {
+        const i = mcpServers.findIndex((s) => s.name === a.name)
+        if (i < 0) throw err('not_found', `no MCP server \`${String(a.name)}\``)
+        mcpServers.splice(i, 1)
+        return { name: a.name, file: '~/config/mcp.yaml' }
+      }
+      case 'routing_view':
+        return { ...routing }
+      case 'routing_save': {
+        const p = a.policy as { budget?: { daily_usd?: number; monthly_usd?: number; on_exceeded?: string } }
+        if (p.budget?.daily_usd != null && (!Number.isFinite(p.budget.daily_usd) || p.budget.daily_usd < 0)) throw err('invalid_request', 'budget.daily_usd must be a number ≥ 0')
+        const spend = routing.spend as Record<string, unknown>
+        routing = { ...routing, configured: true, policy: p, spend: { ...spend, daily_limit_usd: p.budget?.daily_usd, monthly_limit_usd: p.budget?.monthly_usd } }
+        return { ...routing }
       }
       case 'search_query':
         if (!String(a.query ?? '').trim()) throw err('invalid_request', 'empty query')

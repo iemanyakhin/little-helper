@@ -16,8 +16,8 @@
 
 ## 4. Desktop
 
-- [ ] 4.1 Tauri commands `mcp_servers`, `mcp_server_add`, `mcp_server_remove`, `mcp_server_tools`
-- [ ] 4.2 «MCP-серверы» section of «Расширения»; Vitest «MCP section», e2e axe both themes
+- [x] 4.1 Tauri commands `mcp_servers`, `mcp_server_add`, `mcp_server_remove`, `mcp_server_tools`
+- [x] 4.2 «MCP-серверы» section of «Расширения»; Vitest «MCP section», e2e axe both themes
 
 ## 5. Checks and live check
 

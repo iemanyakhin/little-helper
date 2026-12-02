@@ -65,6 +65,7 @@ impl From<lh_client::Error> for CmdError {
 
 pub type Result<T> = std::result::Result<T, CmdError>;
 
+mod extensions;
 mod goals;
 pub mod productivity;
 mod search;

@@ -104,6 +104,15 @@
     "allow-index-add-root",
     "allow-index-remove-root",
     "allow-index-rebuild",
-    "allow-search-open"
+    "allow-search-open",
+    "allow-skills-list",
+    "allow-skills-import",
+    "allow-skill-remove",
+    "allow-mcp-servers",
+    "allow-mcp-server-add",
+    "allow-mcp-server-remove",
+    "allow-mcp-server-tools",
+    "allow-routing-view",
+    "allow-routing-save"
   ]
 }

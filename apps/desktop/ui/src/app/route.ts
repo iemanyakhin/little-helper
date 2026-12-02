@@ -10,9 +10,9 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/projects', '#/projects/<id>'                           (add-projects: list, project page)
 //   '#/search[/<query>]'                                      (add-search-ui: document search)
 //   '#/review'                                                 (weekly review)
-//   '#/activity', '#/models', '#/permissions', '#/mcp', '#/memdebug'   (Extended screens)
+//   '#/activity', '#/models', '#/permissions', '#/mcp', '#/extensions', '#/memdebug' (Extended)
 export const SIMPLE_PAGES = ['today', 'inbox', 'actions'] as const
-export const EXTENDED_PAGES = ['activity', 'models', 'permissions', 'mcp', 'memdebug'] as const
+export const EXTENDED_PAGES = ['activity', 'models', 'permissions', 'mcp', 'extensions', 'memdebug'] as const
 export type ExtendedPage = (typeof EXTENDED_PAGES)[number]
 export type Page =
   | 'chat'

@@ -3,6 +3,7 @@
 //! stays in Rust ([`core`]).
 
 pub mod core;
+mod extensions_cmd;
 mod goals_cmd;
 mod productivity_cmd;
 mod search_cmd;
@@ -636,6 +637,15 @@ pub fn run() {
             search_cmd::index_remove_root,
             search_cmd::index_rebuild,
             search_cmd::search_open,
+            extensions_cmd::skills_list,
+            extensions_cmd::skills_import,
+            extensions_cmd::skill_remove,
+            extensions_cmd::mcp_servers,
+            extensions_cmd::mcp_server_add,
+            extensions_cmd::mcp_server_remove,
+            extensions_cmd::mcp_server_tools,
+            extensions_cmd::routing_view,
+            extensions_cmd::routing_save,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

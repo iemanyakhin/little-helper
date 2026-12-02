@@ -57,6 +57,7 @@ const P = {
       <path d="M6 8l1.5 1.5L10.5 6.5" />
     </>
   ),
+  extensions: <path d="M3 5.5h3V4a1.5 1.5 0 0 1 3 0v1.5h3v3h-1.5a1.5 1.5 0 0 0 0 3H12v3H3v-3h1.5a1.5 1.5 0 0 0 0-3H3z" />,
   mcplog: <path d="M6 1.5v3M10 1.5v3M4 4.5h8v3a4 4 0 0 1-8 0zM8 11.5v3" />,
   search: (
     <>
