@@ -14,7 +14,7 @@ use axum::{Json, Router};
 use futures::Stream;
 use lh_proto::{
     ApiError, ApprovalResolved, CreateThread, EventList, MessagePosted, PostMessage,
-    ResolveApproval, Stopped, TEXT_DELTA, TextDelta, ThreadEvent, ThreadList,
+    ResolveApproval, Stopped, TEXT_DELTA, TextDelta, ThreadEvent, ThreadList, ThreadPatch,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -29,7 +29,9 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub fn routes() -> Router<Arc<Threads>> {
     Router::new()
         .route("/v1/threads", get(list).post(create))
-        .route("/v1/threads/{id}", get(get_one))
+        .route("/v1/threads/{id}", get(get_one).patch(patch_one))
+        .route("/v1/composer/commands", get(composer_commands))
+        .route("/v1/composer/context", get(composer_context))
         .route("/v1/threads/{id}/messages", post(post_message))
         .route("/v1/threads/{id}/events", get(events))
         .route("/v1/threads/{id}/stream", get(stream))
@@ -50,6 +52,7 @@ impl IntoResponse for ThreadsError {
             ThreadsError::InvalidRequest(m) => {
                 error(StatusCode::BAD_REQUEST, "invalid_request", m.clone())
             }
+            ThreadsError::Forbidden(m) => error(StatusCode::FORBIDDEN, "forbidden", m.clone()),
             ThreadsError::Internal(m) => {
                 tracing::error!("internal error: {m}");
                 error(
@@ -101,12 +104,56 @@ async fn post_message(State(t): State<Arc<Threads>>, Path(id): Path<String>, b: 
         Ok(r) => r,
         Err(e) => return e.into_response(),
     };
-    match t.post(&id, req.text, req.model).await {
+    match t.post(&id, req).await {
         Ok(seq) => (
             StatusCode::ACCEPTED,
             Json(MessagePosted { thread_id: id, seq }),
         )
             .into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn patch_one(State(t): State<Arc<Threads>>, Path(id): Path<String>, b: Bytes) -> Response {
+    let req: ThreadPatch = match body(&b) {
+        Ok(r) => r,
+        Err(e) => return e.into_response(),
+    };
+    match t.patch(&id, req).await {
+        Ok(th) => Json(th).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn composer_commands(State(t): State<Arc<Threads>>) -> Response {
+    Json(crate::composer::commands(&t)).into_response()
+}
+
+#[derive(Deserialize)]
+struct ContextQuery {
+    #[serde(default)]
+    q: String,
+    /// The model the message will go to (private facts are disabled unless it is local).
+    model: Option<String>,
+    /// The thread being written in (left out of the thread group).
+    thread: Option<String>,
+}
+
+async fn composer_context(
+    State(t): State<Arc<Threads>>,
+    q: Result<Query<ContextQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let q = match q {
+        Ok(Query(q)) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()),
+    };
+    let model = q
+        .model
+        .filter(|m| !m.trim().is_empty())
+        .or_else(|| t.settings().default_model());
+    let local = model.as_deref().is_some_and(|m| t.models().is_local(m));
+    match crate::composer::search(&t, &q.q, local, q.thread.as_deref()).await {
+        Ok(r) => Json(r).into_response(),
         Err(e) => e.into_response(),
     }
 }

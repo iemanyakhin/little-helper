@@ -109,9 +109,19 @@ enum Command {
         /// Continue this thread.
         #[arg(short, long)]
         thread: Option<String>,
-        /// Model address `<provider>/<model>` (default: `default_model` in settings.yaml).
+        /// Model address `<provider>/<model>` (default: the thread's model, else
+        /// `default_model` in settings.yaml).
         #[arg(short, long)]
         model: Option<String>,
+        /// Link the thread to a task project first (outcome, id, or `none` to unlink).
+        #[arg(long)]
+        project: Option<String>,
+        /// Attach context the daemon resolves: `task:<id>`, `project:<id>`, `fact:<id>`,
+        /// `event:<id>`, `thread:<id>`, `file:<path>`; repeatable.
+        #[arg(long = "ref", value_name = "KIND:ID")]
+        refs: Vec<String>,
+        /// The message, or a command: /capture <text>, /brief, /now [@context],
+        /// /remember <fact>, /model <provider/model>, /project <name|->.
         text: String,
     },
     /// Resolve a pending tool approval of a thread.
@@ -657,8 +667,22 @@ async fn main() -> ExitCode {
         Command::Chat {
             thread,
             model,
+            project,
+            refs,
             text,
-        } => chat::chat(&cli.daemon, thread, model, &text).await,
+        } => {
+            chat::chat(
+                &cli.daemon,
+                chat::ChatArgs {
+                    thread,
+                    model,
+                    project,
+                    refs,
+                    text,
+                },
+            )
+            .await
+        }
         Command::Approve {
             thread,
             call_id,

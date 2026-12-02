@@ -32,6 +32,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_calendar.sql"),
     include_str!("../migrations/0008_brief.sql"),
     include_str!("../migrations/0009_telegram.sql"),
+    include_str!("../migrations/0010_thread_project.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").
@@ -123,6 +124,9 @@ fn row_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         status: ThreadStatus::parse(&status).unwrap_or(ThreadStatus::Idle),
         created_at: r.get(3)?,
         updated_at: r.get(4)?,
+        project_id: r.get(5)?,
+        project: r.get(6)?,
+        model: r.get(7)?,
     })
 }
 
@@ -138,7 +142,12 @@ fn row_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadEvent> {
     })
 }
 
-const THREAD_COLS: &str = "id, title, status, created_at, updated_at";
+/// Thread columns (aliased `t`) with the linked project's outcome (`p`).
+const THREAD_COLS: &str =
+    "t.id, t.title, t.status, t.created_at, t.updated_at, t.project_id, p.outcome, t.model";
+
+/// `FROM` clause matching [`THREAD_COLS`].
+const THREAD_FROM: &str = "threads t LEFT JOIN task_projects p ON p.id = t.project_id";
 
 const CANDIDATE_COLS: &str =
     "id, text, kind, entities, private, thread_id, seq, replaces, created_at, mcp_client";
@@ -210,13 +219,16 @@ impl Db {
             status: ThreadStatus::Idle,
             created_at: now.clone(),
             updated_at: now,
+            project_id: None,
+            project: None,
+            model: None,
         })
     }
 
     pub fn get_thread(&self, id: &str) -> Result<Thread> {
         self.r()
             .query_row(
-                &format!("SELECT {THREAD_COLS} FROM threads WHERE id = ?1"),
+                &format!("SELECT {THREAD_COLS} FROM {THREAD_FROM} WHERE t.id = ?1"),
                 [id],
                 row_thread,
             )
@@ -228,7 +240,7 @@ impl Db {
     pub fn list_threads(&self) -> Result<Vec<Thread>> {
         let c = self.r();
         let mut st = c.prepare(&format!(
-            "SELECT {THREAD_COLS} FROM threads ORDER BY updated_at DESC, id DESC"
+            "SELECT {THREAD_COLS} FROM {THREAD_FROM} ORDER BY t.updated_at DESC, t.id DESC"
         ))?;
         let rows = st.query_map([], row_thread)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -262,7 +274,7 @@ impl Db {
             "UPDATE threads SET updated_at = ?2 WHERE id = ?1",
             params![thread_id, ts],
         )?;
-        if let EventKind::UserMessage { text } = kind {
+        if let EventKind::UserMessage { text, .. } = kind {
             let title: String = text.trim().chars().take(TITLE_CHARS).collect();
             tx.execute(
                 "UPDATE threads SET title = ?2 WHERE id = ?1 AND title IS NULL",
@@ -293,6 +305,42 @@ impl Db {
         )?;
         let rows = st.query_map(params![thread_id, after as i64], row_event)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Link the thread to a task project (`None` unlinks). `Ok(false)` when the project
+    /// does not exist.
+    pub fn set_thread_project(&self, thread_id: &str, project_id: Option<&str>) -> Result<bool> {
+        let c = self.w();
+        if let Some(p) = project_id {
+            let found: Option<String> = c
+                .query_row("SELECT id FROM task_projects WHERE id = ?1", [p], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if found.is_none() {
+                return Ok(false);
+            }
+        }
+        let n = c.execute(
+            "UPDATE threads SET project_id = ?2 WHERE id = ?1",
+            params![thread_id, project_id],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(thread_id.to_string()));
+        }
+        Ok(true)
+    }
+
+    /// Set the thread's model (`None` clears it).
+    pub fn set_thread_model(&self, thread_id: &str, model: Option<&str>) -> Result<()> {
+        let n = self.w().execute(
+            "UPDATE threads SET model = ?2 WHERE id = ?1",
+            params![thread_id, model],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(thread_id.to_string()));
+        }
+        Ok(())
     }
 
     pub fn set_status(&self, thread_id: &str, status: ThreadStatus) -> Result<()> {
@@ -597,7 +645,7 @@ mod tests {
     }
 
     fn user(text: &str) -> EventKind {
-        EventKind::UserMessage { text: text.into() }
+        EventKind::user(text)
     }
 
     #[test]

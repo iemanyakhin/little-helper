@@ -271,6 +271,14 @@ impl Tasks {
             .ok_or_else(|| not_found("task item", id))
     }
 
+    /// Synchronous project read (approval descriptions are prepared synchronously).
+    pub fn get_project_sync(&self, id: &str) -> Result<Project> {
+        self.store
+            .db()
+            .get_project(id)?
+            .ok_or_else(|| not_found("project", id))
+    }
+
     pub async fn get_project(&self, id: &str) -> Result<Project> {
         let key = id.to_string();
         self.store

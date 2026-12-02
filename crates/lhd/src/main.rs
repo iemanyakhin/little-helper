@@ -75,7 +75,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
             Arc::new(models(&paths)?),
         )
         .with_cache(paths.cache.clone())
-        .with_tools(lhd::tools::Registry::standard(tool_env))
+        .with_tools(lhd::tools::Registry::standard(tool_env.clone()))
+        .with_fs_env(tool_env)
         .with_scheduler()
         .with_telegram()
         .with_telegram_config(lhd::telegram::Config::system(Arc::from(

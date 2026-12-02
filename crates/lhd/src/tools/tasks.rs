@@ -257,6 +257,14 @@ fn new_task(args: &Value) -> Result<NewTask, String> {
     })
 }
 
+/// A task with no project given goes to the thread's project (spec: composer-context).
+fn with_thread_project(mut t: NewTask, ctx: &ToolCtx) -> NewTask {
+    if t.project.is_none() && t.project_id.is_none() {
+        t.project_id = ctx.project_id.clone();
+    }
+    t
+}
+
 impl Tool for TaskAdd {
     fn name(&self) -> &str {
         "task_add"
@@ -291,7 +299,11 @@ impl Tool for TaskAdd {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
-        let t = new_task(args)?;
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
+        let t = with_thread_project(new_task(args)?, ctx);
         let mut out = vec![format!("Add task: {}", t.title.trim())];
         out.push(format!("list: {}", t.list.as_deref().unwrap_or("next")));
         if !t.contexts.is_empty() {
@@ -299,6 +311,13 @@ impl Tool for TaskAdd {
         }
         if let Some(p) = &t.project {
             out.push(format!("project: {p}"));
+        } else if let Some(id) = &t.project_id {
+            let outcome = self
+                .0
+                .get_project_sync(id)
+                .map(|p| p.outcome)
+                .map_err(|e| e.to_string())?;
+            out.push(format!("project: {outcome} (the thread's project)"));
         }
         for (label, v) in [("due", &t.due), ("hidden until", &t.defer_until)] {
             if let Some(v) = v
@@ -319,11 +338,11 @@ impl Tool for TaskAdd {
         Ok(Some(out.join("\n")))
     }
 
-    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let it = self
                 .0
-                .create(new_task(&args)?)
+                .create(with_thread_project(new_task(&args)?, ctx))
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(item_json(&it).to_string())

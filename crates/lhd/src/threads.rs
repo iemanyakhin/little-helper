@@ -3,7 +3,7 @@
 //! design §3–§8).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -11,11 +11,13 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use lh_models::{ChatRequest, Event, Message, Part, Role, ToolCall};
 use lh_proto::{
-    Decision, EventKind, ProviderInfo, Risk, Thread, ThreadEvent, ThreadStatus, TokenUsage,
+    Decision, EventKind, PostMessage, ProviderInfo, Risk, Thread, ThreadEvent, ThreadPatch,
+    ThreadStatus, TokenUsage,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::composer;
 use crate::memory::{self, Memory};
 use crate::modules::{Active, ModuleRegistry};
 use crate::settings::{AgentLimits, Settings};
@@ -93,6 +95,8 @@ pub enum ThreadsError {
     /// No pending approval with this call id.
     ApprovalNotFound(String),
     InvalidRequest(String),
+    /// Refused by a privacy rule (a private fact for a cloud model).
+    Forbidden(String),
     Internal(String),
 }
 
@@ -112,7 +116,9 @@ impl std::fmt::Display for ThreadsError {
             ThreadsError::ApprovalNotFound(id) => {
                 write!(f, "no pending approval for call {id} in this thread")
             }
-            ThreadsError::InvalidRequest(m) | ThreadsError::Internal(m) => f.write_str(m),
+            ThreadsError::InvalidRequest(m)
+            | ThreadsError::Forbidden(m)
+            | ThreadsError::Internal(m) => f.write_str(m),
         }
     }
 }
@@ -159,6 +165,8 @@ pub struct Threads {
     time: Arc<TimeCtx>,
     modules: Arc<ModuleRegistry>,
     runners: Mutex<HashMap<String, Arc<Runner>>>,
+    /// Tasks, calendar and file roots for composer context (set once by the daemon).
+    sources: OnceLock<composer::Sources>,
 }
 
 impl Threads {
@@ -180,7 +188,18 @@ impl Threads {
             time,
             modules,
             runners: Mutex::new(HashMap::new()),
+            sources: OnceLock::new(),
         })
+    }
+
+    /// Set the composer context sources (once; later calls are ignored).
+    pub fn set_sources(&self, s: composer::Sources) {
+        let _ = self.sources.set(s);
+    }
+
+    /// The composer context sources, when the daemon set them.
+    pub fn sources(&self) -> Option<&composer::Sources> {
+        self.sources.get()
     }
 
     /// The temporal engine (spec: temporal).
@@ -255,6 +274,52 @@ impl Threads {
         Ok(self.store.call(|db| db.list_threads()).await?)
     }
 
+    /// `PATCH /v1/threads/{id}`: link a task project, set the thread's model (spec:
+    /// composer-context, "Thread project").
+    pub async fn patch(&self, id: &str, p: ThreadPatch) -> Result<Thread> {
+        self.get(id).await?;
+        if let Some(project) = p.project_id {
+            let project = project
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if project.is_some() && !self.active_modules().allows(composer::MODULE, None) {
+                return Err(ThreadsError::InvalidRequest(
+                    "projects belong to the productivity module, which is off".into(),
+                ));
+            }
+            let key = id.to_string();
+            let pid = project.clone();
+            let found = self
+                .store
+                .call(move |db| db.set_thread_project(&key, pid.as_deref()))
+                .await?;
+            if !found {
+                return Err(ThreadsError::InvalidRequest(format!(
+                    "project {} not found",
+                    project.unwrap_or_default()
+                )));
+            }
+        }
+        if let Some(model) = p.model {
+            let model = model
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(m) = &model {
+                let provider = m.split_once('/').map(|(p, _)| p).unwrap_or("");
+                if provider.is_empty() || !self.models.has_provider(provider) {
+                    return Err(ThreadsError::InvalidRequest(format!(
+                        "`{m}` is not a model of a configured provider; expected <provider>/<model>"
+                    )));
+                }
+            }
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_model(&key, model.as_deref()))
+                .await?;
+        }
+        self.get(id).await
+    }
+
     pub async fn events_after(&self, id: &str, after: u64) -> Result<Vec<ThreadEvent>> {
         let id = id.to_string();
         Ok(self
@@ -279,18 +344,27 @@ impl Threads {
 
     /// Append a `user_message` and hand it to the runner: it starts a turn, or is steered into
     /// the running one before its next model call. Returns the message's seq.
-    pub async fn post(
-        self: &Arc<Self>,
-        thread_id: &str,
-        text: String,
-        model: Option<String>,
-    ) -> Result<u64> {
+    ///
+    /// A `tool_hint` must name a tool offered now; `context_refs` are resolved here, from the
+    /// daemon's own stores, and journaled with the message (spec: composer-context).
+    pub async fn post(self: &Arc<Self>, thread_id: &str, req: PostMessage) -> Result<u64> {
+        let PostMessage {
+            text,
+            model,
+            tool_hint,
+            context_refs,
+        } = req;
         if text.trim().is_empty() {
             return Err(ThreadsError::InvalidRequest(
                 "`text` must not be empty".into(),
             ));
         }
-        let model = match model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) {
+        let thread = self.get(thread_id).await?;
+        let model = match model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .or(thread.model)
+        {
             Some(m) => m,
             None => self.settings.default_model().ok_or_else(|| {
                 ThreadsError::InvalidRequest(format!(
@@ -299,11 +373,35 @@ impl Threads {
                 ))
             })?,
         };
-        self.get(thread_id).await?;
+        let tool_hint = tool_hint
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        if let Some(t) = &tool_hint
+            && !self.tools.offered(t, &self.active_modules())
+        {
+            return Err(ThreadsError::InvalidRequest(format!(
+                "`tool_hint`: no tool `{t}` is available now"
+            )));
+        }
+        let resolved = composer::resolve(self, &context_refs, self.models.is_local(&model)).await?;
+        let (context, context_private) = match resolved {
+            Some(r) => (Some(r.text), r.private),
+            None => (None, false),
+        };
         let runner = self.runner(thread_id);
         let epoch = runner.control.lock().expect("control").epoch;
         let ev = self
-            .append(&runner, thread_id, EventKind::UserMessage { text })
+            .append(
+                &runner,
+                thread_id,
+                EventKind::UserMessage {
+                    text,
+                    tool_hint,
+                    context_refs,
+                    context,
+                    context_private,
+                },
+            )
             .await?;
         let _ = runner.tx.send(Post {
             user_seq: ev.seq,
@@ -380,6 +478,7 @@ async fn run_loop(
             call_seqs: HashMap::new(),
             local: threads.models.is_local(&post.model),
             memory_ids: None,
+            project_id: None,
         };
         if let Err(e) = turn.run(&post, &mut rx).await {
             tracing::error!(thread = %thread_id, "turn failed internally: {e}");
@@ -486,6 +585,8 @@ struct Turn<'a> {
     local: bool,
     /// Fact ids of the last journaled `memory_context` of this turn.
     memory_ids: Option<Vec<String>>,
+    /// The thread's project, read before every model call.
+    project_id: Option<String>,
 }
 
 impl Turn<'_> {
@@ -716,6 +817,12 @@ impl Turn<'_> {
                     .join("\n")
             })
             .unwrap_or_default();
+        if let Some(pid) = &self.project_id
+            && let Some(block) = composer::project_block(self.threads, pid).await
+        {
+            system.push_str("\n\n");
+            system.push_str(&block);
+        }
         // the "now" context (and a calendar when the message has a date in it)
         system.push_str("\n\n");
         system.push_str(&self.threads.time.context_block(&query).await);
@@ -758,7 +865,8 @@ impl Turn<'_> {
     /// One streamed model call with the history rebuilt from the journal (design §3).
     async fn model_step(&mut self, model: &str, limits: &AgentLimits) -> Result<Step> {
         let events = self.threads.events_after(self.thread_id, 0).await?;
-        let messages = history(&events);
+        self.project_id = self.threads.get(self.thread_id).await?.project_id;
+        let messages = history(&events, self.local);
         let system = self.system_with_memory(&messages).await?;
         let req = ChatRequest {
             model: model.to_string(),
@@ -822,6 +930,7 @@ impl Turn<'_> {
             call_id: call.id.clone(),
             event_seq: self.call_seqs.get(&call.id).copied().unwrap_or(0),
             model_local: self.local,
+            project_id: self.project_id.clone(),
         }
     }
 
@@ -884,7 +993,7 @@ impl Turn<'_> {
             // a call that cannot run fails at once instead of asking the user (design §3).
             let mut details = None;
             if valid && risk != Risk::Read {
-                match reg.prepare(&c.name, &c.args) {
+                match reg.prepare_in(&c.name, &c.args, &self.ctx(c)) {
                     Ok(d) => details = d,
                     Err(e) => {
                         self.record(
@@ -1072,17 +1181,53 @@ impl HistoryBuilder {
     }
 }
 
+/// Note given to a cloud model in place of context that holds a private fact.
+pub const PRIVATE_CONTEXT_OMITTED: &str = "[Контекст от пользователя скрыт: он содержит личный факт, который отправляется только локальной модели]";
+
+/// The model's text of a `user_message`: the text, then the tool hint, then the resolved
+/// context.
+fn user_text(k: &EventKind, local: bool) -> String {
+    let EventKind::UserMessage {
+        text,
+        tool_hint,
+        context,
+        context_private,
+        ..
+    } = k
+    else {
+        return String::new();
+    };
+    let mut s = text.clone();
+    if let Some(t) = tool_hint {
+        s.push_str(&format!(
+            "\n\n[The user asked to use the tool `{t}` for this message. Approval rules still apply.]"
+        ));
+    }
+    if let Some(c) = context {
+        s.push_str("\n\n");
+        s.push_str(if *context_private && !local {
+            PRIVATE_CONTEXT_OMITTED
+        } else {
+            c
+        });
+    }
+    s
+}
+
 /// Conversation history from the journal (design §3): user messages where their turn started
 /// or where they were steered in, assistant text and tool calls of every step, tool results
 /// (truncation note, untrusted data blocks). Messages left in the queue by a stop come after
 /// the stopped turn; messages posted during a still running turn are left out until steered.
-pub fn history(events: &[ThreadEvent]) -> Vec<Message> {
+///
+/// A user message carries its tool hint and resolved context (spec: composer-context); context
+/// holding a private fact is replaced by a note unless `local`.
+pub fn history(events: &[ThreadEvent], local: bool) -> Vec<Message> {
     let mut placed: HashSet<u64> = HashSet::new();
-    let mut texts: HashMap<u64, &str> = HashMap::new();
+    let mut texts: HashMap<u64, String> = HashMap::new();
     for e in events {
         match &e.kind {
-            EventKind::UserMessage { text } => {
-                texts.insert(e.seq, text);
+            k @ EventKind::UserMessage { .. } => {
+                texts.insert(e.seq, user_text(k, local));
             }
             EventKind::TurnStarted { user_seq, .. } | EventKind::SteerApplied { user_seq, .. } => {
                 placed.insert(*user_seq);
@@ -1093,22 +1238,23 @@ pub fn history(events: &[ThreadEvent]) -> Vec<Message> {
     let mut b = HistoryBuilder::default();
     let mut in_turn = false;
     let mut deferred: Vec<&str> = Vec::new();
+    let text_of = |seq: &u64| texts.get(seq).map(String::as_str).unwrap_or_default();
     for e in events {
         match &e.kind {
-            EventKind::UserMessage { text } => {
+            EventKind::UserMessage { .. } => {
                 if placed.contains(&e.seq) {
                 } else if in_turn {
-                    deferred.push(text);
+                    deferred.push(text_of(&e.seq));
                 } else {
-                    b.user(text);
+                    b.user(text_of(&e.seq));
                 }
             }
             EventKind::TurnStarted { user_seq, .. } => {
                 in_turn = true;
-                b.user(texts.get(user_seq).copied().unwrap_or_default());
+                b.user(text_of(user_seq));
             }
             EventKind::SteerApplied { user_seq, .. } => {
-                b.user(texts.get(user_seq).copied().unwrap_or_default());
+                b.user(text_of(user_seq));
             }
             EventKind::AssistantMessage { text, .. } => {
                 if b.step_done() {
@@ -1209,7 +1355,7 @@ mod tests {
     }
 
     fn user(text: &str) -> EventKind {
-        EventKind::UserMessage { text: text.into() }
+        EventKind::user(text)
     }
 
     fn shape(h: &[Message]) -> Vec<String> {
@@ -1243,7 +1389,7 @@ mod tests {
             ev(7, user("q3")),
         ];
         assert_eq!(
-            shape(&history(&events)),
+            shape(&history(&events, false)),
             ["User:q1", "Assistant:a1", "User:q2"]
         );
     }
@@ -1290,7 +1436,7 @@ mod tests {
                 },
             ),
         ];
-        let h = history(&events);
+        let h = history(&events, false);
         assert_eq!(
             shape(&h),
             [

@@ -707,7 +707,7 @@ pub fn turn_text(
         .iter()
         .filter_map(|s| {
             events.iter().find_map(|e| match &e.kind {
-                EventKind::UserMessage { text } if e.seq == *s => Some(text.clone()),
+                EventKind::UserMessage { text, .. } if e.seq == *s => Some(text.clone()),
                 _ => None,
             })
         })

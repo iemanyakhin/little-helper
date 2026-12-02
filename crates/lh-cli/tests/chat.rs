@@ -28,11 +28,19 @@ impl Env {
     }
 
     fn start_with(script: Vec<Reply>, tools: lhd::tools::Registry) -> Env {
+        Env::start_yaml(script, tools, None)
+    }
+
+    /// With this `settings.yaml` in place before the daemon starts.
+    fn start_yaml(script: Vec<Reply>, tools: lhd::tools::Registry, yaml: Option<&str>) -> Env {
         let home = tempfile::tempdir().unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let mock = rt.block_on(MockServer::start(script));
         let config = home.path().join("config");
         std::fs::create_dir_all(&config).unwrap();
+        if let Some(y) = yaml {
+            std::fs::write(config.join("settings.yaml"), y).unwrap();
+        }
         std::fs::write(
             config.join("providers.yaml"),
             format!(
@@ -349,4 +357,102 @@ fn approve_from_another_terminal() {
         .assert()
         .code(1)
         .stderr(contains("not_found"));
+}
+
+const PRODUCTIVITY: &str = "default_model: mock/gpt-test\nmemory:\n  extract: false\nmodules:\n  productivity:\n    enabled: true\n";
+
+/// composer-context "CLI refs and project".
+#[test]
+fn cli_refs_and_project() {
+    let env = Env::start_yaml(
+        vec![Reply::sse_file(&fixture("text.sse"))],
+        lhd::tools::Registry::builtin(),
+        Some(PRODUCTIVITY),
+    );
+    let token = std::fs::read_to_string(env.home.path().join("data/api-token")).unwrap();
+    let d = lh_client::Daemon::new(&env.url, Some(token.trim().to_string()));
+    let fid = env.rt.block_on(async {
+        d.post::<serde_json::Value>(
+            "/v1/projects",
+            &serde_json::json!({"outcome": "Запустить сайт"}),
+        )
+        .await
+        .unwrap();
+        let f: serde_json::Value = d
+            .post(
+                "/v1/memory/facts",
+                &serde_json::json!({"text": "Сайт делаем на Astro"}),
+            )
+            .await
+            .unwrap();
+        f["id"].as_str().unwrap().to_string()
+    });
+    let out = env
+        .lh()
+        .args([
+            "chat",
+            "--project",
+            "сайт",
+            "--ref",
+            &format!("fact:{fid}"),
+            "что дальше?",
+        ])
+        .assert()
+        .success()
+        .stderr(contains("project: Запустить сайт"));
+    let id = thread_id(&out.get_output().stderr);
+    let body = env.mock.requests()[0].json().to_string();
+    assert!(body.contains("Проект: Запустить сайт"), "{body}");
+    assert!(body.contains("Сайт делаем на Astro"), "{body}");
+    assert!(
+        body.contains(&format!("source=context:fact:{fid}")),
+        "{body}"
+    );
+    env.lh()
+        .args(["thread", "show", &id])
+        .assert()
+        .success()
+        .stdout(contains(format!("[context: fact:{fid}]")));
+    env.lh()
+        .args(["threads"])
+        .assert()
+        .success()
+        .stdout(contains("[проект: Запустить сайт]"));
+    // a bad reference never reaches the daemon
+    env.lh()
+        .args(["chat", "--ref", "bogus:1", "x"])
+        .assert()
+        .code(2);
+}
+
+/// composer-context "CLI slash capture".
+#[test]
+fn cli_slash_capture() {
+    let env = Env::start_yaml(vec![], lhd::tools::Registry::builtin(), Some(PRODUCTIVITY));
+    env.lh()
+        .args(["chat", "/capture купить молоко"])
+        .assert()
+        .success();
+    env.lh()
+        .args(["inbox", "list"])
+        .assert()
+        .success()
+        .stdout(contains("купить молоко"));
+    env.lh()
+        .args(["chat", "/remember Я пью кофе без сахара"])
+        .assert()
+        .success()
+        .stdout(contains("proposed for memory"));
+    let out = env
+        .lh()
+        .args(["chat", "/model mock/gpt-test"])
+        .assert()
+        .success()
+        .stdout(contains("model: mock/gpt-test"));
+    let id = thread_id(&out.get_output().stderr);
+    env.lh()
+        .args(["chat", "-t", &id, "/project Нет такого"])
+        .assert()
+        .failure();
+    assert!(env.mock.requests().is_empty(), "no model call");
 }
