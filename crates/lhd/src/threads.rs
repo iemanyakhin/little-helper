@@ -175,6 +175,8 @@ pub struct Threads {
     runners: Mutex<HashMap<String, Arc<Runner>>>,
     /// Tasks, calendar and file roots for composer context (set once by the daemon).
     sources: OnceLock<composer::Sources>,
+    /// Skills listed in the system prompt (change add-skills-registry).
+    skills: OnceLock<Arc<crate::skills::Skills>>,
 }
 
 impl Threads {
@@ -197,12 +199,18 @@ impl Threads {
             modules,
             runners: Mutex::new(HashMap::new()),
             sources: OnceLock::new(),
+            skills: OnceLock::new(),
         })
     }
 
     /// Set the composer context sources (once; later calls are ignored).
     pub fn set_sources(&self, s: composer::Sources) {
         let _ = self.sources.set(s);
+    }
+
+    /// Set the skills library (once; later calls are ignored).
+    pub fn set_skills(&self, s: Arc<crate::skills::Skills>) {
+        let _ = self.skills.set(s);
     }
 
     /// The composer context sources, when the daemon set them.
@@ -870,6 +878,18 @@ impl Turn<'_> {
         if let Some(w) = &self.workspace {
             system.push_str("\n\n");
             system.push_str(&composer::workspace_block(w));
+        }
+        if let Some(skills) = self.threads.skills.get()
+            && let Some(block) = skills
+                .prompt_block(
+                    self.workspace
+                        .as_ref()
+                        .map(|w| std::path::PathBuf::from(&w.path)),
+                )
+                .await
+        {
+            system.push_str("\n\n");
+            system.push_str(&block);
         }
         if let Some(pid) = &self.project_id
             && let Some(block) = composer::project_block(self.threads, pid).await

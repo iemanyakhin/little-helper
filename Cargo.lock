@@ -3408,6 +3408,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lh-skills"
+version = "0.0.1"
+dependencies = [
+ "lh-projects",
+ "lh-proto",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "lh-time"
 version = "0.0.1"
 dependencies = [
@@ -3442,6 +3456,7 @@ dependencies = [
  "lh-platform",
  "lh-projects",
  "lh-proto",
+ "lh-skills",
  "lh-time",
  "predicates",
  "reqwest",

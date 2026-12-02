@@ -13,6 +13,7 @@ pub mod lists;
 pub mod reminders;
 pub mod review;
 pub mod secrets;
+pub mod skills;
 pub mod sse;
 pub mod tasks;
 pub mod telegram;

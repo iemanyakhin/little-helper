@@ -157,6 +157,32 @@ pub mod mcp_clients {
     }
 }
 
+/// Skill folders of other agents that `lh skills add claude|codex` imports from (change
+/// add-skills-registry). Same location on macOS and Linux.
+pub mod skill_sources {
+    use std::path::{Path, PathBuf};
+
+    /// Claude Code personal skills: `~/.claude/skills/<name>/SKILL.md`.
+    pub fn claude(home: &Path) -> PathBuf {
+        home.join(".claude/skills")
+    }
+
+    /// Codex personal skills: `~/.codex/skills/<name>/SKILL.md`.
+    pub fn codex(home: &Path) -> PathBuf {
+        home.join(".codex/skills")
+    }
+
+    /// Hermes Agent skills: `~/.hermes/skills/<category>/<name>/SKILL.md`.
+    pub fn hermes(home: &Path) -> PathBuf {
+        home.join(".hermes/skills")
+    }
+
+    /// Installed Little Helper skills: `<data>/skills/<name>/`.
+    pub fn installed(paths: &super::Paths) -> PathBuf {
+        paths.data.join("skills")
+    }
+}
+
 /// Directories holding secrets that tools and sandboxed commands must never read
 /// (spec: file-tools "Secret deny-list", platform-sandbox "Sandbox policy"): SSH, GnuPG, cloud
 /// and tool credentials, the OS keychain, and Little Helper's own data and config.

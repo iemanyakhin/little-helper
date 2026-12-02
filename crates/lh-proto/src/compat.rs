@@ -22,6 +22,7 @@ pub const FEATURES: &[&str] = &[
     REVIEWS,
     REMINDERS,
     WORKSPACES,
+    SKILLS,
     COMPOSER,
     SECRETS,
     SECRET_VAULT,
@@ -41,6 +42,8 @@ pub const REVIEWS: &str = "reviews";
 pub const REMINDERS: &str = "reminders";
 /// Workspace projects and templates (`/v1/workspaces`, `/v1/templates`).
 pub const WORKSPACES: &str = "workspaces";
+/// Skills (`/v1/skills`; change add-skills-registry).
+pub const SKILLS: &str = "skills";
 pub const COMPOSER: &str = "composer";
 pub const SECRETS: &str = "secrets";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).

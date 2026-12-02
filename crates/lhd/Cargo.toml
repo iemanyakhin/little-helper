@@ -22,6 +22,7 @@ lh-memory.workspace = true
 lh-time.workspace = true
 lh-calendar.workspace = true
 lh-projects.workspace = true
+lh-skills.workspace = true
 lh-memory-relate = { workspace = true, optional = true }
 anyhow.workspace = true
 axum.workspace = true

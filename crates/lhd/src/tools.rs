@@ -16,6 +16,7 @@ pub mod projects;
 pub mod reminders;
 pub mod settings;
 pub mod shell;
+pub mod skills;
 pub mod tasks;
 pub mod time;
 pub mod web;

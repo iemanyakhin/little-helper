@@ -22,6 +22,7 @@ mod review;
 mod secrets;
 mod service;
 mod settings;
+mod skills;
 mod tasks;
 mod telegram;
 
@@ -219,6 +220,12 @@ enum Command {
     Project {
         #[command(subcommand)]
         command: project::ProjectCommand,
+    },
+    /// Skills (SKILL.md folders, the format of Claude Code, Codex and Hermes): list, add
+    /// (import from a folder, claude, codex or git), rm, show.
+    Skills {
+        #[command(subcommand)]
+        command: skills::SkillsCommand,
     },
     /// Create a project from a template: `lh new --template documents "Отчёт Q4"`.
     New {
@@ -883,6 +890,7 @@ async fn main() -> ExitCode {
         }
         Command::Projects { all, json } => tasks::projects(&cli.daemon, all, json).await,
         Command::Project { command } => project::run(&cli.daemon, command).await,
+        Command::Skills { command } => skills::run(&cli.daemon, command).await,
         Command::New {
             name,
             template,

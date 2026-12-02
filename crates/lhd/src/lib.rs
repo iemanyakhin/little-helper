@@ -34,6 +34,8 @@ pub mod scheduler;
 pub mod secrets_api;
 pub mod settings;
 pub mod settings_api;
+pub mod skills;
+pub mod skills_api;
 pub mod store;
 pub mod tasks;
 pub mod tasks_api;
@@ -165,6 +167,7 @@ pub struct Daemon {
     reviews: Arc<review::Reviews>,
     reminders: Arc<reminders::Reminders>,
     workspaces: Arc<workspaces::Workspaces>,
+    skills: Arc<skills::Skills>,
 }
 
 impl Daemon {
@@ -294,6 +297,12 @@ impl Daemon {
                 home: lh_platform::paths::home(),
             },
         ));
+        let skills = Arc::new(skills::Skills::new(
+            o.data_dir.join("skills"),
+            lh_platform::paths::home(),
+            o.clock.clone(),
+            workspaces.clone(),
+        ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -323,6 +332,7 @@ impl Daemon {
                         .with(Arc::new(tools::reminders::ReminderAdd(reminders.clone())))
                         .with(Arc::new(tools::projects::ProjectList(workspaces.clone())))
                         .with(Arc::new(tools::projects::ProjectCreate(workspaces.clone())))
+                        .with(Arc::new(tools::skills::SkillRead(skills.clone())))
                         .with_in(
                             calendar::MODULE,
                             None,
@@ -400,6 +410,7 @@ impl Daemon {
         };
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
         telegram.set_threads(&threads);
+        threads.set_skills(skills.clone());
         threads.set_sources(composer::Sources {
             tasks: tasks.clone(),
             calendar: calendar.clone(),
@@ -432,6 +443,7 @@ impl Daemon {
             }
         }
         Ok(Daemon {
+            skills,
             workspaces,
             reminders,
             reviews,
@@ -571,6 +583,10 @@ impl Daemon {
             .add(
                 &[f::WORKSPACES],
                 workspaces_api::routes().with_state(self.workspaces.clone()),
+            )
+            .add(
+                &[f::SKILLS],
+                skills_api::routes().with_state(self.skills.clone()),
             )
             .add(
                 &[f::COMPOSER],

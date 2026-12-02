@@ -41,6 +41,7 @@ async fn health_lists_features() {
         (f::REVIEWS, "/v1/reviews"),
         (f::REMINDERS, "/v1/reminders"),
         (f::WORKSPACES, "/v1/workspaces"),
+        (f::SKILLS, "/v1/skills"),
         (f::COMPOSER, "/v1/composer/commands"),
         (f::SECRETS, "/v1/secrets"),
         (f::SECRET_VAULT, "/v1/secret-store"),

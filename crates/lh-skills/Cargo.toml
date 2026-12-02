@@ -1,0 +1,22 @@
+[package]
+name = "lh-skills"
+description = "Little Helper skills: SKILL.md folders (Agent Skills format, compatible with Claude Code, Codex and Hermes), the installed library and imports from folders and git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lh-projects.workspace = true
+lh-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_norway.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
