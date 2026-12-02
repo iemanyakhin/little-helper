@@ -127,6 +127,12 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// A `read` call that must still be approved (a project policy such as
+    /// `policy.shell_read: ask`): the localized reason, shown on the approval card.
+    fn asks_in(&self, _args: &Value, _ctx: &ToolCtx) -> Option<String> {
+        None
+    }
+
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: self.name().to_string(),
@@ -173,7 +179,8 @@ impl Registry {
         Registry::empty().with(Arc::new(TimeNow::system()))
     }
 
-    /// The production tools: `time_now`, file tools, `web_fetch`, `shell_run`, each unless
+    /// The production tools: `time_now`, file tools, `web_fetch`, `shell_run` and `shell_read`
+    /// (both behind `tools.shell.enabled`), each unless
     /// disabled in `settings.yaml` (enable flags are read once, at daemon start).
     pub fn standard(env: Arc<ToolEnv>) -> Registry {
         let t = env.settings.current().tools;
@@ -186,6 +193,7 @@ impl Registry {
         }
         if t.shell.enabled {
             r = r.with(Arc::new(shell::ShellRun::new(env.clone())));
+            r = r.with(Arc::new(shell::ShellRead::new(env.clone())));
         }
         r
     }
@@ -241,6 +249,11 @@ impl Registry {
     /// Whether the tool asks on every call regardless of thread grants.
     pub fn always_ask(&self, name: &str) -> bool {
         self.get(name).is_some_and(|t| t.always_ask())
+    }
+
+    /// [`Tool::asks_in`]; unknown tools never ask.
+    pub fn asks_in(&self, name: &str, args: &Value, ctx: &ToolCtx) -> Option<String> {
+        self.get(name).and_then(|t| t.asks_in(args, ctx))
     }
 
     /// Risk of a tool; unknown tools count as `read` (they only produce an error result).

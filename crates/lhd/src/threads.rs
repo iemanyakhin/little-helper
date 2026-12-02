@@ -1042,7 +1042,19 @@ impl Turn<'_> {
         limits: &AgentLimits,
     ) -> std::result::Result<(), Abort> {
         let reg = self.threads.tools.clone();
-        if calls.iter().all(|c| reg.risk(&c.name) == Risk::Read) {
+        // Read calls run together unless one of them must ask (a project policy).
+        let asks: Vec<Option<String>> = calls
+            .iter()
+            .map(|c| {
+                if reg.risk(&c.name) == Risk::Read && reg.check(&c.name, &c.args).is_ok() {
+                    reg.asks_in(&c.name, &c.args, &self.ctx(c))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if calls.iter().all(|c| reg.risk(&c.name) == Risk::Read) && asks.iter().all(Option::is_none)
+        {
             let active = self.threads.active_modules();
             let ctxs: Vec<ToolCtx> = calls.iter().map(|c| self.ctx(c)).collect();
             let all = futures::future::join_all(
@@ -1064,8 +1076,9 @@ impl Turn<'_> {
             }
             return Ok(());
         }
-        for c in calls {
+        for (c, policy_reason) in calls.iter().zip(asks) {
             let risk = reg.risk(&c.name);
+            let asks = policy_reason.is_some();
             // Module state is read again for every call: an earlier call of this batch (or the
             // user, while an approval waited) may have turned a module off.
             let active = self.threads.active_modules();
@@ -1074,7 +1087,7 @@ impl Turn<'_> {
             // Risky calls are checked and described (diff, command) before anyone is asked;
             // a call that cannot run fails at once instead of asking the user (design §3).
             let mut details = None;
-            if valid && risk != Risk::Read {
+            if valid && (risk != Risk::Read || asks) {
                 match reg.prepare_in(&c.name, &c.args, &self.ctx(c)) {
                     Ok(d) => details = d,
                     Err(e) => {
@@ -1093,8 +1106,12 @@ impl Turn<'_> {
                     }
                 }
             }
-            if valid && risk != Risk::Read && self.needs_approval(&c.name, risk).await? {
-                match self.wait_approval(c, risk, details).await? {
+            if valid && (risk != Risk::Read || asks) && self.needs_approval(&c.name, risk).await? {
+                let reason = match policy_reason {
+                    Some(r) => Some(r),
+                    None => self.untrusted_reason(c, risk).await?,
+                };
+                match self.wait_approval(c, risk, details, reason).await? {
                     Some(Decision::Deny) => {
                         self.record(
                             c,
@@ -1138,12 +1155,27 @@ impl Turn<'_> {
         Ok(!thread_grants(&events).contains(tool))
     }
 
+    /// The card's reason when the untrusted-content rule asks although `allow_thread` was given
+    /// for the tool (spec: agent-loop, "Untrusted content rule").
+    async fn untrusted_reason(&self, c: &ToolCall, risk: Risk) -> Result<Option<String>> {
+        if !(risk == Risk::External && self.untrusted_seen)
+            || self.threads.tools.always_ask(&c.name)
+        {
+            return Ok(None);
+        }
+        let events = self.threads.events_after(self.thread_id, 0).await?;
+        Ok(thread_grants(&events)
+            .contains(c.name.as_str())
+            .then(|| lh_core::i18n::t(self.ctx(c).lang, "approval.reason.untrusted").to_string()))
+    }
+
     /// Journal the request, wait for the user or a stop; `None` when stopped.
     async fn wait_approval(
         &mut self,
         c: &ToolCall,
         risk: Risk,
         details: Option<String>,
+        reason: Option<String>,
     ) -> Result<Option<Decision>> {
         let (tx, rx) = oneshot::channel();
         // register before the request is visible, so an immediate answer finds it
@@ -1163,6 +1195,7 @@ impl Turn<'_> {
             args: c.args.clone(),
             risk,
             details,
+            reason,
         })
         .await?;
         self.clock.pause();

@@ -68,7 +68,25 @@ pub struct Policy {
     pub timeout: Duration,
     /// Bytes kept per output stream (half from the beginning, half from the end).
     pub max_output: usize,
+    /// The working folder is only readable (read-only mode: only the per-call temp dir and
+    /// [`Policy::writable`] can be written).
+    pub workdir_read_only: bool,
+    /// `None`: the whole filesystem is readable (minus [`Policy::deny_read`]). `Some(paths)`:
+    /// only the OS system folders ([`system_read_paths`]), the working folder, the temp dir and
+    /// these paths are readable; elsewhere only metadata (stat) works.
+    pub readable: Option<Vec<PathBuf>>,
+    /// CPU seconds limit (`ulimit -t`), when set.
+    pub cpu_seconds: Option<u64>,
+    /// Largest file the command may write, in bytes (`ulimit -f`), when set.
+    pub max_file_bytes: Option<u64>,
+    /// Secret file names (`*` wildcards, e.g. `.env`, `*.pem`) that must not be readable
+    /// anywhere. Seatbelt matches them by regex; bwrap masks the matching files found under the
+    /// working folder (at most [`NAME_SCAN_LIMIT`] entries are scanned).
+    pub deny_names: Vec<String>,
 }
+
+/// Directory entries scanned under the working folder for [`Policy::deny_names`] on Linux.
+pub const NAME_SCAN_LIMIT: usize = 20_000;
 
 impl Policy {
     /// Defaults: no extra writable paths, no network, 120 s, 16 KiB per stream.
@@ -81,7 +99,45 @@ impl Policy {
             env: Vec::new(),
             timeout: Duration::from_secs(120),
             max_output: 16 * 1024,
+            workdir_read_only: false,
+            readable: None,
+            cpu_seconds: None,
+            max_file_bytes: None,
+            deny_names: Vec::new(),
         }
+    }
+
+    /// The writable paths: the working folder (unless read-only), `tmp` and the extras.
+    fn writable_paths(&self, tmp: &Path) -> Vec<PathBuf> {
+        let mut w = Vec::new();
+        if !self.workdir_read_only {
+            w.push(real(&self.workdir));
+        }
+        w.push(real(tmp));
+        w.extend(self.writable.iter().map(|p| real(p)));
+        w
+    }
+}
+
+/// OS folders a read-limited command may read so that programs start (binaries, libraries,
+/// system configuration, time zones, `/dev`). Never a home folder.
+pub fn system_read_paths(os: Os) -> &'static [&'static str] {
+    match os {
+        Os::Macos => &[
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/System",
+            "/Library",
+            "/private/etc",
+            "/private/var/select",
+            "/private/var/db/timezone",
+            "/opt",
+            "/dev",
+        ],
+        Os::Linux => &[
+            "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt",
+        ],
     }
 }
 
@@ -260,20 +316,97 @@ fn sb_str(p: &Path) -> String {
     out
 }
 
+/// A Seatbelt regex matching an absolute path whose last component matches `name` (`*` only).
+fn name_regex(name: &str) -> String {
+    let mut r = String::from("/");
+    for c in name.chars() {
+        match c {
+            '*' => r.push_str("[^/]*"),
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' => r.push(c),
+            '"' => r.push('.'),
+            c => {
+                r.push('\\');
+                r.push(c);
+            }
+        }
+    }
+    r.push('$');
+    r
+}
+
+/// Whether file name `n` matches `pattern` with `*` wildcards.
+pub fn name_matches(pattern: &str, n: &str) -> bool {
+    fn go(p: &[u8], n: &[u8]) -> bool {
+        match p.split_first() {
+            None => n.is_empty(),
+            Some((b'*', rest)) => (0..=n.len()).any(|i| go(rest, &n[i..])),
+            Some((c, rest)) => n.first() == Some(c) && go(rest, &n[1..]),
+        }
+    }
+    go(pattern.as_bytes(), n.as_bytes())
+}
+
+/// Files under `dir` whose names match one of `names` (not following symlinks), scanning at
+/// most `limit` entries.
+fn files_named(dir: &Path, names: &[String], limit: usize) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > limit {
+                return out;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if names.iter().any(|p| name_matches(p, &name)) {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
+
 /// The Seatbelt profile for `policy` with per-call temp dir `tmp` (design §6). Deny by default;
 /// processes, reading everything except the secret paths, writing only in the working folder,
 /// `tmp`, the extra writable paths and `/dev/null`; network only when allowed.
 pub fn seatbelt_profile(policy: &Policy, tmp: &Path) -> String {
-    let mut writable = vec![real(&policy.workdir), real(tmp)];
-    writable.extend(policy.writable.iter().map(|p| real(p)));
+    let writable = policy.writable_paths(tmp);
     let mut p = String::from(
         "(version 1)\n\
          (deny default)\n\
          (allow process*)\n\
          (allow signal (target same-sandbox))\n\
-         (allow sysctl-read)\n\
-         (allow file-read*)\n\
-         (allow file-ioctl (literal \"/dev/null\") (literal \"/dev/tty\"))\n\
+         (allow sysctl-read)\n",
+    );
+    match &policy.readable {
+        None => p.push_str("(allow file-read*)\n"),
+        Some(extra) => {
+            // Metadata everywhere (path lookups, `stat`); contents only in the listed places.
+            p.push_str("(allow file-read-metadata)\n(allow file-read* (literal \"/\")");
+            let mut read: Vec<PathBuf> = system_read_paths(Os::Macos)
+                .iter()
+                .map(PathBuf::from)
+                .collect();
+            read.push(real(&policy.workdir));
+            read.push(real(tmp));
+            read.extend(extra.iter().map(|x| real(x)));
+            read.extend(policy.writable.iter().map(|x| real(x)));
+            for r in &read {
+                p.push_str(&format!(" (subpath {})", sb_str(r)));
+            }
+            p.push_str(")\n");
+        }
+    }
+    p.push_str(
+        "(allow file-ioctl (literal \"/dev/null\") (literal \"/dev/tty\"))\n\
          (allow pseudo-tty)\n\
          (allow mach-lookup (global-name \"com.apple.bsd.dirhelper\") \
          (global-name \"com.apple.system.opendirectoryd.libinfo\"))\n",
@@ -302,11 +435,14 @@ pub fn seatbelt_profile(policy: &Policy, tmp: &Path) -> String {
             }
         }
     }
-    if !denied.is_empty() {
-        let list: String = denied
+    if !denied.is_empty() || !policy.deny_names.is_empty() {
+        let mut list: String = denied
             .iter()
             .map(|d| format!(" (subpath {})", sb_str(d)))
             .collect();
+        for n in &policy.deny_names {
+            list.push_str(&format!(" (regex #\"{}\")", name_regex(n)));
+        }
         p.push_str(&format!(
             "(deny file-read*{list})\n(deny file-write*{list})\n"
         ));
@@ -320,10 +456,24 @@ pub fn seatbelt_profile(policy: &Policy, tmp: &Path) -> String {
 pub fn bwrap_args(policy: &Policy, tmp: &Path) -> Vec<OsString> {
     let mut a: Vec<OsString> = Vec::new();
     let mut push = |items: &[&std::ffi::OsStr]| a.extend(items.iter().map(|s| s.to_os_string()));
+    match &policy.readable {
+        None => push(&["--ro-bind".as_ref(), "/".as_ref(), "/".as_ref()]),
+        Some(_) => {
+            // An empty root with only the system folders and the listed paths (read-only);
+            // merged-/usr symlinks such as `/bin -> usr/bin` stay symlinks.
+            for s in system_read_paths(Os::Linux) {
+                let path = Path::new(s);
+                match std::fs::read_link(path) {
+                    Ok(target) => push(&["--symlink".as_ref(), target.as_os_str(), path.as_ref()]),
+                    Err(_) if path.is_dir() => {
+                        push(&["--ro-bind".as_ref(), path.as_ref(), path.as_ref()])
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
     push(&[
-        "--ro-bind".as_ref(),
-        "/".as_ref(),
-        "/".as_ref(),
         "--dev".as_ref(),
         "/dev".as_ref(),
         "--proc".as_ref(),
@@ -331,8 +481,18 @@ pub fn bwrap_args(policy: &Policy, tmp: &Path) -> Vec<OsString> {
         "--tmpfs".as_ref(),
         "/tmp".as_ref(),
     ]);
-    let mut writable = vec![real(&policy.workdir), real(tmp)];
-    writable.extend(policy.writable.iter().map(|p| real(p)));
+    // Read-only places come after the `/tmp` tmpfs so that folders under `/tmp` stay visible.
+    let mut read = Vec::new();
+    if policy.workdir_read_only {
+        read.push(real(&policy.workdir));
+    }
+    if let Some(extra) = &policy.readable {
+        read.extend(extra.iter().map(|x| real(x)));
+    }
+    for r in &read {
+        push(&["--ro-bind-try".as_ref(), r.as_os_str(), r.as_os_str()]);
+    }
+    let writable = policy.writable_paths(tmp);
     for w in &writable {
         push(&["--bind".as_ref(), w.as_os_str(), w.as_os_str()]);
     }
@@ -342,6 +502,11 @@ pub fn bwrap_args(policy: &Policy, tmp: &Path) -> Vec<OsString> {
             push(&["--tmpfs".as_ref(), d.as_os_str()]);
         } else if d.exists() {
             push(&["--ro-bind".as_ref(), "/dev/null".as_ref(), d.as_os_str()]);
+        }
+    }
+    if !policy.deny_names.is_empty() {
+        for f in files_named(&real(&policy.workdir), &policy.deny_names, NAME_SCAN_LIMIT) {
+            push(&["--ro-bind".as_ref(), "/dev/null".as_ref(), f.as_os_str()]);
         }
     }
     push(&[
@@ -426,6 +591,32 @@ fn kill_group(pid: u32) {
 #[cfg(not(unix))]
 fn kill_group(_pid: u32) {}
 
+/// `/bin/sh -c <command>`; with CPU or file-size limits the limits are set first by a wrapper
+/// shell that then runs the command unchanged (`"$1"`), so the command text is never re-quoted.
+pub fn shell_argv(policy: &Policy, command: &str) -> Vec<String> {
+    let mut limits = String::new();
+    if let Some(s) = policy.cpu_seconds {
+        limits.push_str(&format!("ulimit -t {s} || exit 125; "));
+    }
+    if let Some(b) = policy.max_file_bytes {
+        // POSIX `ulimit -f` counts 512-byte blocks.
+        limits.push_str(&format!(
+            "ulimit -f {} || exit 125; ",
+            b.div_ceil(512).max(1)
+        ));
+    }
+    if limits.is_empty() {
+        return vec!["/bin/sh".into(), "-c".into(), command.into()];
+    }
+    vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        format!("{limits}exec /bin/sh -c \"$1\""),
+        "sh".into(),
+        command.into(),
+    ]
+}
+
 /// Run `command` with `/bin/sh -c` under `policy` using `mechanism`. The command gets its own
 /// process group, which is killed on timeout and after the command exits (no leftovers).
 pub async fn run(mechanism: &Mechanism, policy: &Policy, command: &str) -> std::io::Result<Output> {
@@ -437,17 +628,18 @@ pub async fn run(mechanism: &Mechanism, policy: &Policy, command: &str) -> std::
     }
     let tmp = tempfile::Builder::new().prefix("lh-sandbox-").tempdir()?;
     let tmp_path = real(tmp.path());
+    let argv = shell_argv(policy, command);
     let mut cmd = match mechanism {
         Mechanism::Seatbelt { exe } => {
             let mut c = tokio::process::Command::new(exe);
             c.arg("-p").arg(seatbelt_profile(policy, &tmp_path));
-            c.args(["/bin/sh", "-c", command]);
+            c.args(&argv);
             c
         }
         Mechanism::Bubblewrap { exe } => {
             let mut c = tokio::process::Command::new(exe);
             c.args(bwrap_args(policy, &tmp_path));
-            c.args(["--", "/bin/sh", "-c", command]);
+            c.arg("--").args(&argv);
             c
         }
     };
@@ -592,6 +784,85 @@ mod tests {
         p.network = true;
         let a = bwrap_args(&p, Path::new("/tmp/x"));
         assert!(!a.iter().any(|x| x == "--unshare-net"));
+    }
+
+    #[test]
+    fn read_only_shapes() {
+        let mut p = Policy::new("/nonexistent/work");
+        p.workdir_read_only = true;
+        p.readable = Some(vec!["/nonexistent/root".into()]);
+        let s = seatbelt_profile(&p, Path::new("/nonexistent/tmp"));
+        assert!(!s.contains("(allow file-read*)\n"), "{s}");
+        assert!(s.contains("(allow file-read-metadata)"), "{s}");
+        assert!(s.contains("(subpath \"/nonexistent/root\")"), "{s}");
+        assert!(s.contains("(subpath \"/usr\")"), "{s}");
+        let w = s
+            .lines()
+            .find(|l| l.starts_with("(allow file-write*"))
+            .unwrap();
+        assert!(!w.contains("/nonexistent/work"), "{w}");
+        assert!(w.contains("/nonexistent/tmp"), "{w}");
+
+        let a: Vec<String> = bwrap_args(&p, Path::new("/nonexistent/tmp"))
+            .into_iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let s = a.join(" ");
+        assert!(!s.contains("--ro-bind / /"), "{s}");
+        assert!(
+            s.contains("--ro-bind-try /nonexistent/work /nonexistent/work"),
+            "{s}"
+        );
+        assert!(
+            s.contains("--ro-bind-try /nonexistent/root /nonexistent/root"),
+            "{s}"
+        );
+        assert!(!s.contains("--bind /nonexistent/work"), "{s}");
+        assert!(
+            s.contains("--bind /nonexistent/tmp /nonexistent/tmp"),
+            "{s}"
+        );
+        assert!(s.contains("--unshare-net"), "{s}");
+        // read binds come after the /tmp tmpfs
+        let tmpfs = s.find("--tmpfs /tmp").unwrap();
+        assert!(
+            s.find("--ro-bind-try /nonexistent/work").unwrap() > tmpfs,
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn secret_names_are_denied() {
+        assert!(name_matches(".env", ".env"));
+        assert!(name_matches(".env.*", ".env.local"));
+        assert!(name_matches("*.pem", "server.pem"));
+        assert!(name_matches("id_rsa*", "id_rsa.pub"));
+        assert!(!name_matches("*.pem", "pem.txt"));
+        assert!(!name_matches(".env", "x.env"));
+        assert_eq!(name_regex(".env.*"), "/\\.env\\.[^/]*$");
+        let mut p = Policy::new("/nonexistent/work");
+        p.deny_names = vec![".env".into()];
+        let s = seatbelt_profile(&p, Path::new("/t"));
+        assert!(s.contains("(deny file-read* (regex #\"/\\.env$\"))"), "{s}");
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("a/b")).unwrap();
+        std::fs::write(t.path().join("a/b/.env"), "K=V").unwrap();
+        std::fs::write(t.path().join("a/ok.txt"), "x").unwrap();
+        let found = files_named(t.path(), &p.deny_names, 100);
+        assert_eq!(found, vec![t.path().join("a/b/.env")]);
+    }
+
+    #[test]
+    fn shell_argv_wraps_limits() {
+        let mut p = Policy::new("/w");
+        assert_eq!(shell_argv(&p, "ls"), ["/bin/sh", "-c", "ls"]);
+        p.cpu_seconds = Some(20);
+        p.max_file_bytes = Some(1024 * 1024);
+        let a = shell_argv(&p, "echo \"x\"");
+        assert_eq!(a.len(), 5);
+        assert!(a[2].contains("ulimit -t 20"), "{}", a[2]);
+        assert!(a[2].contains("ulimit -f 2048"), "{}", a[2]);
+        assert_eq!(a[4], "echo \"x\"");
     }
 
     #[test]

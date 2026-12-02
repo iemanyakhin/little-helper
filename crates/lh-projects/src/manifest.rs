@@ -29,6 +29,33 @@ pub struct Policy {
     pub privacy: String,
     /// `auto` or a model address.
     pub default_model: String,
+    /// `allow` (default) or `ask`: whether read-only sandboxed commands (`shell_read`) in this
+    /// project run without asking (spec: shell-tool, "Project policy").
+    #[serde(skip_serializing_if = "is_allow")]
+    pub shell_read: String,
+    /// `false` keeps network off for `shell_run` in this project even when `tools.shell.network`
+    /// is on; it can never turn network on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_run_network: Option<bool>,
+}
+
+/// Values of `policy.shell_read`.
+pub const SHELL_READ: &[&str] = &["allow", "ask"];
+
+fn is_allow(s: &str) -> bool {
+    s == "allow"
+}
+
+impl Policy {
+    /// `shell_read` must ask for approval in this project.
+    pub fn shell_read_asks(&self) -> bool {
+        self.shell_read == "ask"
+    }
+
+    /// Network for `shell_run` given the global setting: the project can only turn it off.
+    pub fn shell_run_network(&self, global: bool) -> bool {
+        global && self.shell_run_network != Some(false)
+    }
 }
 
 impl Default for Policy {
@@ -36,6 +63,8 @@ impl Default for Policy {
         Policy {
             privacy: "normal".into(),
             default_model: "auto".into(),
+            shell_read: "allow".into(),
+            shell_run_network: None,
         }
     }
 }
@@ -114,7 +143,29 @@ impl Manifest {
                 PRIVACY.join(", ")
             )));
         }
+        if !SHELL_READ.contains(&self.policy.shell_read.as_str()) {
+            return Err(Error::Invalid(format!(
+                "policy.shell_read must be one of {}",
+                SHELL_READ.join(", ")
+            )));
+        }
         Ok(())
+    }
+
+    /// The manifest of the project folder containing `dir` (the nearest `.lh/project.yaml` in
+    /// `dir` or a parent, not above `stop`), `None` when there is none.
+    pub fn find_up(dir: &Path, stop: &Path) -> Option<Result<Manifest>> {
+        let mut d = Some(dir);
+        while let Some(cur) = d {
+            if !cur.starts_with(stop) {
+                return None;
+            }
+            if path(cur).is_file() {
+                return Manifest::read(cur).transpose();
+            }
+            d = cur.parent();
+        }
+        None
     }
 
     pub fn to_yaml(&self) -> String {
@@ -193,6 +244,38 @@ mod tests {
                 "version: 9\nid: a\nname: b\ncreated: t\nmemory: {scope: 'project:a'}\n"
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn shell_policies() {
+        let t = tempfile::tempdir().unwrap();
+        let mut m = Manifest::new("abc", "x", None, "t");
+        assert!(
+            !m.to_yaml().contains("shell_read"),
+            "defaults are not written"
+        );
+        assert!(!m.policy.shell_read_asks());
+        assert!(m.policy.shell_run_network(true));
+        m.policy.shell_read = "ask".into();
+        m.policy.shell_run_network = Some(false);
+        m.write(t.path()).unwrap();
+        let sub = t.path().join("docs/2026");
+        std::fs::create_dir_all(&sub).unwrap();
+        let found = Manifest::find_up(&sub, t.path()).unwrap().unwrap();
+        assert!(found.policy.shell_read_asks());
+        assert!(!found.policy.shell_run_network(true));
+        assert!(!found.policy.shell_run_network(false));
+        assert!(Manifest::find_up(&sub, &sub).is_none(), "not above stop");
+        m.policy.shell_read = "never".into();
+        assert!(m.validate().is_err());
+        let p = Manifest::parse(
+            "version: 1\nid: a\nname: b\ncreated: t\nmemory: {scope: 'project:a'}\npolicy: {shell_run_network: true}\n",
+        )
+        .unwrap();
+        assert!(
+            !p.policy.shell_run_network(false),
+            "a project never turns network on"
         );
     }
 

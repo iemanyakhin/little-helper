@@ -359,6 +359,228 @@ async fn linux_without_bubblewrap() {
     assert!(!home.app().join("ran.txt").exists(), "no command executed");
 }
 
+// --- shell-tool: shell_read --------------------------------------------------------------------
+
+fn reason_of(evs: &[lh_proto::ThreadEvent], call: &str) -> Option<String> {
+    evs.iter().find_map(|e| match &e.kind {
+        EventKind::ApprovalRequested {
+            call_id, reason, ..
+        } if call_id == call => reason.clone(),
+        _ => None,
+    })
+}
+
+fn asked(evs: &[lh_proto::ThreadEvent], call: &str) -> bool {
+    evs.iter()
+        .any(|e| matches!(&e.kind, EventKind::ApprovalRequested { call_id, .. } if call_id == call))
+}
+
+#[tokio::test]
+async fn shell_read_is_a_read_tool_with_untrusted_output() {
+    let home = Home::new();
+    let reg = Registry::standard(home.env());
+    let t = reg.get("shell_read").expect("shell_read registered");
+    assert_eq!(t.risk(), lh_proto::Risk::Read);
+    assert!(t.untrusted_output());
+    assert!(
+        t.description().contains("shell_run"),
+        "steers changes to shell_run"
+    );
+    assert!(
+        reg.get("shell_run")
+            .unwrap()
+            .description()
+            .contains("shell_read"),
+        "steers inspection to shell_read"
+    );
+}
+
+#[tokio::test]
+async fn shell_read_denies_writes_network_and_secrets() {
+    let home = Home::new();
+    let Some(reg) = shell(&home) else { return };
+    std::fs::write(home.app().join("budget.csv"), "flight,420\nhotel,380\n").unwrap();
+    std::fs::write(home.app().join(".env"), "API_KEY=ENV_SECRET").unwrap();
+    std::fs::write(home.home.join("diary.txt"), "OUTSIDE ROOTS").unwrap();
+    let (out, is_error) = run(
+        &reg,
+        "shell_read",
+        json!({"command": "cat budget.csv; echo x > \"$TMPDIR/t\" && echo TMP_OK", "workdir": "app"}),
+    )
+    .await;
+    assert!(!is_error, "{out}");
+    assert!(out.contains("hotel,380"), "{out}");
+    assert!(out.contains("TMP_OK"), "temp dir is writable: {out}");
+    for (cmd, leak) in [
+        ("cat .env", "ENV_SECRET"),
+        ("cat ~/.ssh/id_ed25519", "PRIVATE KEY"),
+        ("cat ~/diary.txt", "OUTSIDE ROOTS"),
+    ] {
+        let (out, _) = run(
+            &reg,
+            "shell_read",
+            json!({"command": cmd, "workdir": "app"}),
+        )
+        .await;
+        assert!(!out.contains(leak), "{cmd}: {out}");
+        assert!(!out.starts_with("exit code: 0"), "{cmd}: {out}");
+    }
+    let (out, _) = run(
+        &reg,
+        "shell_read",
+        json!({"command": "touch inside.txt; touch ~/outside.txt; rm budget.csv", "workdir": "app"}),
+    )
+    .await;
+    assert!(!out.starts_with("exit code: 0"), "{out}");
+    assert!(
+        !home.app().join("inside.txt").exists(),
+        "working folder is read-only"
+    );
+    assert!(!home.home.join("outside.txt").exists());
+    assert!(home.app().join("budget.csv").exists());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (out, _) = run(
+        &reg,
+        "shell_read",
+        json!({"command": format!("curl -sS --max-time 5 http://127.0.0.1:{port}/ && echo CONNECTED"), "workdir": "app"}),
+    )
+    .await;
+    assert!(!out.contains("CONNECTED"), "{out}");
+    assert!(listener.accept().is_err(), "a connection reached the host");
+}
+
+#[tokio::test]
+async fn shell_read_needs_no_approval_after_untrusted_result_but_shell_run_asks() {
+    let home = Home::new();
+    let Some(_) = shell(&home) else { return };
+    std::fs::write(home.app().join("trip.txt"), "total 800\n").unwrap();
+    let env = home.env();
+    let h = common::start_with(tempfile::tempdir().unwrap(), |_| Registry::standard(env)).await;
+    let t = h.create().await;
+    h.say(&t.id, "what is the trip budget", Some(M)).await;
+    // a granted shell_run first, then untrusted file content, then both shell tools again
+    h.calls.next().await.call_tools(&[(
+        "r1",
+        "shell_run",
+        json!({"command": "echo start", "workdir": "app"}),
+    )]);
+    h.wait_event(&t.id, |k| k.type_name() == "approval_requested")
+        .await;
+    assert_eq!(h.approve(&t.id, "r1", "allow_thread").await, 200);
+    h.calls.next().await.call_tools(&[
+        (
+            "s1",
+            "shell_read",
+            json!({"command": "cat trip.txt", "workdir": "app"}),
+        ),
+        (
+            "s2",
+            "shell_read",
+            json!({"command": "wc -l trip.txt", "workdir": "app"}),
+        ),
+    ]);
+    let c3 = h.calls.next().await;
+    let (content, is_error) = c3.result("s1");
+    assert!(!is_error && content.contains("total 800"), "{content}");
+    assert!(
+        content.contains("<<<DATA source=tool:shell_read>>>"),
+        "{content}"
+    );
+    c3.call_tools(&[
+        (
+            "s3",
+            "shell_read",
+            json!({"command": "ls", "workdir": "app"}),
+        ),
+        (
+            "r2",
+            "shell_run",
+            json!({"command": "echo again", "workdir": "app"}),
+        ),
+    ]);
+    let evs = h
+        .wait_event(
+            &t.id,
+            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "r2"),
+        )
+        .await;
+    for s in ["s1", "s2", "s3"] {
+        assert!(!asked(&evs, s), "{s} asked for approval");
+    }
+    let reason = reason_of(&evs, "r2").expect("the card says why it asks again");
+    assert!(
+        reason.contains("подсказок в документах") || reason.contains("instructions hidden"),
+        "{reason}"
+    );
+    assert!(reason_of(&evs, "r1").is_none(), "first ask needs no reason");
+    assert_eq!(h.approve(&t.id, "r2", "deny").await, 200);
+    h.calls.next().await.answer(&["800"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
+#[tokio::test]
+async fn project_policy_shell_read_ask() {
+    let home = Home::new();
+    let Some(_) = shell(&home) else { return };
+    let mut m = lh_projects::manifest::Manifest::new("p1", "Поездка", None, "2026-12-02T10:00:00Z");
+    m.policy.shell_read = "ask".into();
+    m.write(&home.app()).unwrap();
+    std::fs::create_dir_all(home.app().join("docs")).unwrap();
+    let env = home.env();
+    let h = common::start_with(tempfile::tempdir().unwrap(), |_| Registry::standard(env)).await;
+    let t = h.create().await;
+    h.say(&t.id, "list the docs", Some(M)).await;
+    h.calls.next().await.call_tools(&[(
+        "s1",
+        "shell_read",
+        json!({"command": "ls", "workdir": "app/docs"}),
+    )]);
+    let evs = h
+        .wait_event(&t.id, |k| k.type_name() == "approval_requested")
+        .await;
+    let reason = reason_of(&evs, "s1").expect("policy reason");
+    assert!(reason.contains("policy.shell_read: ask"), "{reason}");
+    let details = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::ApprovalRequested { details, .. } => details.clone(),
+            _ => None,
+        })
+        .unwrap();
+    assert!(details.contains("command: ls"), "{details}");
+    assert!(details.contains("(read-only)"), "{details}");
+    assert_eq!(h.approve(&t.id, "s1", "allow").await, 200);
+    let c2 = h.calls.next().await;
+    assert!(!c2.result("s1").1, "{}", c2.result("s1").0);
+    c2.answer(&["ok"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
+#[tokio::test]
+async fn project_policy_turns_shell_run_network_off() {
+    let home = Home::new();
+    let Some(_) = shell(&home) else { return };
+    std::fs::write(
+        home.home.join("config/settings.yaml"),
+        format!(
+            "tools:\n  fs:\n    roots: [\"{}\"]\n  shell:\n    network: true\n",
+            home.home.join("Projects").display()
+        ),
+    )
+    .unwrap();
+    let reg = Registry::standard(home.env());
+    let args = json!({"command": "curl https://example.com", "workdir": "app"});
+    let d = reg.prepare("shell_run", &args).unwrap().unwrap();
+    assert!(d.contains("network: allowed"), "{d}");
+    let mut m = lh_projects::manifest::Manifest::new("p1", "x", None, "2026-12-02T10:00:00Z");
+    m.policy.shell_run_network = Some(false);
+    m.write(&home.app()).unwrap();
+    let d = reg.prepare("shell_run", &args).unwrap().unwrap();
+    assert!(d.contains("network: denied"), "{d}");
+}
+
 // --- web-fetch --------------------------------------------------------------------------------
 
 /// A local web server: `/page` (HTML), `/doc.pdf`, `/to-private` (302 to 192.168.1.1).

@@ -43,6 +43,16 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     // ---- approval cards
     (
+        "approval.reason.untrusted",
+        "После чтения файла или страницы каждое внешнее действие подтверждается — защита от подсказок в документах. «Разрешить для этой ветки» здесь не действует.",
+        "After a file or page was read, every external action is confirmed: this protects against instructions hidden in documents. \"Allow for this thread\" does not apply here.",
+    ),
+    (
+        "approval.reason.project_shell_read",
+        "В настройках проекта чтение командами требует подтверждения (policy.shell_read: ask).",
+        "This project's settings require confirmation for read-only commands (policy.shell_read: ask).",
+    ),
+    (
         "approval.inbox_add",
         "Добавить во «Входящие»: {text}",
         "Add to Inbox: {text}",

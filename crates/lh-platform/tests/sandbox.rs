@@ -161,3 +161,73 @@ async fn timeout_kills_process_group() {
         assert!(!alive, "background process {pid} survived");
     }
 }
+
+/// Read-only mode (shell_read): the working folder and `readable` paths can be read, nothing
+/// but the temp dir can be written, other places of the fake home are unreadable.
+fn read_only(f: &Fixture) -> Policy {
+    let mut p = policy(f);
+    p.workdir_read_only = true;
+    p.readable = Some(vec![f.work.clone()]);
+    p.cpu_seconds = Some(20);
+    p.max_file_bytes = Some(1024 * 1024);
+    p
+}
+
+#[tokio::test]
+async fn read_only_mode_reads_workdir_and_writes_only_tmp() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    std::fs::write(f.work.join("doc.txt"), "budget 42").unwrap();
+    std::fs::write(f.home.join("private.txt"), "PRIVATE NOTE").unwrap();
+    let cmd = format!(
+        "cat doc.txt; echo; echo t > \"$TMPDIR/t\" && cat \"$TMPDIR/t\"; touch inside.txt; cat '{}'; touch '{}'",
+        f.home.join("private.txt").display(),
+        f.home.join("outside.txt").display()
+    );
+    let o = sandbox::run(&m, &read_only(&f), &cmd).await.unwrap();
+    assert!(o.stdout.contains("budget 42"), "{o:?}");
+    assert!(o.stdout.contains("t\n") || o.stdout.ends_with('t'), "{o:?}");
+    assert!(!o.stdout.contains("PRIVATE NOTE"), "{o:?}");
+    assert!(
+        !f.work.join("inside.txt").exists(),
+        "wrote into the working folder"
+    );
+    assert!(!f.home.join("outside.txt").exists(), "wrote outside");
+}
+
+#[tokio::test]
+async fn read_only_mode_denies_network_and_secrets() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    // a secret inside the readable folder stays unreadable
+    std::fs::create_dir(f.work.join(".ssh")).unwrap();
+    std::fs::write(f.work.join(".ssh/id_rsa"), "PRIVATE KEY MATERIAL").unwrap();
+    std::fs::create_dir(f.work.join("sub")).unwrap();
+    std::fs::write(f.work.join("sub/.env"), "API_KEY=SECRET_VALUE").unwrap();
+    let mut p = read_only(&f);
+    p.deny_read.push(f.work.join(".ssh"));
+    p.deny_names = vec![".env".into(), "*.pem".into()];
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let cmd = format!(
+        "cat .ssh/id_rsa; cat sub/.env; curl -sS --max-time 5 http://127.0.0.1:{port}/ && echo CONNECTED"
+    );
+    let o = sandbox::run(&m, &p, &cmd).await.unwrap();
+    assert!(!o.stdout.contains("PRIVATE KEY"), "{o:?}");
+    assert!(!o.stdout.contains("SECRET_VALUE"), "{o:?}");
+    assert!(!o.stdout.contains("CONNECTED"), "{o:?}");
+    assert!(listener.accept().is_err(), "a connection reached the host");
+}
+
+#[tokio::test]
+async fn limits_wrapper_keeps_the_command_text() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let o = sandbox::run(&m, &read_only(&f), "echo \"a b\" '$HOME' && ulimit -t")
+        .await
+        .unwrap();
+    assert_eq!(o.exit_code, Some(0), "{o:?}");
+    assert!(o.stdout.contains("a b $HOME"), "{o:?}");
+    assert!(o.stdout.contains("20"), "{o:?}");
+}
