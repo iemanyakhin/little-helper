@@ -87,6 +87,13 @@ export interface FakeOptions {
   workspaces?: Record<string, unknown>[]
   /** `templates_list` (default: the built-in general, documents, research and code). */
   templates?: { templates: Record<string, unknown>[]; projects_root: string }
+  /**
+   * Indexed documents for `search_query` (add-search-ui): each hit is a place with its locator;
+   * a hit matches when one of its words starts with the first 4 letters of a query word.
+   */
+  files?: { path: string; kind: string; format?: string; projects?: string[]; hits: { locator: string; label: string; text: string }[] }[]
+  /** `index_status` fields (default: idle, the files above, one folder per file's parent). */
+  index?: Record<string, unknown>
 }
 
 export interface FakeHandle {
@@ -695,6 +702,66 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     }
   }
 
+  // ---- document search and index (add-search-ui) ----
+  const docs = opts.files ?? []
+  const indexRoots: Record<string, unknown>[] = [...new Set(docs.map((f) => f.path.replace(/\/[^/]*$/, '')))].map((p) => ({
+    path: p,
+    source: 'settings',
+    exists: true,
+    files: docs.filter((f) => f.path.startsWith(`${p}/`)).length,
+    errors: 0,
+  }))
+  const indexStatus = () => ({
+    enabled: true,
+    state: 'idle',
+    files: docs.length,
+    chunks: docs.reduce((n, f) => n + f.hits.length, 0),
+    errors: 0,
+    bytes: 48_000,
+    watching: true,
+    roots: indexRoots,
+    recent_errors: [],
+    ...opts.index,
+  })
+  const searchDocs = (a: Record<string, unknown>) => {
+    const words = String(a.query ?? '')
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((x) => x.length > 1)
+    const stems = words.map((x) => x.slice(0, 4))
+    const kinds = (a.kinds as string[] | undefined) ?? []
+    const groups = docs
+      .filter((f) => !kinds.length || kinds.includes(f.kind))
+      .filter((f) => !a.project || (f.projects ?? []).includes(a.project as string))
+      .map((f) => {
+        const hits = f.hits
+          .map((h) => {
+            const highlights: [number, number][] = []
+            const re = /[\p{L}\p{N}]+/gu
+            let m: RegExpExecArray | null
+            while ((m = re.exec(h.text))) {
+              if (stems.some((st) => m![0].toLowerCase().startsWith(st))) highlights.push([m.index, m.index + m[0].length])
+            }
+            const name = f.path.replace(/^.*\//, '')
+            return { locator: h.locator, label: h.label, cite: `${name}, ${h.label}`, snippet: h.text, highlights, score: highlights.length }
+          })
+          .filter((h) => h.score > 0)
+          .sort((x, y) => y.score - x.score)
+        return {
+          path: f.path,
+          name: f.path.replace(/^.*\//, ''),
+          kind: f.kind,
+          format: f.format ?? f.path.replace(/^.*\./, ''),
+          projects: f.projects ?? [],
+          modified: '2026-11-30T12:00:00Z',
+          hits,
+        }
+      })
+      .filter((g) => g.hits.length)
+      .sort((x, y) => y.hits[0].score - x.hits[0].score)
+    return { query: a.query, groups, took_ms: 4, indexing: false }
+  }
+
   const need = () => {
     if (!handle.running) throw err('not_running', 'the daemon is not running')
   }
@@ -704,6 +771,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   // command prefix → feature group (lh_proto::compat)
   const FEATURE_OF: [RegExp, string][] = [
     [/^(workspace|template)/, 'workspaces'],
+    [/^(search_|index_)/, 'files'],
     [/^(goal_nudges|set_goal_nudges|reminder)/, 'reminders'],
     [/^goal/, 'goals'],
     [/^review/, 'reviews'],
@@ -1595,6 +1663,25 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         th.project = null
         return { ...th }
       }
+      case 'search_query':
+        if (!String(a.query ?? '').trim()) throw err('invalid_request', 'empty query')
+        return searchDocs(a)
+      case 'index_status':
+        return indexStatus()
+      case 'index_add_root':
+        indexRoots.push({ path: a.path, source: 'settings', exists: true, files: 0, errors: 0 })
+        return indexStatus()
+      case 'index_remove_root': {
+        const i = indexRoots.findIndex((r) => r.path === a.path)
+        if (i < 0) throw err('not_found', `${String(a.path)} is not in index.roots`)
+        indexRoots.splice(i, 1)
+        return indexStatus()
+      }
+      case 'index_rebuild':
+        return indexStatus()
+      case 'search_open':
+        if (!docs.some((f) => f.path === a.path)) throw err('not_found', `${String(a.path)} is not an indexed file`)
+        return { path: a.path }
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }

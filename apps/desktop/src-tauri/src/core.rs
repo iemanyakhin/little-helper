@@ -67,6 +67,7 @@ pub type Result<T> = std::result::Result<T, CmdError>;
 
 mod goals;
 pub mod productivity;
+mod search;
 mod workspaces;
 
 /// `health` result: which screen the app shows.

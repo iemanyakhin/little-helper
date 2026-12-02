@@ -36,6 +36,7 @@ tauri-plugin-window-state = "2"
 
 [dev-dependencies]
 lhd = { workspace = true, features = ["testing"] }
+lh-office = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 lh-core.workspace = true
 

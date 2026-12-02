@@ -98,6 +98,12 @@
     "allow-templates-list",
     "allow-template-get",
     "allow-set-thread-workspace",
-    "allow-workspace-open"
+    "allow-workspace-open",
+    "allow-search-query",
+    "allow-index-status",
+    "allow-index-add-root",
+    "allow-index-remove-root",
+    "allow-index-rebuild",
+    "allow-search-open"
   ]
 }

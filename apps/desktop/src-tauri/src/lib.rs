@@ -5,6 +5,7 @@
 pub mod core;
 mod goals_cmd;
 mod productivity_cmd;
+mod search_cmd;
 mod workspaces_cmd;
 
 use std::str::FromStr;
@@ -629,6 +630,12 @@ pub fn run() {
             workspaces_cmd::template_get,
             workspaces_cmd::set_thread_workspace,
             workspaces_cmd::workspace_open,
+            search_cmd::search_query,
+            search_cmd::index_status,
+            search_cmd::index_add_root,
+            search_cmd::index_remove_root,
+            search_cmd::index_rebuild,
+            search_cmd::search_open,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

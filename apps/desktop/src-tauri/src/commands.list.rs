@@ -93,4 +93,10 @@ pub const COMMANDS: &[&str] = &[
     "template_get",
     "set_thread_workspace",
     "workspace_open",
+    "search_query",
+    "index_status",
+    "index_add_root",
+    "index_remove_root",
+    "index_rebuild",
+    "search_open",
 ];

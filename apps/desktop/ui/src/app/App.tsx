@@ -24,6 +24,7 @@ import { GoalPage } from '@/pages/goal-page'
 import { GoalsPage } from '@/pages/goals-page'
 import { ProjectPage } from '@/pages/project-page'
 import { ProjectsPage } from '@/pages/projects-page'
+import { SearchPage } from '@/pages/search-page'
 import { pj } from '@/lib/workspaces'
 import { useDaemonEvents } from '@/pages/reminders'
 import { ReviewPage } from '@/pages/review-page'
@@ -47,6 +48,7 @@ import { t } from '@/strings'
 import { DataContext, isNotRunning, type AppData, type Banner } from './data'
 import { ModeProvider, useMode, useModeSync, type Mode } from './mode'
 import { CommandPalette } from './palette'
+import { sr } from '@/lib/search'
 import { navigate, useRoute, type Page, type Route } from './route'
 import { ThemeProvider, useTheme, type Theme } from './theme'
 
@@ -367,6 +369,10 @@ function Shell({
         return navigate({ page: 'chat' })
       case 'go.projects':
         return navigate({ page: 'projects' })
+      case 'go.search':
+        return navigate({ page: 'search' })
+      case 'search.docs':
+        return navigate({ page: 'search', query: c.keywords[0] })
       case 'go.memory':
         return navigate({ page: 'memory' })
       case 'go.settings':
@@ -517,6 +523,7 @@ function Shell({
           </span>
         ) : undefined,
       )}
+      {item('search', sr.nav, 'search')}
       {mode === 'extended' && (
         <SidebarSection title={t.navExtended}>
           {EXTENDED_NAV.map(([page, label, icon]) => item(page, label, icon))}
@@ -561,6 +568,7 @@ function Shell({
         {route.page === 'goal' && route.goalId && gate(g.title, <GoalPage id={route.goalId} />)}
         {route.page === 'projects' && gate(pj.nav, <ProjectsPage />)}
         {route.page === 'project' && route.workspaceId && gate(pj.nav, <ProjectPage id={route.workspaceId} />)}
+        {route.page === 'search' && <SearchPage query={route.query ?? ''} />}
         {route.page === 'review' && gate(rv.nav, <ReviewPage />)}
         {route.page === 'activity' && <ActivityPage />}
         {route.page === 'models' && <ModelsPage />}

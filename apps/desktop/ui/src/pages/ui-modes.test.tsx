@@ -67,7 +67,7 @@ describe('extended-only screens', () => {
     for (const name of ['Сегодня', 'Входящие', 'Действия'])
       expect(within(nav()).getByRole('link', { name })).toBeInTheDocument()
     const { user, dialog } = await palette('Активность')
-    await user.click(within(dialog).getByRole('option', { name: /Активность/ }))
+    await user.click(within(dialog).getByRole('option', { name: /^Активность/ }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Активность' })).toBeInTheDocument()
     // Extended adds the section, the Simple items stay where they were
     const before = within(nav()).getAllByRole('link').map((l) => l.textContent)

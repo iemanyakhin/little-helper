@@ -60,6 +60,34 @@ pub fn open(target: OpenTarget, path: &Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
+/// Program and arguments that open a document in its default app (`reveal: false`) or
+/// show it selected in the file manager (`reveal: true`; on Linux: open its folder). Pure,
+/// so both OS paths are testable anywhere (spec: desktop-search).
+pub fn file_command_for(os: Os, reveal: bool, path: &Path) -> (&'static str, Vec<String>) {
+    let p = path.to_string_lossy().into_owned();
+    match (os, reveal) {
+        (Os::Macos, false) => ("open", vec![p]),
+        (Os::Macos, true) => ("open", vec!["-R".into(), p]),
+        (Os::Linux, false) => ("xdg-open", vec![p]),
+        (Os::Linux, true) => (
+            "xdg-open",
+            vec![path.parent().unwrap_or(path).to_string_lossy().into_owned()],
+        ),
+    }
+}
+
+/// Open a document, or reveal it in the file manager, without waiting; output discarded.
+pub fn open_file(path: &Path, reveal: bool) -> std::io::Result<()> {
+    let (program, args) = file_command_for(Os::current(), reveal, path);
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +138,27 @@ mod tests {
         assert_eq!(
             cmd(Os::Linux, OpenTarget::VsCode),
             ("code", vec!["/home/u/Мой проект".to_string()])
+        );
+    }
+
+    #[test]
+    fn file_open_and_reveal_commands() {
+        let p = Path::new("/home/u/Бюджет.xlsx");
+        assert_eq!(
+            file_command_for(Os::Macos, false, p),
+            ("open", vec!["/home/u/Бюджет.xlsx".to_string()])
+        );
+        assert_eq!(
+            file_command_for(Os::Macos, true, p),
+            ("open", vec!["-R".into(), "/home/u/Бюджет.xlsx".into()])
+        );
+        assert_eq!(
+            file_command_for(Os::Linux, false, p),
+            ("xdg-open", vec!["/home/u/Бюджет.xlsx".to_string()])
+        );
+        assert_eq!(
+            file_command_for(Os::Linux, true, p),
+            ("xdg-open", vec!["/home/u".to_string()])
         );
     }
 

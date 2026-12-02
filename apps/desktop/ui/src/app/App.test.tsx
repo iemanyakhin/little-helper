@@ -54,7 +54,7 @@ describe('shell', () => {
     // prototypes v1: the sidebar has no legacy or developer entries
     expect(within(nav()).queryByRole('link', { name: 'Старый интерфейс' })).toBeNull()
     const { user } = await palette('старый')
-    await user.click(screen.getByRole('option', { name: /Старый интерфейс/ }))
+    await user.click(screen.getByRole('option', { name: /^Старый интерфейс/ }))
     expect(openUrl).toHaveBeenCalledWith('legacy/index.html')
   })
 
@@ -105,6 +105,7 @@ describe('shell', () => {
       'Чат',
       'Проекты',
       'Память',
+      'Поиск',
       'Активность',
       'Модели и расход',
       'Разрешения',
