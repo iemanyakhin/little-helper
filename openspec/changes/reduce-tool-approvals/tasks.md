@@ -11,7 +11,7 @@
 
 ## 3. Desktop app
 
-- [ ] 3.1 Approval card: command in the title (truncated), details with working folder, reason line; collapsed tool line with the command; Vitest `view-models`, Playwright card
+- [x] 3.1 Approval card: command in the title (truncated), details with working folder, reason line; collapsed tool line with the command; Vitest `shell tool line shows the command…`, `shell approval card…` (format.test.ts), Playwright `e2e/approvals.spec.ts` (scenarios «Shell command card with reason», «Shell tool line shows the command»)
 - [ ] 3.2 Preview app rebuilt and copied to `~/Applications/LittleHelperPreview/lh-desktop`
 
 ## 4. Live check

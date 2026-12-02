@@ -44,6 +44,8 @@ export type Entry =
       risk: string
       args: unknown
       details: string | null
+      /** Why the user is asked although `allow_thread` or the risk would not ask (localized). */
+      reason: string | null
       status: ApprovalState
     }
   | { kind: 'error'; key: number; turnId: string; errorClass: string; message: string }
@@ -224,6 +226,7 @@ export function applyEvent(state: ThreadView, ev: ThreadEvent): ThreadView {
           risk: str(ev.risk),
           args: ev.args,
           details: typeof ev.details === 'string' ? ev.details : null,
+          reason: typeof ev.reason === 'string' ? ev.reason : null,
           status: 'pending',
         }),
       )

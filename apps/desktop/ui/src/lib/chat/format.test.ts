@@ -4,7 +4,7 @@ import { assert, test } from 'vitest'
 
 const anyOf = (x: unknown): any => x
 import { truncate, errorText, commandError, shortTime, modelOptions, defaultModelChoice, parseDiff } from './format'
-import { toolCall } from './view-models'
+import { approval, toolCall } from './view-models'
 
 
 test("truncate counts characters", () => {
@@ -86,4 +86,28 @@ test("unified diff details become diff lines; other details stay text", () => {
   ]);
   assert.equal(parseDiff("ls -la\nfolder: ~/x"), null);
   assert.equal(parseDiff(null), null);
+});
+
+test("shell tool line shows the command, expanded the whole command and folder", () => {
+  const long = "unzip -p budget.xlsx xl/worksheets/sheet1.xml" + " | head".repeat(40);
+  const e: any = { kind: "tool", key: 1, turnId: "t", callId: "c", tool: "shell_read", args: { command: long, workdir: "~/Documents/Trip" }, status: "ok", content: "exit code: 0", durationMs: 5 };
+  const line = toolCall(e);
+  assert.ok(line.label.startsWith("Посмотрел командой: unzip -p budget.xlsx"), line.label);
+  assert.ok(line.label.endsWith("…"), line.label);
+  assert.ok(line.detail!.startsWith(`$ ${long}\nПапка: ~/Documents/Trip`), line.detail);
+  assert.ok(line.detail!.endsWith("exit code: 0"), line.detail);
+  const noWd = toolCall({ ...e, args: { command: "ls" }, content: null });
+  assert.equal(noWd.label, "Посмотрел командой: ls");
+  assert.equal(noWd.detail, "$ ls\nПапка: первая разрешённая папка");
+});
+
+test("shell approval card: command in the title, details and reason from the daemon", () => {
+  const e: any = { kind: "approval", key: 2, turnId: "t", callId: "c", tool: "shell_run", risk: "external", args: { command: "unzip -p a.xlsx\n xl/sharedStrings.xml", workdir: "Trip" }, details: "command: unzip …\nworkdir: /x/Trip", reason: "защита от подсказок в документах", status: "pending" };
+  const a = approval(e);
+  assert.equal(a.title, "Выполнить команду: unzip -p a.xlsx xl/sharedStrings.xml");
+  assert.equal(a.details, "command: unzip …\nworkdir: /x/Trip");
+  assert.equal(a.reason, "защита от подсказок в документах");
+  const plain = approval({ ...e, tool: "fs_write", args: { path: "a.md" }, details: null, reason: null });
+  assert.equal(plain.reason, undefined);
+  assert.equal(plain.title, "Записать файл a.md");
 });

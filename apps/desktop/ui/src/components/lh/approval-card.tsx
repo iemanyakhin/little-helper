@@ -74,6 +74,12 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
       ) : (
       <div className="approval-body">
         <h3 id={titleId}>{a.title}</h3>
+        {a.reason && (
+          <p className="approval-reason mt-1 mb-0 text-small text-fg-2" data-testid="approval-reason">
+            <span className="sr-only">{t.approvalReason}: </span>
+            {a.reason}
+          </p>
+        )}
         {a.quote && <blockquote className="mx-0 mt-1 mb-0 border-l-2 border-accent-subtle-border pl-3 text-body-lg">{a.quote}</blockquote>}
         {a.diff && (
           <div className="mt-2">

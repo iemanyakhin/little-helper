@@ -132,6 +132,9 @@ export const t = {
   approvalAllowedThread: '✓ Разрешено для этой ветки',
   approvalCancelled: 'Отменено',
   approvalCommand: 'Что будет сделано',
+  approvalReason: 'Почему спрашиваю снова',
+  shellWorkdir: 'Папка',
+  shellDefaultWorkdir: 'первая разрешённая папка',
   rememberTitle: 'Запомнить факт',
   /** What a tool call does, for approval titles and the activity line (unknown tools: their name). */
   toolDoing: {
@@ -141,6 +144,7 @@ export const t = {
     fs_write: 'Записать файл',
     fs_edit: 'Изменить файл',
     shell_run: 'Выполнить команду',
+    shell_read: 'Посмотрел командой',
     web_fetch: 'Открыл страницу',
     memory_search: 'Искал в памяти',
     memory_remember: 'Запомнить факт',

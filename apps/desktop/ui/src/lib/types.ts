@@ -46,6 +46,8 @@ export interface Approval {
   diff?: DiffLine[]
   /** Raw tool arguments (JSON text), shown in Extended mode. */
   args?: string
+  /** Why it asks although «Allow for this thread» was given (`approval_requested.reason`). */
+  reason?: string
   /** The permission rule that asked, shown in Extended mode. */
   rule?: string
   status: ApprovalStatus
