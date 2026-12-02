@@ -26,10 +26,16 @@
 
 ## 5. Desktop (UI branch `ui/design-system-react`)
 
-- [ ] 5.1 «Цели» in the sidebar only while module and part are on; goals list (goals.html); goal page (goal.html): KRs, check-in form, next action, analysis card with accept/reject, reflections and «Провести рефлексию»
-- [ ] 5.2 Tests: unit tests per scenario of `desktop-goals`; Playwright in both themes with axe; compare pair goals/goal
+- [x] 5.1 «Цели» in the sidebar only while module and part are on; goals list (goals.html); goal page (goal.html): KRs, check-in form, next action, analysis card with accept/reject, reflections and «Провести рефлексию»
+- [x] 5.2 Tests: `goals-page.test.tsx` (`sidebar follows the module part`, `goal cards with progress`, `new goal from the list`, `check-in from the goal page`, `accept an analysis`, `reflection with the framework questions`), `e2e/goals.spec.ts` (both themes + axe), compare pairs `goals` and `goal`, Rust `goal_commands` (src-tauri/tests/commands.rs)
 
 ## 6. Checks
 
-- [ ] 6.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 6.2 Live check with chatgpt/gpt-6-luna (one analyze call) on a temp `LH_HOME`
+- [x] 6.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [ ] 6.2 Live check with chatgpt/gpt-6-luna (one analyze call). Not run on 2026-12-02: a model call makes lhd read the ChatGPT token from the Keychain, which currently waits for a macOS approval (see add-composer-context 6.1); agents must not trigger it. Steps once the user has answered «Always Allow»:
+  1. `lh goals add "Пробежать полумарафон к маю" --framework smart --target "к маю"` → target 2027-05-01, next reflection on Friday.
+  2. `lh goals analyze <id>` → proposal: refined wording, key results, if-then plan, first next action with a due date resolved by code (warnings name anything dropped).
+  3. `lh goals accept <id>` → key results and the next action (`lh actions`); `lh goals show <id>`.
+  4. `lh goals delete <id>` (and `lh done`/delete the created task) unless the user keeps the goal.
+
+Note: the code of this change landed in 502f31a (committed together with add-generation-limits by another agent from a shared index); later commits carry the follow-ups.
