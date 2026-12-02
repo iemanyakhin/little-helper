@@ -15,6 +15,7 @@ mod localtime;
 mod mcp;
 mod memory;
 mod models;
+mod secrets;
 mod service;
 mod settings;
 mod tasks;
@@ -81,7 +82,7 @@ enum Command {
     /// Manage secrets (API keys) in the OS secret store.
     Secret {
         #[command(subcommand)]
-        command: SecretCommand,
+        command: secrets::SecretCommand,
     },
     /// Sign in with ChatGPT to use your ChatGPT plan (opens the browser).
     Login {
@@ -609,14 +610,6 @@ enum SignInProvider {
     Chatgpt,
 }
 
-#[derive(Subcommand)]
-enum SecretCommand {
-    /// Store a secret, read from a hidden prompt or from stdin (never from arguments).
-    Set { account: String },
-    /// Delete a secret.
-    Delete { account: String },
-}
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     lh_models::init_tls();
@@ -631,7 +624,7 @@ async fn main() -> ExitCode {
             json,
         } => match (remote, provider.as_deref()) {
             (true, Some(p)) => models::remote_models(p, filter.as_deref(), json).await,
-            (_, p) => models::models(p, json).await,
+            (_, p) => models::models(&cli.daemon, p, json).await,
         },
         Command::Eval {
             command:
@@ -670,10 +663,7 @@ async fn main() -> ExitCode {
             json_schema,
             prompt,
         } => models::ask(&model, system, json_schema.as_deref(), &prompt).await,
-        Command::Secret { command } => match command {
-            SecretCommand::Set { account } => models::secret_set(&account).await,
-            SecretCommand::Delete { account } => models::secret_delete(&account).await,
-        },
+        Command::Secret { command } => secrets::run(&cli.daemon, command).await,
         Command::Login {
             provider: SignInProvider::Chatgpt,
             new_account,

@@ -1,6 +1,6 @@
 //! `lh models`, `lh ask`, `lh secret` (specs: cli-models, chatgpt-signin).
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -32,61 +32,6 @@ pub(crate) fn client() -> Result<Client, String> {
     Ok(Client::new(registry, store).with_token_source(lh_models::auth::chatgpt::NAME, chatgpt))
 }
 
-pub async fn secret_set(account: &str) -> ExitCode {
-    if account.is_empty() || account.chars().any(char::is_whitespace) {
-        return fail(format!("invalid account name `{account}`"));
-    }
-    let value = if std::io::stdin().is_terminal() {
-        match rpassword::prompt_password(format!("Value for `{account}` (input hidden): ")) {
-            Ok(v) => v,
-            Err(e) => return fail(format!("cannot read from terminal: {e}")),
-        }
-    } else {
-        let mut v = String::new();
-        if let Err(e) = std::io::stdin().read_to_string(&mut v) {
-            return fail(format!("cannot read stdin: {e}"));
-        }
-        v
-    };
-    let value = value.trim();
-    if value.is_empty() {
-        return fail("empty value, nothing stored");
-    }
-    let s = match store() {
-        Ok(s) => s,
-        Err(e) => return fail(e),
-    };
-    match s.set(account, value) {
-        Ok(()) => {
-            println!(
-                "stored secret `{account}` (service {}, {} store)",
-                secrets::SERVICE,
-                s.kind()
-            );
-            ExitCode::SUCCESS
-        }
-        Err(e) => fail(e),
-    }
-}
-
-pub async fn secret_delete(account: &str) -> ExitCode {
-    let s = match store() {
-        Ok(s) => s,
-        Err(e) => return fail(e),
-    };
-    match s.delete(account) {
-        Ok(true) => {
-            println!("deleted secret `{account}`");
-            ExitCode::SUCCESS
-        }
-        Ok(false) => {
-            println!("no secret `{account}`");
-            ExitCode::SUCCESS
-        }
-        Err(e) => fail(e),
-    }
-}
-
 fn key_text(c: &Client, status: &KeyStatus, source: &KeySource) -> String {
     if let KeySource::OAuth(n) = source {
         match status {
@@ -106,7 +51,119 @@ fn key_text(c: &Client, status: &KeyStatus, source: &KeySource) -> String {
     }
 }
 
-pub async fn models(provider: Option<&str>, json_out: bool) -> ExitCode {
+/// Key text of a provider as the daemon reports it (spec: daemon-secrets, "lh reads through the
+/// daemon").
+fn daemon_key_text(p: &lh_proto::ProviderInfo, source: Option<&KeySource>) -> String {
+    use lh_proto::KeyState;
+    let src = source.map_or_else(|| "?".to_string(), |s| s.to_string());
+    let hint = source.map(KeySource::hint).unwrap_or_default();
+    match (p.key, &p.key_error) {
+        (KeyState::Ok, _) => "ok".into(),
+        (KeyState::NotNeeded, _) => "not needed".into(),
+        (KeyState::SignedIn, _) => format!("signed in ({src})"),
+        (_, Some(e)) => format!("error ({src}: {e})"),
+        (KeyState::SignedOut, None) => format!("not signed in ({src}; {hint})"),
+        (KeyState::Missing, None) => format!("missing ({src})"),
+    }
+}
+
+/// `lh models` from the running daemon: it holds the keys, so `lh` reads no secret itself.
+/// `None` when no daemon answers (no API token, or nothing listens).
+async fn models_from_daemon(
+    base: &str,
+    provider: Option<&str>,
+    json_out: bool,
+) -> Option<ExitCode> {
+    let d = lh_client::Daemon::from_env(base);
+    if !d.has_token() {
+        return None;
+    }
+    let list = match d.models().await {
+        Ok(l) => l,
+        Err(lh_client::Error::NotRunning) => return None,
+        Err(e) => return Some(fail(e)),
+    };
+    let paths = lh_platform::paths::current();
+    let registry = Registry::load(&paths.config).ok();
+    let local = |id: &str| {
+        registry
+            .as_ref()
+            .and_then(|r| r.iter().find(|p| p.id == id))
+    };
+    let rows: Vec<_> = list
+        .providers
+        .iter()
+        .filter(|p| provider.is_none_or(|id| p.id == id))
+        .collect();
+    if let Some(id) = provider
+        && rows.is_empty()
+    {
+        return Some(fail(format!("unknown provider `{id}`")));
+    }
+    if json_out {
+        let v: Vec<Value> = rows
+            .iter()
+            .map(|p| {
+                let cfg = local(&p.id);
+                json!({
+                    "id": p.id,
+                    "protocol": p.protocol,
+                    "base_url": cfg.map(|c| c.base_url.clone()),
+                    "models": p.models,
+                    "key_source": cfg.map(|c| c.key.to_string()),
+                    "key": match (p.key, &p.key_error) {
+                        (_, Some(_)) => "error",
+                        (lh_proto::KeyState::Ok | lh_proto::KeyState::SignedIn, _) => "ok",
+                        (lh_proto::KeyState::NotNeeded, _) => "not needed",
+                        _ => "missing",
+                    },
+                    "catalog": p.catalog.as_ref().map(|c| json!(c))
+                        .or_else(|| p.catalog_error.as_ref().map(|e| json!({"error": e})))
+                        .unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&v).expect("json"));
+        return Some(ExitCode::SUCCESS);
+    }
+    for p in rows {
+        let cfg = local(&p.id);
+        let models = if p.models.is_empty() {
+            "-".to_string()
+        } else {
+            p.models.join(", ")
+        };
+        println!(
+            "{:<11} {:<19} {}  models: {}  key: {}",
+            p.id,
+            p.protocol,
+            cfg.map_or("-", |c| c.base_url.as_str()),
+            models,
+            daemon_key_text(p, cfg.map(|c| &c.key))
+        );
+        match (&p.catalog, &p.catalog_error) {
+            (Some(cat), _) if cat.is_empty() => println!("    (no models listed for this account)"),
+            (Some(cat), _) => {
+                let w = cat
+                    .iter()
+                    .map(|m| m.display_name.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                for m in cat {
+                    println!("    {:<w$}  {}/{}", m.display_name, p.id, m.id);
+                }
+            }
+            (None, Some(e)) => println!("    model catalog unavailable: {e}"),
+            (None, None) => {}
+        }
+    }
+    Some(ExitCode::SUCCESS)
+}
+
+pub async fn models(base: &str, provider: Option<&str>, json_out: bool) -> ExitCode {
+    if let Some(code) = models_from_daemon(base, provider, json_out).await {
+        return code;
+    }
     let c = match client() {
         Ok(c) => c,
         Err(e) => return fail(e),

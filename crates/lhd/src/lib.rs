@@ -23,6 +23,7 @@ pub mod memory_api;
 pub mod models;
 pub mod modules;
 pub mod scheduler;
+pub mod secrets_api;
 pub mod settings;
 pub mod settings_api;
 pub mod store;
@@ -460,6 +461,10 @@ impl Daemon {
                 scheduler: self.scheduler.clone(),
             }))
             .merge(telegram_api::routes().with_state(self.telegram.clone()))
+            .merge(
+                secrets_api::routes()
+                    .with_state(secrets_api::SecretsState::new(self.telegram.clone())),
+            )
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(
