@@ -215,3 +215,51 @@ async fn store_timeout() {
     assert_eq!(e.error.code, "secret_store_timeout");
     assert!(!e.error.message.contains("sk-test"));
 }
+
+/// daemon-secrets "Secret store status": the vault state (counts and names, no values) without
+/// touching the store; a memory store has no vault.
+#[tokio::test]
+async fn secret_store_status() {
+    use lh_platform::secrets::VaultStore;
+    use lh_proto::secrets::SecretStoreInfo;
+    let backend = Arc::new(MemoryStore::new());
+    backend.set("telegram", "123:sk-status-canary").unwrap();
+    let vault = Arc::new(VaultStore::new(backend.clone()));
+    vault.load(&["telegram".to_string()]).unwrap();
+    let d = Daemon::start(vault).await;
+    let r = d
+        .req(reqwest::Method::GET, "/v1/secret-store")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let text = r.text().await.unwrap();
+    assert!(!text.contains("sk-status-canary"), "{text}");
+    let info: SecretStoreInfo = serde_json::from_str(&text).unwrap();
+    let v = info.vault.unwrap();
+    assert!(v.loaded && v.exists);
+    assert_eq!((v.items, v.version), (1, 1));
+    assert_eq!(v.migrated, ["telegram"]);
+    assert_eq!(backend.get("telegram").unwrap(), None, "old item migrated");
+    // Writes through the daemon land in the vault item.
+    assert_eq!(d.put("kimi", "sk-test").await.status(), 200);
+    let raw = backend.get("vault").unwrap().unwrap();
+    assert!(raw.contains("\"kimi\""));
+    assert_eq!(backend.get("kimi").unwrap(), None);
+
+    let m = Daemon::start(Arc::new(MemoryStore::new())).await;
+    let info: SecretStoreInfo = m
+        .req(reqwest::Method::GET, "/v1/secret-store")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!((info.store.as_str(), info.vault), ("memory", None));
+    // Like every route it needs the token.
+    let r = reqwest::get(format!("{}/v1/secret-store", m.url))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}

@@ -24,6 +24,7 @@ pub const FEATURES: &[&str] = &[
     WORKSPACES,
     COMPOSER,
     SECRETS,
+    SECRET_VAULT,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -42,6 +43,8 @@ pub const REMINDERS: &str = "reminders";
 pub const WORKSPACES: &str = "workspaces";
 pub const COMPOSER: &str = "composer";
 pub const SECRETS: &str = "secrets";
+/// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
+pub const SECRET_VAULT: &str = "secret_vault";
 
 /// Error code clients use when the daemon lacks what they need.
 pub const OUTDATED_CODE: &str = "service_outdated";

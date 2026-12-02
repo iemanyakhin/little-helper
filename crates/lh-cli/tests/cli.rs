@@ -50,7 +50,8 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
             "sandbox",
             "daemon",
             "service",
-            "signing"
+            "signing",
+            "secrets"
         ]
     );
     let model = v["checks"]

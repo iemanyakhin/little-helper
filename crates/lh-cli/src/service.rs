@@ -13,7 +13,7 @@ pub const TAIL_LINES: usize = 200;
 use lh_client::service::is_executable;
 pub use lh_client::service::{Ctx, Pinned};
 use lh_platform::paths::Os;
-use lh_platform::signing::BinaryInfo;
+use lh_platform::signing::{BinaryInfo, DevSigner};
 
 /// The `lhd` to run: `--lhd <path>` if given, else the `lhd` next to the running `lh`.
 pub fn find_lhd(explicit: Option<&Path>, exe: &Path) -> anyhow::Result<PathBuf> {
@@ -43,27 +43,86 @@ pub fn find_lhd(explicit: Option<&Path>, exe: &Path) -> anyhow::Result<PathBuf> 
 
 /// Copy `lhd` to the pinned location, write the definition for the copy and (re)start the
 /// service. Nothing is written when `lhd` is missing or refused (macOS: ad-hoc/unsigned without
-/// `allow_unsigned`).
+/// `allow_unsigned`). Tests only; `lh` signs ([`install_signed`]).
+#[cfg(test)]
 pub fn install(
     ctx: &Ctx,
     lhd: Option<&Path>,
     exe: &Path,
     allow_unsigned: bool,
 ) -> anyhow::Result<(PathBuf, Pinned)> {
+    install_signed(ctx, lhd, exe, allow_unsigned, None)
+}
+
+/// [`install`] that signs an ad-hoc/unsigned `lhd` with `signer` instead of refusing it.
+pub fn install_signed(
+    ctx: &Ctx,
+    lhd: Option<&Path>,
+    exe: &Path,
+    allow_unsigned: bool,
+    signer: Option<&DevSigner>,
+) -> anyhow::Result<(PathBuf, Pinned)> {
     let lhd = find_lhd(lhd, exe)?;
-    lh_client::service::install(ctx, &lhd, allow_unsigned)
+    let sign = signer.map(sign_fn);
+    lh_client::service::install_with(
+        ctx,
+        &lhd,
+        allow_unsigned,
+        sign.as_ref().map(|f| f as lh_client::service::Signer<'_>),
+    )
+}
+
+/// How `lh` signs the pinned copy of an ad-hoc/unsigned `lhd` (like `scripts/dev-sign.sh`).
+fn sign_fn(signer: &DevSigner) -> impl Fn(&Path) -> anyhow::Result<()> + '_ {
+    move |p: &Path| {
+        signer
+            .sign(
+                p,
+                LHD_IDENTIFIER,
+                Some(lh_platform::signing::LHD_ENTITLEMENTS),
+            )
+            .map_err(anyhow::Error::msg)
+    }
+}
+
+/// Code-signing identifier of `lhd` (as in `scripts/dev-sign.sh`).
+pub const LHD_IDENTIFIER: &str = "dev.littlehelper.lhd";
+
+/// The signer `lh service install|update` use: the system one on macOS unless
+/// `--allow-unsigned` (then nothing needs signing), none elsewhere.
+pub fn system_signer(os: Os, allow_unsigned: bool) -> Option<DevSigner> {
+    (os == Os::Macos && !allow_unsigned).then(DevSigner::system)
 }
 
 /// Replace the pinned copy with `lhd` (default: the one next to `lh`) and restart the service,
-/// only when the build differs.
+/// only when the build differs. Tests only; `lh` signs ([`update_signed`]).
+#[cfg(test)]
 pub fn update(
     ctx: &Ctx,
     lhd: Option<&Path>,
     exe: &Path,
     allow_unsigned: bool,
 ) -> anyhow::Result<Pinned> {
+    update_signed(ctx, lhd, exe, allow_unsigned, None)
+}
+
+/// [`update`] that signs an ad-hoc/unsigned `lhd` with `signer` instead of refusing it
+/// (spec: service-autostart "Sign ad-hoc builds on update").
+pub fn update_signed(
+    ctx: &Ctx,
+    lhd: Option<&Path>,
+    exe: &Path,
+    allow_unsigned: bool,
+    signer: Option<&DevSigner>,
+) -> anyhow::Result<Pinned> {
     let lhd = find_lhd(lhd, exe)?;
-    lh_client::service::update(ctx, &lhd, allow_unsigned)
+    let sign = signer.map(sign_fn);
+    lh_client::service::update_with(
+        ctx,
+        &lhd,
+        allow_unsigned,
+        sign.as_ref().map(|f| f as lh_client::service::Signer<'_>),
+    )
 }
 
 /// What `lh service install|update` prints about the copy.
@@ -79,6 +138,12 @@ pub fn pinned_text(p: &Pinned, os: Os) -> String {
     }
     if let Some(old) = &p.old {
         out.push_str(&format!("old:     {}\n", old.summary()));
+    }
+    if p.signed {
+        out.push_str(&format!(
+            "signed:  {} is not dev-signed; signed the pinned copy as {LHD_IDENTIFIER} with the dev identity\n",
+            p.source.display()
+        ));
     }
     out.push_str(&format!(
         "new:     {} (copied from {})\nbinary:  {}\n",
@@ -533,6 +598,123 @@ mod tests {
         let err = update(&n.ctx, None, &lh, false).unwrap_err().to_string();
         assert!(err.contains("lh service install"), "{err}");
         assert!(!n.pinned().exists());
+    }
+
+    /// A fake `security` that knows the dev identity (or not) and a fake `codesign` that turns
+    /// the `adhoc` marker of a fake binary into a dev signature and logs its arguments.
+    #[cfg(unix)]
+    fn fake_signer(e: &Env, identity: bool) -> (DevSigner, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = e.t.path().join("fake-tools");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("codesign.log");
+        let script = |name: &str, body: String| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let security = script(
+            if identity {
+                "security"
+            } else {
+                "security-none"
+            },
+            if identity {
+                "echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Little Helper Dev\" (CSSMERR_TP_NOT_TRUSTED)'".into()
+            } else {
+                "echo '     0 identities found'".into()
+            },
+        );
+        let codesign = script(
+            "codesign",
+            format!(
+                "echo \"$@\" >> '{log}'\nfor f; do :; done\nsed 's/adhoc/devsigned/' \"$f\" > \"$f.s\" && cat \"$f.s\" > \"$f\" && rm \"$f.s\"",
+                log = log.display()
+            ),
+        );
+        (
+            DevSigner {
+                security,
+                codesign,
+                identity: lh_platform::signing::DEV_IDENTITY.into(),
+            },
+            log,
+        )
+    }
+
+    /// service-autostart "Sign ad-hoc builds on update": with the dev identity an ad-hoc build is
+    /// signed (the copy, not the build) and installed; the same build again changes nothing;
+    /// without the identity it is refused unless `--allow-unsigned`.
+    #[cfg(unix)]
+    #[test]
+    fn sign_adhoc_builds_on_update() {
+        let e = Env::new(paths::Os::Macos);
+        let lh = e.binaries("target");
+        install(&e.ctx, None, &lh, false).unwrap();
+        e.runner.clear();
+        std::fs::write(e.lhd("target"), "#!/bin/sh\n# adhoc rebuilt\n").unwrap();
+        let (signer, log) = fake_signer(&e, true);
+        let p = update_signed(&e.ctx, None, &lh, false, Some(&signer)).unwrap();
+        assert!(p.changed && p.signed);
+        assert_eq!(
+            std::fs::read_to_string(e.pinned()).unwrap(),
+            "#!/bin/sh\n# devsigned rebuilt\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(e.lhd("target")).unwrap(),
+            "#!/bin/sh\n# adhoc rebuilt\n",
+            "the build output is not modified"
+        );
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert!(
+            args.contains("--sign 0123456789ABCDEF0123456789ABCDEF01234567 --identifier dev.littlehelper.lhd --options runtime --entitlements"),
+            "{args}"
+        );
+        assert!(
+            e.runner.calls().iter().any(|c| c.contains("kickstart")),
+            "{:?}",
+            e.runner.calls()
+        );
+        let out = pinned_text(&p, paths::Os::Macos);
+        assert!(out.contains("signed the pinned copy"), "{out}");
+        assert!(!e.pinned().parent().unwrap().join(".lhd.new").exists());
+
+        // The same build again: signed copy has the pinned code hash, nothing replaced.
+        e.runner.clear();
+        let again = update_signed(&e.ctx, None, &lh, false, Some(&signer)).unwrap();
+        assert!(!again.changed);
+        assert!(e.runner.calls().iter().all(|c| !c.contains("kickstart")));
+        assert!(!e.pinned().parent().unwrap().join(".lhd.new").exists());
+
+        // No identity: refused, with the dev-cert hint, and the copy stays.
+        std::fs::write(e.lhd("target"), "#!/bin/sh\n# adhoc third\n").unwrap();
+        let (none, _) = fake_signer(&e, false);
+        let err = format!(
+            "{:#}",
+            update_signed(&e.ctx, None, &lh, false, Some(&none)).unwrap_err()
+        );
+        assert!(
+            err.contains("--allow-unsigned") && err.contains("scripts/dev-cert.sh"),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(e.pinned()).unwrap(),
+            "#!/bin/sh\n# devsigned rebuilt\n"
+        );
+        assert!(!e.pinned().parent().unwrap().join(".lhd.new").exists());
+        // `--allow-unsigned` takes it as it is.
+        let p = update_signed(
+            &e.ctx,
+            None,
+            &lh,
+            true,
+            system_signer(paths::Os::Macos, true).as_ref(),
+        )
+        .unwrap();
+        assert!(p.changed && !p.signed);
+        assert!(system_signer(paths::Os::Linux, false).is_none());
+        assert!(system_signer(paths::Os::Macos, false).is_some());
     }
 
     /// service-autostart "Update migrates an unpinned service": a definition that runs the build

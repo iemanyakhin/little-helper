@@ -1,7 +1,9 @@
 //! Secrets (API keys) in the OS secret store (spec: platform-secrets).
 //!
 //! macOS: Keychain; Linux: Secret Service (GNOME Keyring, KWallet) over D-Bus. Everything is stored
-//! under service [`SERVICE`] with one account per secret.
+//! in one item, service [`SERVICE`], account [`vault::VAULT_ACCOUNT`] ([`VaultStore`]): a new
+//! self-signed `lhd` build then costs one Keychain approval, not one per secret. Per-account items
+//! of older versions are migrated into it.
 //!
 //! Tests never touch the real store. `LH_SECRET_STORE=memory` selects [`MemoryStore`]; when
 //! `LH_HOME` is also set the memory store is persisted to `$LH_HOME/secrets.test.json` (plain text,
@@ -11,6 +13,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use zeroize::Zeroizing;
+
+pub mod vault;
+
+pub use vault::{VaultStatus, VaultStore};
 
 /// Service name of every Little Helper secret in the OS store.
 pub const SERVICE: &str = "little-helper";
@@ -49,6 +57,14 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, account: &str) -> Result<bool>;
     /// Short name for diagnostics (`"os"`, `"memory"`).
     fn kind(&self) -> &'static str;
+    /// Read the store and migrate the named old per-account items (the vault; others: nothing).
+    fn load(&self, _legacy_accounts: &[String]) -> Result<()> {
+        Ok(())
+    }
+    /// State of the single-item vault, for stores that are one ([`VaultStore`]).
+    fn vault_status(&self) -> Option<VaultStatus> {
+        None
+    }
 }
 
 /// The OS secret store via the `keyring` crate.
@@ -247,7 +263,7 @@ impl SecretStore for TimeoutStore {
     }
 
     fn set(&self, account: &str, value: &str) -> Result<()> {
-        let (account, value) = (account.to_string(), value.to_string());
+        let (account, value) = (account.to_string(), Zeroizing::new(value.to_string()));
         self.call(move |s| s.set(&account, &value))
     }
 
@@ -324,17 +340,18 @@ impl SecretStore for MemoryStore {
 }
 
 /// Pick the store from explicit inputs: the value of `LH_SECRET_STORE` and of `LH_HOME`. The OS
-/// store is wrapped in a [`TimeoutStore`] with `timeout`.
+/// store is the single-item [`VaultStore`] over a [`TimeoutStore`] with `timeout` (each OS call
+/// times out on its own).
 pub fn select(
     store_env: Option<&str>,
     lh_home: Option<&str>,
     timeout: Duration,
 ) -> Result<Box<dyn SecretStore>> {
     match store_env.filter(|s| !s.is_empty()) {
-        None | Some("os") => Ok(Box::new(TimeoutStore::new(
+        None | Some("os") => Ok(Box::new(VaultStore::new(Arc::new(TimeoutStore::new(
             Arc::new(OsStore::new()),
             timeout,
-        ))),
+        ))))),
         Some("memory") => match lh_home.filter(|s| !s.is_empty()) {
             Some(home) => Ok(Box::new(MemoryStore::persisted(
                 &Path::new(home).join("secrets.test.json"),
@@ -414,7 +431,11 @@ mod tests {
     #[test]
     fn select_defaults_to_os_and_rejects_unknown() {
         let t = DEFAULT_TIMEOUT;
-        assert_eq!(select(None, None, t).unwrap().kind(), "os");
+        let os = select(None, None, t).unwrap();
+        assert_eq!(os.kind(), "os");
+        // The OS store is the single-item vault; nothing is read until it is used.
+        let v = os.vault_status().unwrap();
+        assert!(!v.loaded && v.items == 0);
         assert_eq!(select(Some("memory"), None, t).unwrap().kind(), "memory");
         assert!(select(Some("plaintext"), None, t).is_err());
     }

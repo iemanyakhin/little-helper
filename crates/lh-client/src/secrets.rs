@@ -1,6 +1,6 @@
 //! Secret writes through the daemon (spec: daemon-secrets). Values are only sent, never received.
 
-use lh_proto::secrets::{SecretList, SecretValue, SecretWritten};
+use lh_proto::secrets::{SecretList, SecretStoreInfo, SecretValue, SecretWritten};
 
 use crate::{Daemon, Error};
 
@@ -41,6 +41,11 @@ impl Daemon {
             .send()
             .await?;
         Ok(Self::check(r).await?.json().await?)
+    }
+
+    /// `GET /v1/secret-store`: the store kind and the vault state (no values).
+    pub async fn secret_store(&self) -> Result<SecretStoreInfo, Error> {
+        self.get("/v1/secret-store").await
     }
 
     /// `GET /v1/secrets?account=…`: presence of each account, never values.

@@ -15,7 +15,11 @@ fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> Check {
 
 pub async fn run(daemon: &str, json: bool) -> ExitCode {
     let ollama = std::env::var("LH_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let (model, daemon_check) = tokio::join!(local_model(&ollama), daemon_reachable(daemon));
+    let (model, daemon_check, vault) = tokio::join!(
+        local_model(&ollama),
+        daemon_reachable(daemon),
+        secret_vault(daemon)
+    );
     let ctx = crate::service::Ctx::system();
     let service_status = crate::service::status(&ctx);
     let binary = service_status.as_ref().ok().and_then(|s| {
@@ -33,6 +37,7 @@ pub async fn run(daemon: &str, json: bool) -> ExitCode {
         daemon_check,
         service_check(service_status.as_ref(), binary.as_ref()),
         signing(service_status.as_ref().ok()),
+        vault,
     ]);
     if json {
         println!(
@@ -174,6 +179,85 @@ async fn local_model(base: &str) -> Check {
             CheckStatus::Warn,
             format!("no local model server at {base}; start Ollama (`ollama serve`)"),
         ),
+    }
+}
+
+/// The vault state as the daemon sees it. `lh` never reads the OS store itself here (on macOS
+/// that would cost a Keychain dialog for the `lh` build).
+async fn secret_vault(base: &str) -> Check {
+    let d = lh_client::Daemon::from_env(base);
+    if !d.has_token() {
+        return vault_check(Err("the daemon has not run in this data directory"));
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(2), d.secret_store()).await {
+        Ok(Ok(info)) => vault_check(Ok(&info)),
+        Ok(Err(lh_client::Error::Api(e))) if lh_proto::compat::is_unknown_route(&e) => vault_check(
+            Err("the running lhd predates the secret vault; update it with `lh service update`"),
+        ),
+        Ok(Err(lh_client::Error::Api(e))) => vault_check(Err(&e.error.message)),
+        Ok(Err(_)) | Err(_) => vault_check(Err("the daemon is not running")),
+    }
+}
+
+/// spec: cli-doctor, "Doctor secret vault check".
+pub(crate) fn vault_check(info: Result<&lh_proto::secrets::SecretStoreInfo, &str>) -> Check {
+    use lh_platform::secrets::{SERVICE, vault::VAULT_ACCOUNT};
+    const ID: &str = "secrets";
+    let info = match info {
+        Ok(i) => i,
+        Err(why) => {
+            return check(ID, CheckStatus::Ok, format!("vault state unknown: {why}"));
+        }
+    };
+    let Some(v) = &info.vault else {
+        return check(
+            ID,
+            CheckStatus::Ok,
+            format!("{} store (no vault; test setup)", info.store),
+        );
+    };
+    if let Some(e) = &v.error {
+        return check(
+            ID,
+            CheckStatus::Warn,
+            format!("cannot read the secret vault: {e}"),
+        );
+    }
+    if !v.loaded {
+        return check(
+            ID,
+            CheckStatus::Ok,
+            "the daemon has not read the secret vault yet (it does at start)",
+        );
+    }
+    let migrated = if v.migrated.is_empty() {
+        "no old per-secret items migrated".to_string()
+    } else {
+        format!(
+            "migrated from old per-secret items: {}",
+            v.migrated.join(", ")
+        )
+    };
+    let place = format!("one item `{SERVICE}`/`{VAULT_ACCOUNT}`");
+    let base = if v.exists {
+        format!(
+            "{} secrets in {place} (format v{}); {migrated}",
+            v.items, v.version
+        )
+    } else {
+        format!("vault {place} not created yet (no secrets stored)")
+    };
+    if v.legacy_left.is_empty() {
+        check(ID, CheckStatus::Ok, base)
+    } else {
+        check(
+            ID,
+            CheckStatus::Warn,
+            format!(
+                "{base}; old items still present: {} (copied into the vault; the daemon deletes them at its next start, or delete them in Keychain Access)",
+                v.legacy_left.join(", ")
+            ),
+        )
     }
 }
 
@@ -365,6 +449,76 @@ mod tests {
             program: installed.then(|| "/x/lhd".into()),
             state,
         }
+    }
+
+    /// cli-doctor "Doctor shows the secret vault".
+    #[test]
+    fn doctor_shows_the_secret_vault() {
+        use lh_proto::secrets::{SecretStoreInfo, VaultInfo};
+        let info = |v: VaultInfo| SecretStoreInfo {
+            store: "os".into(),
+            vault: Some(v),
+        };
+        let migrated = info(VaultInfo {
+            loaded: true,
+            exists: true,
+            version: 1,
+            items: 3,
+            migrated: vec!["chatgpt:app".into(), "openrouter".into(), "telegram".into()],
+            ..Default::default()
+        });
+        let c = vault_check(Ok(&migrated));
+        assert_eq!((c.id.as_str(), c.status), ("secrets", CheckStatus::Ok));
+        assert!(
+            c.message
+                .contains("3 secrets in one item `little-helper`/`vault`")
+                && c.message.contains(
+                    "migrated from old per-secret items: chatgpt:app, openrouter, telegram"
+                ),
+            "{}",
+            c.message
+        );
+        let fresh = info(VaultInfo {
+            loaded: true,
+            exists: true,
+            version: 1,
+            items: 1,
+            ..Default::default()
+        });
+        assert!(
+            vault_check(Ok(&fresh))
+                .message
+                .contains("no old per-secret items migrated")
+        );
+        let left = info(VaultInfo {
+            loaded: true,
+            exists: true,
+            version: 1,
+            items: 1,
+            migrated: vec!["telegram".into()],
+            legacy_left: vec!["telegram".into()],
+            ..Default::default()
+        });
+        let c = vault_check(Ok(&left));
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(
+            c.message.contains("old items still present: telegram"),
+            "{}",
+            c.message
+        );
+        let failed = info(VaultInfo {
+            error: Some("the secret store did not answer within 30 s".into()),
+            ..Default::default()
+        });
+        assert_eq!(vault_check(Ok(&failed)).status, CheckStatus::Warn);
+        let c = vault_check(Err("the daemon is not running"));
+        assert_eq!(c.status, CheckStatus::Ok);
+        assert!(c.message.contains("unknown"), "{}", c.message);
+        let mem = SecretStoreInfo {
+            store: "memory".into(),
+            vault: None,
+        };
+        assert!(vault_check(Ok(&mem)).message.contains("no vault"));
     }
 
     /// service-autostart "Doctor without service" (check logic; `doctor --json` itself is

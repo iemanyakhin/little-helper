@@ -17,7 +17,10 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use lh_platform::secrets::{SecretError, SecretStore};
 use lh_proto::ApiError;
-use lh_proto::secrets::{SecretList, SecretPresence, SecretValue, SecretWritten, valid_account};
+use lh_proto::secrets::{
+    SecretList, SecretPresence, SecretStoreInfo, SecretValue, SecretWritten, VaultInfo,
+    valid_account,
+};
 
 use crate::telegram::Telegram;
 
@@ -45,6 +48,23 @@ pub fn routes() -> Router<SecretsState> {
     Router::new()
         .route("/v1/secrets", get(list))
         .route("/v1/secrets/{account}", put(store).delete(remove))
+        .route("/v1/secret-store", get(store_info))
+}
+
+/// `GET /v1/secret-store`: the store kind and the vault state, without touching the OS store.
+async fn store_info(State(s): State<SecretsState>) -> Json<SecretStoreInfo> {
+    Json(SecretStoreInfo {
+        store: s.store.kind().to_string(),
+        vault: s.store.vault_status().map(|v| VaultInfo {
+            loaded: v.loaded,
+            exists: v.exists,
+            version: v.version,
+            items: v.items,
+            migrated: v.migrated,
+            legacy_left: v.legacy_left,
+            error: v.error,
+        }),
+    })
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {

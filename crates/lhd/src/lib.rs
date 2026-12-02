@@ -577,7 +577,7 @@ impl Daemon {
                 api::composer_routes().with_state(self.threads.clone()),
             )
             .add(
-                &[f::SECRETS],
+                &[f::SECRETS, f::SECRET_VAULT],
                 secrets_api::routes()
                     .with_state(secrets_api::SecretsState::new(self.telegram.clone())),
             );

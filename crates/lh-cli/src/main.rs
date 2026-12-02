@@ -11,6 +11,7 @@ mod clarify;
 mod doctor;
 mod eval;
 mod goals;
+mod index;
 mod lang;
 mod localtime;
 mod mcp;
@@ -220,6 +221,26 @@ enum Command {
         #[command(subcommand)]
         command: project::ProjectCommand,
     },
+    /// Document index: status, add, rm, rebuild (project folders are indexed
+    /// automatically).
+    Index {
+        #[command(subcommand)]
+        command: index::IndexCommand,
+    },
+    /// Search indexed documents: hits with locators (`Бюджет.xlsx, Лист1!B12`).
+    Search {
+        query: String,
+        /// Only this project (name or id).
+        #[arg(long)]
+        project: Option<String>,
+        /// spreadsheet, document, presentation, pdf or text.
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Create a project from a template: `lh new --template documents "Отчёт Q4"`.
     New {
         name: String,
@@ -384,8 +405,8 @@ enum ServiceCommand {
         /// The `lhd` binary to copy (default: the `lhd` next to `lh`).
         #[arg(long)]
         lhd: Option<PathBuf>,
-        /// macOS: accept an ad-hoc signed or unsigned `lhd` (each such build costs one Keychain
-        /// approval per item).
+        /// macOS: accept an ad-hoc signed or unsigned `lhd` as it is. Without it such a build is
+        /// signed with the "Little Helper Dev" identity (refused when it does not exist).
         #[arg(long)]
         allow_unsigned: bool,
     },
@@ -394,7 +415,8 @@ enum ServiceCommand {
         /// The `lhd` binary to copy (default: the `lhd` next to `lh`).
         #[arg(long)]
         lhd: Option<PathBuf>,
-        /// macOS: accept an ad-hoc signed or unsigned `lhd`.
+        /// macOS: accept an ad-hoc signed or unsigned `lhd` as it is. Without it such a build is
+        /// signed with the "Little Helper Dev" identity (refused when it does not exist).
         #[arg(long)]
         allow_unsigned: bool,
     },
@@ -891,6 +913,14 @@ async fn main() -> ExitCode {
             json,
         } => project::new(&cli.daemon, name, template, location, vars, yes, json).await,
         Command::Template { command } => project::template(&cli.daemon, command).await,
+        Command::Index { command } => index::run(&cli.daemon, command).await,
+        Command::Search {
+            query,
+            project,
+            kind,
+            limit,
+            json,
+        } => index::search(&cli.daemon, query, project, kind, limit, json).await,
         Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
@@ -971,7 +1001,13 @@ async fn service_command(daemon: &str, command: ServiceCommand) -> ExitCode {
         ServiceCommand::Install {
             lhd,
             allow_unsigned,
-        } => match service::install(&ctx, lhd.as_deref(), &exe, allow_unsigned) {
+        } => match service::install_signed(
+            &ctx,
+            lhd.as_deref(),
+            &exe,
+            allow_unsigned,
+            service::system_signer(ctx.os(), allow_unsigned).as_ref(),
+        ) {
             Ok((def, pinned)) => {
                 print!("{}", service::pinned_text(&pinned, ctx.os()));
                 println!("service installed: {}", def.display());
@@ -982,7 +1018,13 @@ async fn service_command(daemon: &str, command: ServiceCommand) -> ExitCode {
         ServiceCommand::Update {
             lhd,
             allow_unsigned,
-        } => match service::update(&ctx, lhd.as_deref(), &exe, allow_unsigned) {
+        } => match service::update_signed(
+            &ctx,
+            lhd.as_deref(),
+            &exe,
+            allow_unsigned,
+            service::system_signer(ctx.os(), allow_unsigned).as_ref(),
+        ) {
             Ok(pinned) => {
                 print!("{}", service::pinned_text(&pinned, ctx.os()));
                 if !pinned.changed {

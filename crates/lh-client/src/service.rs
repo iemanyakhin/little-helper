@@ -93,13 +93,16 @@ pub struct Pinned {
     pub new: BinaryInfo,
     /// Whether the pinned file changed (false: it already was this build).
     pub changed: bool,
+    /// The source was ad-hoc signed or unsigned and the copy was signed with the dev identity
+    /// (the source itself is not modified).
+    pub signed: bool,
 }
 
 impl Pinned {
     /// On macOS a changed binary has a new cdhash: the next Keychain read of each item asks once.
     pub fn keychain_warning(&self, os: Os) -> Option<String> {
         (self.changed && os == Os::Macos).then(|| {
-            "note: macOS will ask once per Keychain item (telegram, provider keys) for the new lhd build; answer \"Always Allow\". Builds you make later do not change what the service runs until `lh service update`.".to_string()
+            "note: macOS will ask once (a Keychain dialog) for the new lhd build to read the Little Helper secret vault (on the first start after an upgrade also once per old per-secret item, which is then migrated into the vault); answer \"Always Allow\". Builds you make later do not change what the service runs until `lh service update`.".to_string()
         })
     }
 }
@@ -149,10 +152,26 @@ pub fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Signs a copy of an ad-hoc/unsigned `lhd` in place (macOS: the dev identity, see
+/// `lh_platform::signing::DevSigner`). Fails when it cannot (e.g. no identity).
+pub type Signer<'a> = &'a dyn Fn(&Path) -> anyhow::Result<()>;
+
 /// Copy `source` to the pinned location (checked first, see [`check_source`]). The copy goes to a
 /// temporary file and is renamed over the old one, so a running daemon keeps its (old) file.
 /// Nothing is written when the check fails or the pinned file already has the same bytes.
 pub fn pin(ctx: &Ctx, source: &Path, allow_unsigned: bool) -> anyhow::Result<Pinned> {
+    pin_with(ctx, source, allow_unsigned, None)
+}
+
+/// [`pin`], but a source that [`check_source`] refuses is signed with `signer` instead (on a
+/// temporary copy, so the build output stays as it is). Refused as before when there is no
+/// signer or signing fails; then nothing is written.
+pub fn pin_with(
+    ctx: &Ctx,
+    source: &Path,
+    allow_unsigned: bool,
+    signer: Option<Signer<'_>>,
+) -> anyhow::Result<Pinned> {
     let path = ctx.pinned_lhd();
     let os = ctx.os();
     let new = (ctx.probe)(os, source);
@@ -168,9 +187,15 @@ pub fn pin(ctx: &Ctx, source: &Path, allow_unsigned: bool) -> anyhow::Result<Pin
             old,
             new,
             changed: false,
+            signed: false,
         });
     }
-    check_source(os, source, &new, allow_unsigned)?;
+    if let Err(refused) = check_source(os, source, &new, allow_unsigned) {
+        return match signer {
+            Some(sign) => pin_signed(ctx, source, path, old, sign, refused),
+            None => Err(refused),
+        };
+    }
     if path.exists() && same_contents(source, &path).unwrap_or(false) {
         return Ok(Pinned {
             path,
@@ -178,6 +203,7 @@ pub fn pin(ctx: &Ctx, source: &Path, allow_unsigned: bool) -> anyhow::Result<Pin
             old,
             new,
             changed: false,
+            signed: false,
         });
     }
     let dir = path.parent().context("pinned lhd has no directory")?;
@@ -197,6 +223,61 @@ pub fn pin(ctx: &Ctx, source: &Path, allow_unsigned: bool) -> anyhow::Result<Pin
         old,
         new,
         changed: true,
+        signed: false,
+    })
+}
+
+/// Copy `source` to a temporary file next to the pinned path, sign it and rename it over the
+/// pinned copy, unless the signed copy has the code hash of the pinned one (then nothing changes).
+fn pin_signed(
+    ctx: &Ctx,
+    source: &Path,
+    path: PathBuf,
+    old: Option<BinaryInfo>,
+    sign: Signer<'_>,
+    refused: anyhow::Error,
+) -> anyhow::Result<Pinned> {
+    let os = ctx.os();
+    let dir = path.parent().context("pinned lhd has no directory")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let tmp = dir.join(".lhd.new");
+    let cleanup = |e: anyhow::Error| {
+        let _ = std::fs::remove_file(&tmp);
+        e
+    };
+    std::fs::copy(source, &tmp)
+        .with_context(|| format!("cannot copy {} to {}", source.display(), tmp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| cleanup(e.into()))?;
+    }
+    if let Err(e) = sign(&tmp) {
+        return Err(cleanup(anyhow::anyhow!(
+            "{refused:#}\nsigning a copy with the dev identity failed: {e:#}"
+        )));
+    }
+    let new = (ctx.probe)(os, &tmp);
+    check_source(os, &tmp, &new, false).map_err(cleanup)?;
+    let same = old
+        .as_ref()
+        .and_then(|o| o.code_hash.as_ref())
+        .is_some_and(|h| new.code_hash.as_ref() == Some(h));
+    if same {
+        let _ = std::fs::remove_file(&tmp);
+    } else {
+        std::fs::rename(&tmp, &path)
+            .with_context(|| format!("cannot write {}", path.display()))
+            .map_err(cleanup)?;
+    }
+    Ok(Pinned {
+        path,
+        source: source.to_path_buf(),
+        old,
+        new,
+        changed: !same,
+        signed: true,
     })
 }
 
@@ -214,7 +295,17 @@ fn config(ctx: &Ctx, lhd: &Path) -> ServiceConfig {
 /// service. Returns the definition path and the pin result. Nothing is written when the source
 /// is refused.
 pub fn install(ctx: &Ctx, lhd: &Path, allow_unsigned: bool) -> anyhow::Result<(PathBuf, Pinned)> {
-    let pinned = pin(ctx, lhd, allow_unsigned)?;
+    install_with(ctx, lhd, allow_unsigned, None)
+}
+
+/// [`install`] that signs an ad-hoc/unsigned source with `signer` ([`pin_with`]).
+pub fn install_with(
+    ctx: &Ctx,
+    lhd: &Path,
+    allow_unsigned: bool,
+    signer: Option<Signer<'_>>,
+) -> anyhow::Result<(PathBuf, Pinned)> {
+    let pinned = pin_with(ctx, lhd, allow_unsigned, signer)?;
     let def = autostart::install(&ctx.dir, ctx.manager.as_ref(), &config(ctx, &pinned.path))?;
     Ok((def, pinned))
 }
@@ -223,11 +314,21 @@ pub fn install(ctx: &Ctx, lhd: &Path, allow_unsigned: bool) -> anyhow::Result<(P
 /// The service must be installed. A definition that still runs another path is rewritten to
 /// the pinned copy.
 pub fn update(ctx: &Ctx, lhd: &Path, allow_unsigned: bool) -> anyhow::Result<Pinned> {
+    update_with(ctx, lhd, allow_unsigned, None)
+}
+
+/// [`update`] that signs an ad-hoc/unsigned source with `signer` ([`pin_with`]).
+pub fn update_with(
+    ctx: &Ctx,
+    lhd: &Path,
+    allow_unsigned: bool,
+    signer: Option<Signer<'_>>,
+) -> anyhow::Result<Pinned> {
     let s = autostart::status(&ctx.dir, ctx.manager.as_ref())?;
     if !s.installed {
         bail!("service is not installed. Install it with: lh service install");
     }
-    let pinned = pin(ctx, lhd, allow_unsigned)?;
+    let pinned = pin_with(ctx, lhd, allow_unsigned, signer)?;
     if s.program.as_deref() != Some(pinned.path.as_path()) {
         autostart::install(&ctx.dir, ctx.manager.as_ref(), &config(ctx, &pinned.path))?;
     } else if pinned.changed {

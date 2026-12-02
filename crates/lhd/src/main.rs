@@ -44,14 +44,56 @@ async fn main() {
     }
 }
 
-/// The production model client: presets + `providers.yaml`, OS secret store, ChatGPT sign-in.
-fn models(paths: &lh_platform::paths::Paths) -> anyhow::Result<lh_models::Client> {
+type Store = Arc<dyn lh_platform::secrets::SecretStore>;
+
+/// The production model client: presets + `providers.yaml`, the daemon's secret store, ChatGPT
+/// sign-in.
+fn models(paths: &lh_platform::paths::Paths, store: Store) -> anyhow::Result<lh_models::Client> {
     use lh_models::auth::chatgpt::{self, ChatgptAuth, Config};
     let registry = lh_models::Registry::load(&paths.config)?;
-    let store: Arc<dyn lh_platform::secrets::SecretStore> =
-        Arc::from(lh_platform::secrets::default_store()?);
     let auth = Arc::new(ChatgptAuth::new(Config::from_env(paths), store.clone()));
     Ok(lh_models::Client::new(registry, store).with_token_source(chatgpt::NAME, auth))
+}
+
+/// Accounts that older versions stored as separate items and the daemon knows at start: the
+/// Telegram token, every `keychain:` provider key and the ChatGPT token records. They are
+/// migrated into the vault at start (others on first use).
+fn legacy_accounts(paths: &lh_platform::paths::Paths) -> Vec<String> {
+    let mut out = vec![lhd::telegram::ACCOUNT.to_string()];
+    if let Ok(r) = lh_models::Registry::load(&paths.config) {
+        out.extend(r.iter().filter_map(|p| match &p.key {
+            lh_models::KeySource::Keychain(a) => Some(a.clone()),
+            _ => None,
+        }));
+    }
+    if let Ok(a) = lh_models::auth::chatgpt::store::Accounts::load(&paths.config) {
+        out.extend(
+            a.chatgpt
+                .iter()
+                .map(|c| lh_models::auth::chatgpt::store::secret_account(&c.client_id)),
+        );
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Read the secret vault once (and migrate old per-secret items) in the background: on macOS
+/// this is where a new build's single Keychain approval is asked for.
+fn load_secrets(store: Store, accounts: Vec<String>) {
+    tokio::task::spawn_blocking(move || match store.load(&accounts) {
+        Ok(()) => {
+            if let Some(v) = store.vault_status() {
+                tracing::info!(
+                    items = v.items,
+                    migrated = ?v.migrated,
+                    legacy_left = ?v.legacy_left,
+                    "secret vault loaded"
+                );
+            }
+        }
+        Err(e) => tracing::warn!("cannot load the secret vault: {e}"),
+    });
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
@@ -68,25 +110,24 @@ async fn run(args: Args) -> anyhow::Result<()> {
     if removed > 0 {
         tracing::info!(folders = removed, "removed file backups older than 7 days");
     }
+    // One store for the whole daemon: the vault item is read once and shared.
+    let secrets: Store = Arc::from(lh_platform::secrets::default_store()?);
+    load_secrets(secrets.clone(), legacy_accounts(&paths));
     let daemon = lhd::Daemon::open(
         lhd::Options::new(
             paths.data.clone(),
             paths.config.clone(),
-            Arc::new(models(&paths)?),
+            Arc::new(models(&paths, secrets.clone())?),
         )
         .with_cache(paths.cache.clone())
         .with_tools(lhd::tools::Registry::standard(tool_env.clone()))
         .with_fs_env(tool_env)
         .with_scheduler()
         .with_telegram()
-        .with_telegram_config(lhd::telegram::Config::system(Arc::from(
-            lh_platform::secrets::default_store()?,
-        )))
+        .with_telegram_config(lhd::telegram::Config::system(secrets.clone()))
         // EventKit is touched only by `lh calendar connect eventkit` and by reads of a
         // connected account (add-calendar-read design §4).
-        .with_calendar(lhd::calendar::Backends::system(Arc::from(
-            lh_platform::secrets::default_store()?,
-        ))),
+        .with_calendar(lhd::calendar::Backends::system(secrets)),
     )?;
     // Install signal handlers before the port opens, so a SIGTERM that arrives right after
     // the service becomes reachable is handled instead of killing the process.

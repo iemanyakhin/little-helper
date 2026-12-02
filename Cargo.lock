@@ -3375,10 +3375,12 @@ dependencies = [
  "objc2",
  "objc2-event-kit",
  "objc2-foundation",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

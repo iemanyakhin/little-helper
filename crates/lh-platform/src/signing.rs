@@ -159,9 +159,198 @@ pub fn describe(os: Os, path: &Path) -> BinaryInfo {
     }
 }
 
+/// Name of the local code-signing identity made by `scripts/dev-cert.sh`.
+pub const DEV_IDENTITY: &str = "Little Helper Dev";
+
+/// Environment override of [`DEV_IDENTITY`] (same variable as `scripts/dev-sign.sh`).
+pub const DEV_IDENTITY_ENV: &str = "LH_DEV_IDENTITY";
+
+/// Entitlements of `lhd` (calendar access under the hardened runtime), the same file
+/// `scripts/dev-sign.sh` uses.
+pub const LHD_ENTITLEMENTS: &str = include_str!("../../../scripts/entitlements/lhd.plist");
+
+/// SHA-1 of the identity `name` in `security find-identity -p codesigning` output, e.g.
+/// `  1) 0123…ABCD "Little Helper Dev" (CSSMERR_TP_NOT_TRUSTED)` (like `dev-sign.sh`: not only
+/// "valid" identities, a self-signed one is not trusted by the system policy).
+pub fn parse_find_identity(output: &str, name: &str) -> Option<String> {
+    let quoted = format!("\"{name}\"");
+    output.lines().find_map(|l| {
+        if !l.contains(&quoted) {
+            return None;
+        }
+        let hash = l.split_whitespace().nth(1)?;
+        (hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit())).then(|| hash.to_string())
+    })
+}
+
+/// Signs a binary like `scripts/dev-sign.sh` (spec: service-autostart "Sign ad-hoc builds on
+/// update"): the "Little Helper Dev" identity, a fixed identifier, the hardened runtime and the
+/// binary's entitlements. Programs are explicit so tests use fakes.
+#[derive(Debug, Clone)]
+pub struct DevSigner {
+    pub security: std::path::PathBuf,
+    pub codesign: std::path::PathBuf,
+    pub identity: String,
+}
+
+impl DevSigner {
+    /// `/usr/bin/security`, `/usr/bin/codesign`, identity from `LH_DEV_IDENTITY` or the default.
+    pub fn system() -> DevSigner {
+        DevSigner {
+            security: "/usr/bin/security".into(),
+            codesign: "/usr/bin/codesign".into(),
+            identity: std::env::var(DEV_IDENTITY_ENV)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| DEV_IDENTITY.to_string()),
+        }
+    }
+
+    /// The SHA-1 of the identity, `None` when it does not exist. Lists certificates only (no
+    /// private key access, no dialog).
+    pub fn find_identity(&self) -> Result<Option<String>, String> {
+        let out = std::process::Command::new(&self.security)
+            .args(["find-identity", "-p", "codesigning"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run {}: {e}", self.security.display()))?;
+        Ok(parse_find_identity(
+            &String::from_utf8_lossy(&out.stdout),
+            &self.identity,
+        ))
+    }
+
+    /// Sign `binary` in place as `identifier` with `entitlements` (plist text). Fails with a hint
+    /// to `scripts/dev-cert.sh` when the identity does not exist.
+    pub fn sign(
+        &self,
+        binary: &Path,
+        identifier: &str,
+        entitlements: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(hash) = self.find_identity()? else {
+            return Err(format!(
+                "code-signing identity \"{}\" not found (create it once with `scripts/dev-cert.sh`)",
+                self.identity
+            ));
+        };
+        let ent = match entitlements {
+            Some(text) => {
+                let mut f = tempfile::Builder::new()
+                    .prefix("lh-entitlements")
+                    .suffix(".plist")
+                    .tempfile()
+                    .map_err(|e| format!("cannot write entitlements: {e}"))?;
+                std::io::Write::write_all(&mut f, text.as_bytes())
+                    .map_err(|e| format!("cannot write entitlements: {e}"))?;
+                Some(f)
+            }
+            None => None,
+        };
+        let mut cmd = std::process::Command::new(&self.codesign);
+        cmd.args(["--force", "--sign", &hash, "--identifier", identifier])
+            .args(["--options", "runtime"]);
+        if let Some(f) = &ent {
+            cmd.arg("--entitlements").arg(f.path());
+        }
+        let out = cmd
+            .arg(binary)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run {}: {e}", self.codesign.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "codesign failed for {}: {}",
+                binary.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_find_identity_output() {
+        let out = "\nPolicy: Code Signing\n  Matching identities\n  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Little Helper Dev\" (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found\n";
+        assert_eq!(
+            parse_find_identity(out, DEV_IDENTITY).as_deref(),
+            Some("0123456789ABCDEF0123456789ABCDEF01234567")
+        );
+        assert_eq!(parse_find_identity(out, "Other"), None);
+        assert_eq!(
+            parse_find_identity("     0 identities found\n", DEV_IDENTITY),
+            None
+        );
+        assert!(LHD_ENTITLEMENTS.contains("personal-information.calendars"));
+    }
+
+    /// Fake `security` / `codesign` scripts: the signer passes the identity hash, identifier,
+    /// runtime option and entitlements file to codesign.
+    #[cfg(unix)]
+    #[test]
+    fn dev_signer_runs_codesign_with_fakes() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let script = |name: &str, body: &str| {
+            let p = t.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let log = t.path().join("codesign.log");
+        let security = script(
+            "security",
+            "echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Little Helper Dev\" (CSSMERR_TP_NOT_TRUSTED)'",
+        );
+        let codesign = script(
+            "codesign",
+            &format!(
+                "for a in \"$@\"; do case \"$a\" in *.plist) cat \"$a\" >> {log};; esac; done\necho \"$@\" >> {log}",
+                log = log.display()
+            ),
+        );
+        let bin = t.path().join("lhd");
+        std::fs::write(&bin, "x").unwrap();
+        let s = DevSigner {
+            security,
+            codesign,
+            identity: DEV_IDENTITY.into(),
+        };
+        s.sign(&bin, "dev.littlehelper.lhd", Some(LHD_ENTITLEMENTS))
+            .unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("personal-information.calendars"), "{text}");
+        assert!(
+            text.contains("--force --sign 0123456789ABCDEF0123456789ABCDEF01234567 --identifier dev.littlehelper.lhd --options runtime --entitlements"),
+            "{text}"
+        );
+        assert!(
+            text.trim_end().ends_with(&bin.display().to_string()),
+            "{text}"
+        );
+        // Missing identity: a hint to dev-cert.sh, codesign not run.
+        let none = DevSigner {
+            security: script("security2", "echo '     0 identities found'"),
+            ..s.clone()
+        };
+        std::fs::remove_file(&log).unwrap();
+        let e = none.sign(&bin, "dev.littlehelper.lhd", None).unwrap_err();
+        assert!(e.contains("scripts/dev-cert.sh"), "{e}");
+        assert!(!log.exists());
+        // A failing codesign is reported.
+        let failing = DevSigner {
+            codesign: script("codesign2", "echo 'no key' >&2; exit 1"),
+            ..s
+        };
+        let e = failing
+            .sign(&bin, "dev.littlehelper.lhd", None)
+            .unwrap_err();
+        assert!(e.contains("no key"), "{e}");
+    }
 
     /// Real output for a `cargo build` binary on Apple Silicon.
     const ADHOC: &str = "Executable=/x/target/debug/lhd

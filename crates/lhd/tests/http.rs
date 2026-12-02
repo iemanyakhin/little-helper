@@ -43,6 +43,7 @@ async fn health_lists_features() {
         (f::WORKSPACES, "/v1/workspaces"),
         (f::COMPOSER, "/v1/composer/commands"),
         (f::SECRETS, "/v1/secrets"),
+        (f::SECRET_VAULT, "/v1/secret-store"),
     ];
     for f in f::FEATURES.iter().filter(|x| **x != f::TELEGRAM_CHAT) {
         assert!(probes.iter().any(|(p, _)| p == f), "no probe for {f}");
