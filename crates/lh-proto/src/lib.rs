@@ -14,6 +14,7 @@ pub mod lists;
 pub mod mcp;
 pub mod reminders;
 pub mod review;
+pub mod routing;
 pub mod secrets;
 pub mod skills;
 pub mod sse;

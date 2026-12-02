@@ -48,6 +48,32 @@ pub trait ModelClient: Send + Sync {
         let _ = model;
         false
     }
+
+    /// What routing needs to know about a model address (change add-model-routing). Test
+    /// fakes know every model, have every key and are local only when `is_local` says so.
+    fn facts(&self, model: &str) -> ModelFacts {
+        ModelFacts {
+            provider: model.split('/').next().unwrap_or("").to_string(),
+            known: true,
+            local: self.is_local(model),
+            available: true,
+            subscription: None,
+        }
+    }
+}
+
+/// A model address as routing sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModelFacts {
+    pub provider: String,
+    /// The provider is configured.
+    pub known: bool,
+    /// Runs on this machine.
+    pub local: bool,
+    /// Its key is present or its account signed in.
+    pub available: bool,
+    /// `kimi-code` (a Kimi Code subscription key) or `chatgpt` (a ChatGPT plan via sign-in).
+    pub subscription: Option<String>,
 }
 
 impl ModelClient for lh_models::Client {
@@ -65,6 +91,33 @@ impl ModelClient for lh_models::Client {
 
     fn is_local(&self, model: &str) -> bool {
         self.registry().resolve(model).is_ok_and(|(p, _)| p.local)
+    }
+
+    fn facts(&self, model: &str) -> ModelFacts {
+        let provider = model.split('/').next().unwrap_or("").to_string();
+        let Ok((p, _)) = self.registry().resolve(model) else {
+            return ModelFacts {
+                provider,
+                ..ModelFacts::default()
+            };
+        };
+        let subscription = if p.siwc {
+            Some("chatgpt".to_string())
+        } else if p.base_url.contains("api.kimi.com/coding") {
+            Some("kimi-code".to_string())
+        } else {
+            None
+        };
+        ModelFacts {
+            provider,
+            known: true,
+            local: p.local,
+            available: matches!(
+                self.key_status(p),
+                lh_models::KeyStatus::Ok | lh_models::KeyStatus::NotNeeded
+            ),
+            subscription,
+        }
     }
 }
 
@@ -177,6 +230,8 @@ pub struct Threads {
     sources: OnceLock<composer::Sources>,
     /// Skills listed in the system prompt (change add-skills-registry).
     skills: OnceLock<Arc<crate::skills::Skills>>,
+    /// Model routing (change add-model-routing).
+    router: OnceLock<Arc<crate::routing::Router>>,
 }
 
 impl Threads {
@@ -200,12 +255,76 @@ impl Threads {
             runners: Mutex::new(HashMap::new()),
             sources: OnceLock::new(),
             skills: OnceLock::new(),
+            router: OnceLock::new(),
         })
     }
 
     /// Set the composer context sources (once; later calls are ignored).
     pub fn set_sources(&self, s: composer::Sources) {
         let _ = self.sources.set(s);
+    }
+
+    /// Set the model router (once; later calls are ignored).
+    pub fn set_router(&self, r: Arc<crate::routing::Router>) {
+        let _ = self.router.set(r);
+    }
+
+    pub fn router(&self) -> Option<&Arc<crate::routing::Router>> {
+        self.router.get()
+    }
+
+    /// The model of a new turn (change add-model-routing): the message's or thread's model,
+    /// else the project's `policy.default_model`, else `default_model`, else `auto` when a
+    /// routing policy exists. `auto` and `class:<c>` are resolved now, so the journal names the
+    /// model that answers.
+    async fn turn_model(&self, thread_id: &str, explicit: Option<String>) -> Result<String> {
+        let no_model = || {
+            ThreadsError::InvalidRequest(lh_core::tr!(
+                self.settings.lang(),
+                "error.chat_no_model",
+                path = self.settings.path().display()
+            ))
+        };
+        let Some(router) = self.router.get() else {
+            return explicit
+                .or_else(|| self.settings.default_model())
+                .ok_or_else(no_model);
+        };
+        let tid = thread_id.to_string();
+        let workspace = self
+            .store
+            .call(move |db| db.thread_workspace(&tid))
+            .await
+            .ok()
+            .flatten()
+            .map(|w| w.id);
+        let requested = match explicit {
+            Some(m) => m,
+            None => match router.project_default(workspace.as_deref()).await {
+                Some(m) => m,
+                None => match self.settings.default_model() {
+                    Some(m) => m,
+                    None if router.policy().1 => "auto".into(),
+                    None => return Err(no_model()),
+                },
+            },
+        };
+        if requested != "auto" && !requested.starts_with("class:") {
+            return Ok(requested);
+        }
+        let d = router
+            .decide(
+                &requested,
+                &crate::routing::RouteCtx {
+                    origin: crate::routing::Origin::Interactive,
+                    task: "chat".into(),
+                    workspace,
+                },
+            )
+            .await;
+        d.model.ok_or_else(|| {
+            ThreadsError::InvalidRequest(d.notice.unwrap_or_else(|| "no model may be used".into()))
+        })
     }
 
     /// Set the skills library (once; later calls are ignored).
@@ -392,20 +511,11 @@ impl Threads {
             ));
         }
         let thread = self.get(thread_id).await?;
-        let model = match model
+        let explicit = model
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty())
-            .or(thread.model)
-        {
-            Some(m) => m,
-            None => self.settings.default_model().ok_or_else(|| {
-                ThreadsError::InvalidRequest(lh_core::tr!(
-                    self.settings.lang(),
-                    "error.chat_no_model",
-                    path = self.settings.path().display()
-                ))
-            })?,
-        };
+            .or(thread.model);
+        let model = self.turn_model(thread_id, explicit).await?;
         let tool_hint = tool_hint
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
@@ -780,6 +890,9 @@ impl Turn<'_> {
             .store
             .call(move |db| db.finish_turn(&turn_id, status))
             .await?;
+        if let Some(r) = self.threads.router.get() {
+            r.spend_changed();
+        }
         // Memory extraction runs in the background and never affects the turn (spec:
         // memory-review); it is not started when no extraction model applies.
         if finished && memory::extraction_model(self.threads).is_some() {
@@ -982,7 +1095,14 @@ impl Turn<'_> {
             ),
             ..ChatRequest::default()
         };
-        let mut stream = self.threads.models.stream(req);
+        // turns are interactive: the user is in the conversation (spec: model-routing)
+        let route = crate::routing::RouteCtx {
+            origin: crate::routing::Origin::Interactive,
+            task: "chat".into(),
+            workspace: self.workspace.as_ref().map(|w| w.id.clone()),
+        };
+        let mut stream =
+            crate::routing::ROUTE.sync_scope(route, || self.threads.models.stream(req));
         let deadline = tokio::time::sleep(self.remaining(limits));
         tokio::pin!(deadline);
         let mut step = Step {

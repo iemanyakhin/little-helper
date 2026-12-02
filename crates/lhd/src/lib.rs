@@ -34,6 +34,8 @@ pub mod reminders;
 pub mod reminders_api;
 pub mod review;
 pub mod review_api;
+pub mod routing;
+pub mod routing_api;
 pub mod scheduler;
 pub mod secrets_api;
 pub mod settings;
@@ -174,6 +176,7 @@ pub struct Daemon {
     files: Arc<files::Files>,
     skills: Arc<skills::Skills>,
     mcp: Arc<mcp_client::McpClients>,
+    router: Arc<routing::Router>,
 }
 
 impl Daemon {
@@ -196,6 +199,17 @@ impl Daemon {
             );
         }
         let settings = settings::Settings::load(&o.config_dir);
+        // every model call of the daemon is routed (change add-model-routing)
+        let router = Arc::new(routing::Router::new(
+            o.config_dir.clone(),
+            settings.clone(),
+            o.models.clone(),
+        ));
+        let mut o = o;
+        o.models = Arc::new(routing::Routed {
+            inner: o.models.clone(),
+            router: router.clone(),
+        });
         // The memory store is opened once, by this process only (spec: memory-graph-store).
         let engine = settings.current().memory.engine;
         let graph = memory::open_graph(&o.data_dir, engine)?;
@@ -320,6 +334,7 @@ impl Daemon {
             o.clock.clone(),
             workspaces.clone(),
         ));
+        router.set_workspaces(&workspaces);
         let mcp = mcp_client::McpClients::new(
             o.config_dir.clone(),
             lh_platform::paths::home(),
@@ -444,6 +459,8 @@ impl Daemon {
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
         telegram.set_threads(&threads);
         threads.set_skills(skills.clone());
+        threads.set_router(router.clone());
+        router.set_threads(&threads);
         threads.set_sources(composer::Sources {
             tasks: tasks.clone(),
             calendar: calendar.clone(),
@@ -477,6 +494,7 @@ impl Daemon {
             }
         }
         Ok(Daemon {
+            router,
             mcp,
             skills,
             files,
@@ -635,6 +653,10 @@ impl Daemon {
             .add(
                 &[f::MCP_CLIENT],
                 mcp_client_api::routes().with_state(self.mcp.clone()),
+            )
+            .add(
+                &[f::ROUTING],
+                routing_api::routes().with_state(self.router.clone()),
             )
             .add(
                 &[f::COMPOSER],

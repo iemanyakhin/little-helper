@@ -21,6 +21,7 @@ mod models;
 mod project;
 mod remind;
 mod review;
+mod route;
 mod secrets;
 mod service;
 mod settings;
@@ -223,6 +224,11 @@ enum Command {
     Project {
         #[command(subcommand)]
         command: project::ProjectCommand,
+    },
+    /// Model routing: which model a task would use and why, budgets and spending.
+    Route {
+        #[command(subcommand)]
+        command: route::RouteCommand,
     },
     /// Skills (SKILL.md folders, the format of Claude Code, Codex and Hermes): list, add
     /// (import from a folder, claude, codex or git), rm, show.
@@ -958,6 +964,7 @@ async fn main() -> ExitCode {
         Command::Template { command } => project::template(&cli.daemon, command).await,
         Command::Index { command } => index::run(&cli.daemon, command).await,
         Command::Skills { command } => skills::run(&cli.daemon, command).await,
+        Command::Route { command } => route::run(&cli.daemon, command).await,
         Command::Search {
             query,
             project,

@@ -25,6 +25,7 @@ pub const FEATURES: &[&str] = &[
     FILES,
     SKILLS,
     MCP_CLIENT,
+    ROUTING,
     COMPOSER,
     SECRETS,
     SECRET_VAULT,
@@ -50,6 +51,8 @@ pub const FILES: &str = "files";
 pub const SKILLS: &str = "skills";
 /// MCP servers the agent uses (`/v1/mcp/servers`; change add-mcp-client).
 pub const MCP_CLIENT: &str = "mcp_client";
+/// Model routing and budgets (`/v1/routing`, `/v1/route/explain`; change add-model-routing).
+pub const ROUTING: &str = "routing";
 pub const COMPOSER: &str = "composer";
 pub const SECRETS: &str = "secrets";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
