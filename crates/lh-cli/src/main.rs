@@ -10,6 +10,7 @@ mod chatgpt;
 mod clarify;
 mod doctor;
 mod eval;
+mod localtime;
 mod mcp;
 mod memory;
 mod models;

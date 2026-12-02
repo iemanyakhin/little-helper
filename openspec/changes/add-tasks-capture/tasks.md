@@ -41,3 +41,7 @@
   8. `lh inbox rm <id>` for the test items; the attachment directory disappears.
 
   Result 2026-12-02 (MacBook Pro, signed dev build, chatgpt/gpt-6-luna): steps 1–8 pass. 2: «до пятницы» → пт, 4 дек 2026 with the module-off hint. 3: `lh capture` 0.01 s end to end. 4: stdin and `--file` work, the file is in `modules/productivity/inbox/<id>/`. 5: `inbox_changed` `created` arrives. 6: «добавь в задачи: позвонить Олегу…» — the model chose `task_add` (next action, due today 14:00) rather than `inbox_add`; «запиши во входящие: …» used `inbox_add`; both asked for approval. 7: with the module off the model had no task tools; items kept. 8: `lh inbox rm` removed items and the attachment directory. Findings: `lh inbox list` prints UTC times; approval texts are English.
+
+## 7. Live-check fixes (2026-12-02)
+
+- [x] 7.1 `lh inbox list`, `lh inbox show` (and `lh threads`) print times in the user's zone (`time.tz` from `GET /v1/settings`, else the system zone) instead of UTC; scenario "Times in the user's zone" (`crates/lh-cli/tests/capture.rs` `times_in_the_users_zone`, unit tests in `crates/lh-cli/src/localtime.rs`)
