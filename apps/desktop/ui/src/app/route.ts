@@ -6,6 +6,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/memory[/<factId>]'      Memory (the fact highlighted)
 //   '#/settings', '#/components'
 //   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
+//   '#/goals', '#/goals/<id>'                                  (add-goals: list, goal page)
 //   '#/activity', '#/models', '#/permissions', '#/mcp', '#/memdebug'   (Extended screens)
 export const SIMPLE_PAGES = ['today', 'inbox', 'actions'] as const
 export const EXTENDED_PAGES = ['activity', 'models', 'permissions', 'mcp', 'memdebug'] as const
@@ -15,6 +16,8 @@ export type Page =
   | 'memory'
   | 'settings'
   | 'components'
+  | 'goals'
+  | 'goal'
   | (typeof SIMPLE_PAGES)[number]
   | ExtendedPage
 
@@ -25,6 +28,7 @@ export interface Route {
   threadId?: string
   seq?: number
   factId?: string
+  goalId?: string
 }
 
 export function parseRoute(hash: string): Route {
@@ -42,6 +46,8 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case 'memory':
       return parts[1] ? { page: 'memory', factId: parts[1] } : { page: 'memory' }
+    case 'goals':
+      return parts[1] ? { page: 'goal', goalId: parts[1] } : { page: 'goals' }
     case 'chat': {
       if (!parts[1]) return { page: 'chat' }
       const seq = Number(parts[2])
@@ -61,6 +67,10 @@ export function href(r: Route): string {
       return r.threadId ? `#/chat/${e(r.threadId)}${r.seq ? `/${r.seq}` : ''}` : '#/chat'
     case 'memory':
       return r.factId ? `#/memory/${e(r.factId)}` : '#/memory'
+    case 'goals':
+      return '#/goals'
+    case 'goal':
+      return r.goalId ? `#/goals/${e(r.goalId)}` : '#/goals'
     default:
       return `#/${r.page}`
   }

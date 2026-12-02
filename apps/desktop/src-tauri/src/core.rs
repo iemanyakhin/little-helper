@@ -57,6 +57,8 @@ impl From<lh_client::Error> for CmdError {
 
 pub type Result<T> = std::result::Result<T, CmdError>;
 
+mod goals;
+
 /// `health` result: which screen the app shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DaemonStatus {

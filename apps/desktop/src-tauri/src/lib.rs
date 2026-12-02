@@ -3,6 +3,7 @@
 //! stays in Rust ([`core`]).
 
 pub mod core;
+mod goals_cmd;
 
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -567,6 +568,14 @@ pub fn run() {
             inbox_accept,
             inbox_reject,
             tasks_list,
+            goals_cmd::goals_list,
+            goals_cmd::goal_get,
+            goals_cmd::goal_create,
+            goals_cmd::goal_checkin,
+            goals_cmd::goal_analyze,
+            goals_cmd::goal_accept,
+            goals_cmd::goal_reject,
+            goals_cmd::goal_reflect,
             tasks_now,
             task_complete,
             calendar_today,

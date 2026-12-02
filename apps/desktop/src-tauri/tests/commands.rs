@@ -820,6 +820,70 @@ async fn extended_screen_commands() {
     );
 }
 
+/// Goals screens (desktop-goals): create, list with progress, check-in, reflection without a
+/// model summary; refused while the module is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn goal_commands() {
+    let e = Env::running().await;
+    let off = e
+        .core
+        .goal_create(&lh_proto::goals::NewGoal {
+            title: "Бег".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(off.code, "module_disabled");
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let g = e
+        .core
+        .goal_create(&lh_proto::goals::NewGoal {
+            title: "Пробежать полумарафон".into(),
+            framework: Some("woop".into()),
+            key_results: vec![lh_proto::goals::NewKeyResult {
+                title: "Длинная пробежка".into(),
+                target: Some(20.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let id = g.goal.id.clone();
+    let o = e
+        .core
+        .goal_checkin(
+            &id,
+            &lh_proto::goals::NewCheckIn {
+                value: Some(5.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.detail.progress.percent, Some(25));
+    let l = e.core.goals_list("active").await.unwrap();
+    assert_eq!(l.goals.len(), 1);
+    assert_eq!(l.goals[0].framework_title, "WOOP®");
+    let r = e
+        .core
+        .goal_reflect(
+            &id,
+            &lh_proto::goals::NewReflection {
+                answers: vec![lh_proto::goals::QuestionAnswer {
+                    question: "Что сделано?".into(),
+                    answer: "Две пробежки".into(),
+                }],
+                summarize: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.detail.reflections.len(), 1);
+    assert!(e.core.goal_get("../x").await.is_err());
+}
+
 /// Today screen's calendar and brief commands (read-only): nothing connected is reported as
 /// such (not as an empty day), no brief yet is `None`, and a built brief comes back.
 #[tokio::test(flavor = "multi_thread")]

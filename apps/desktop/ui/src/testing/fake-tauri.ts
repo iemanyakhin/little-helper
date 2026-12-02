@@ -41,6 +41,15 @@ export interface FakeOptions {
   /** Is the "Productivity and goals" module on at start (default off, as in the daemon). */
   productivity?: boolean
   /**
+   * Goals as `GET /v1/goals/{id}` returns them (missing fields filled in); check-ins recompute
+   * key result and goal percents linearly as the daemon does. `proposal` is what
+   * `goal_analyze` proposes.
+   */
+  goals?: Record<string, unknown>[]
+  proposal?: Record<string, unknown>
+  /** Part `goals` of the module (default on). */
+  goalsPart?: boolean
+  /**
    * `calendar_today`: absent means no account connected; `error` fails the read (a command
    * error with that code). Events are as `GET /v1/calendar/events` returns them; `uid`,
    * `calendar` and the other ids are filled in.
@@ -101,12 +110,102 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   const candidates: FakeHandle['candidates'] = new Map()
   const settings: FakeHandle['settings'] = {
     default_model: opts.defaultModel === undefined ? 'fake/echo' : opts.defaultModel,
-    values: { modules: { productivity: { enabled: opts.productivity ?? false, goals: true, weekly_review: true } } },
+    values: {
+      modules: { productivity: { enabled: opts.productivity ?? false, goals: opts.goalsPart ?? true, weekly_review: true } },
+    },
   }
   if (opts.uiMode) settings.values.ui = { mode: opts.uiMode }
   const inbox: FakeHandle['inbox'] = new Map()
   const suggestions: FakeHandle['suggestions'] = new Map()
   const tasks: FakeHandle['tasks'] = new Map()
+  // ---- goals (progress as the daemon computes it: linear, clamped, mean of key results) ----
+  type Rec = Record<string, unknown> & { [k: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
+  const goals = new Map<string, Rec>()
+  const recompute = (d: Rec) => {
+    const fr: number[] = []
+    for (const k of d.key_results as Rec[]) {
+      let f: number | undefined
+      if (k.kind === 'milestone') f = k.done ? 1 : 0
+      else if (typeof k.target === 'number') {
+        const st = k.start ?? 0
+        const cur = k.current ?? st
+        f = k.target === st ? (cur >= k.target ? 1 : 0) : Math.min(1, Math.max(0, (cur - st) / (k.target - st)))
+      }
+      k.fraction = f
+      k.percent = f === undefined ? undefined : Math.round(f * 100)
+      if (f !== undefined) fr.push(f)
+    }
+    const p = d.progress as Rec
+    p.percent = fr.length ? Math.round((fr.reduce((a, b) => a + b, 0) / fr.length) * 100) : p.percent
+    if (typeof p.expected_percent === 'number' && typeof p.percent === 'number')
+      p.schedule = p.percent < p.expected_percent - 5 ? 'behind' : 'on_track'
+    p.needs_next_action = !d.next_action
+    return d
+  }
+  const goalDetail = (x: Rec): Rec => {
+    const gid = (x.id as string) ?? (x.goal as Rec | undefined)?.id ?? id('goal-')
+    const goal: Rec = {
+      id: gid,
+      title: x.title ?? '',
+      level: 'year',
+      area: 'personal',
+      framework: 'project_planning',
+      status: 'active',
+      start_date: '2026-12-01',
+      project_ids: [],
+      if_then: [],
+      created_at: '2026-12-01T09:00:00Z',
+      updated_at: '2026-12-01T09:00:00Z',
+      ...((x.goal as Rec) ?? {}),
+    }
+    const d: Rec = {
+      framework_title: x.framework_title ?? 'Планирование проекта',
+      key_results: ((x.key_results as Rec[]) ?? []).map((k, i) => ({
+        id: `kr-${gid}-${i}`,
+        goal_id: gid,
+        kind: 'metric',
+        done: false,
+        history: [],
+        position: i,
+        ...k,
+      })),
+      next_action: x.next_action,
+      projects: [],
+      checkins: [],
+      analyses: (x.analyses as Rec[]) ?? [],
+      reflections: (x.reflections as Rec[]) ?? [],
+      reflection_questions: (x.reflection_questions as string[]) ?? ['Что сделано с прошлой рефлексии?', 'Что мешало?'],
+      goal,
+      progress: {
+        source: 'key_results',
+        schedule: 'no_target',
+        stalled: false,
+        last_movement: '2026-12-01',
+        days_without_movement: 0,
+        needs_next_action: !x.next_action,
+        actions_done: 0,
+        actions_total: 0,
+        review_rrule: 'FREQ=WEEKLY;BYDAY=FR',
+        next_reflection: '2026-12-04',
+        reflection_due: false,
+        ...((x.progress as Rec) ?? {}),
+      },
+    }
+    return recompute(d)
+  }
+  for (const x of opts.goals ?? []) {
+    const d = goalDetail(x as Rec)
+    goals.set(d.goal.id, d)
+  }
+  const goalOf = (gid: unknown) => {
+    const d = goals.get(String(gid))
+    if (!d) throw { code: 'not_found', message: `goal ${String(gid)} not found` }
+    return d
+  }
+  const goalsGate = () => {
+    const pr = (settings.values.modules as Rec).productivity as Rec
+    if (!pr.enabled || pr.goals === false) throw { code: 'module_disabled', message: 'goals are off' }
+  }
   for (const i of opts.inbox ?? [])
     inbox.set(i.id, {
       id: i.id,
@@ -828,6 +927,141 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         const c = { id: id('c'), text: String(a.text), kind: 'fact', entities: [], private: false, source: { type: 'thread', thread_id: a.threadId, seq: 0 }, created_at: now() }
         candidates.set(c.id, c)
         return c
+      }
+      case 'goals_list': {
+        const st = (a.status as string) ?? 'active'
+        const list = [...goals.values()].filter((d) => st === 'all' || d.goal.status === st)
+        return {
+          goals: list.map((d) => ({
+            goal: d.goal,
+            framework_title: d.framework_title,
+            progress: d.progress,
+            key_results: d.key_results,
+            next_action: d.next_action,
+          })),
+        }
+      }
+      case 'goal_get':
+        return goalOf(a.id)
+      case 'goal_create': {
+        goalsGate()
+        const ng = a.goal as Rec
+        const names: Record<string, string> = {
+          project_planning: 'Планирование проекта',
+          smart: 'SMART',
+          okr: 'OKR',
+          woop: 'WOOP®',
+          twelve_week: '12-недельный год',
+        }
+        const d = goalDetail({
+          title: ng.title,
+          goal: { title: ng.title, framework: ng.framework ?? 'project_planning' },
+          framework_title: names[(ng.framework as string) ?? 'project_planning'],
+          key_results: ((ng.key_results as Rec[]) ?? []).map((k) => ({ start: 0, current: 0, ...k })),
+        })
+        goals.set(d.goal.id, d)
+        return d
+      }
+      case 'goal_checkin': {
+        goalsGate()
+        const d = goalOf(a.id)
+        const c = a.checkin as Rec
+        const krs = d.key_results as Rec[]
+        const k = krs.find((x) => x.id === c.kr || x.title === c.kr) ?? (krs.length === 1 ? krs[0] : undefined)
+        if (!k) throw err('invalid_request', 'name the key result')
+        if (k.kind === 'metric') {
+          if (typeof c.value !== 'number') throw err('invalid_request', 'a value is needed')
+          k.current = c.value
+          k.history = [...(k.history as number[]), c.value].slice(-5)
+        } else k.done = c.done ?? true
+        const ci = { id: id('ci-'), kr_id: k.id, value: c.value, done: c.done, date: '2026-12-02', created_at: now() }
+        d.checkins = [ci, ...(d.checkins as Rec[])]
+        recompute(d)
+        return { checkin: ci, detail: d }
+      }
+      case 'goal_analyze': {
+        goalsGate()
+        const d = goalOf(a.id)
+        await sleep(delay)
+        const an = {
+          id: id('an-'),
+          goal_id: d.goal.id,
+          status: 'pending',
+          model: 'fake/echo',
+          created_at: now(),
+          warnings: [],
+          proposal: {
+            alternatives: [],
+            key_results: [],
+            obstacles: [],
+            if_then: [],
+            checks: [],
+            questions: [],
+            ...(opts.proposal ?? {}),
+          },
+        }
+        d.analyses = [an, ...(d.analyses as Rec[])]
+        return an
+      }
+      case 'goal_accept':
+      case 'goal_reject': {
+        goalsGate()
+        const d = goalOf(a.id)
+        const an = (d.analyses as Rec[]).find((x) => (a.analysis ? x.id === a.analysis : x.status === 'pending'))
+        if (!an || an.status !== 'pending') throw err('conflict', 'no pending analysis')
+        an.status = cmd === 'goal_accept' ? 'accepted' : 'rejected'
+        if (cmd === 'goal_accept') {
+          const pr = an.proposal as Rec
+          if ((a.accept as Rec | null)?.use_refined_title && pr.refined_title) d.goal.title = pr.refined_title
+          d.goal.if_then = [...(d.goal.if_then as Rec[]), ...((pr.if_then as Rec[]) ?? [])]
+          const base = (d.key_results as Rec[]).length
+          for (const [i, k] of ((pr.key_results as Rec[]) ?? []).entries())
+            (d.key_results as Rec[]).push({
+              id: `kr-${d.goal.id}-${base + i}`,
+              goal_id: d.goal.id,
+              done: false,
+              history: [],
+              position: base + i,
+              ...k,
+              current: k.start ?? 0,
+            })
+          const na = pr.next_action as Rec | undefined
+          if (na) {
+            const tid = id('t')
+            const item = {
+              id: tid,
+              title: na.title,
+              status: 'next',
+              contexts: na.context ? [na.context] : [],
+              estimate_min: na.estimate_min,
+              due: na.due,
+              created_at: now(),
+              updated_at: now(),
+            }
+            tasks.set(tid, item)
+            d.next_action = item
+          }
+          recompute(d)
+        }
+        return d
+      }
+      case 'goal_reflect': {
+        goalsGate()
+        const d = goalOf(a.id)
+        const r = a.reflection as Rec
+        const answers = r.answers as Rec[]
+        const ref = {
+          id: id('rf-'),
+          date: '2026-12-04',
+          kind: d.progress.reflection_due ? 'scheduled' : 'on_demand',
+          answers,
+          summary: answers.length ? `Итог: ${answers[0].answer}` : undefined,
+          created_at: now(),
+        }
+        d.reflections = [ref, ...(d.reflections as Rec[])]
+        d.progress.reflection_due = false
+        d.progress.next_reflection = '2026-12-11'
+        return { reflection: ref, detail: d }
       }
       case 'calendar_today': {
         const c = opts.calendar

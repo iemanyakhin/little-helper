@@ -9,6 +9,9 @@ import path from 'node:path'
 import { test, type Browser, type Page } from '@playwright/test'
 import { installFakeTauri, type FakeOptions } from '../src/testing/fake-tauri.ts'
 import { BRIEF, DATA } from './data.ts'
+import { ENGLISH, PROPOSAL, READING, RUN } from '../src/testing/goals-fixtures.ts'
+
+const GOALS = [RUN, ENGLISH, READING]
 
 const PROTO_DIR = path.resolve(import.meta.dirname, '../../../../docs/design/prototypes')
 const OUT = path.resolve(import.meta.dirname, '../test-results/compare')
@@ -24,6 +27,19 @@ const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?, FakeO
   ['today-brief', 'today', '#/today', 'simple', undefined, { brief: BRIEF }],
   ['inbox', 'inbox', '#/inbox', 'simple'],
   ['actions', 'next', '#/actions', 'simple'],
+  // add-goals: the prototype's goals with progress, and the goal page with a pending analysis
+  ['goals', 'goals', '#/goals', 'simple', undefined, { goals: GOALS, proposal: PROPOSAL }],
+  [
+    'goal',
+    'goal',
+    '#/goals/g-run',
+    'simple',
+    async (p) => {
+      await p.getByRole('button', { name: 'Разобрать цель' }).click()
+      await p.getByTestId('proposal').waitFor()
+    },
+    { goals: GOALS, proposal: PROPOSAL },
+  ],
   ['chat', 'chat', '#/chat/th-q4', 'simple'],
   ['chat-ext', 'chat', '#/chat/th-q4', 'extended'],
   // composer-context: the prototype has no `@` picker or project chip yet; the app with the

@@ -18,7 +18,10 @@ import { openUrl } from '@/lib/nav'
 import type { Store } from '@/lib/store'
 import { LEGACY, listen } from '@/lib/tauri'
 import type { Command } from '@/lib/types'
+import { g, goalsOn } from '@/lib/goals'
 import { ActionsPage } from '@/pages/actions-page'
+import { GoalPage } from '@/pages/goal-page'
+import { GoalsPage } from '@/pages/goals-page'
 import { ActivityPage } from '@/pages/activity-page'
 import { ChatPage } from '@/pages/chat-page'
 import { InboxPage } from '@/pages/inbox-page'
@@ -133,6 +136,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   if (route.page === 'chat' && route !== lastChat) setLastChat(route)
   const chatRoute = route.page === 'chat' ? route : lastChat
   const productivity = productivityOn(settings)
+  const goals = goalsOn(settings)
 
   const fail = useCallback(
     (e: unknown) => {
@@ -385,7 +389,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
     <SidebarItem
       key={page}
       href={`#/${page}`}
-      current={route.page === page}
+      current={route.page === page || (page === 'goals' && route.page === 'goal')}
       icon={<Icon name={icon} />}
       count={count}
       onClick={
@@ -417,6 +421,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
             ) : undefined,
           )}
           {item('actions', t.navActions, 'next')}
+          {goals && item('goals', g.title, 'goals')}
           <SidebarSeparator />
         </>
       )}
@@ -477,6 +482,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         {route.page === 'today' && <TodayPage />}
         {route.page === 'inbox' && <InboxPage />}
         {route.page === 'actions' && <ActionsPage />}
+        {route.page === 'goals' && <GoalsPage />}
+        {route.page === 'goal' && route.goalId && <GoalPage id={route.goalId} />}
         {route.page === 'activity' && <ActivityPage />}
         {route.page === 'models' && <ModelsPage />}
         {route.page === 'permissions' && <PermissionsPage />}
@@ -495,7 +502,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
 }
 
 /** ⌘1…⌘6 as in the prototype: Today, Inbox, Actions, (Goals), Chat, Memory. */
-const SCREEN_KEYS: Record<string, Page> = { '1': 'today', '2': 'inbox', '3': 'actions', '5': 'chat', '6': 'memory' }
+const SCREEN_KEYS: Record<string, Page> = { '1': 'today', '2': 'inbox', '3': 'actions', '4': 'goals', '5': 'chat', '6': 'memory' }
 
 /** Extended-only screens (ui-research §5); ⌘K opens them in both modes. */
 const EXTENDED_NAV: [Page, string, IconName][] = [
