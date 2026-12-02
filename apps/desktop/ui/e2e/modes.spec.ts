@@ -22,6 +22,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
 const DATA = {
   uiMode: 'extended' as const,
+  productivity: true,
   facts: [
     { id: 'f-a', text: 'Собаку зовут Шарик', kind: 'person' },
     { id: 'f-b', text: 'Шарик любит морковку' },
@@ -144,8 +145,9 @@ test('simple mode: no Extended section, productivity screens work', async ({ pag
   await nav.getByRole('link', { name: 'Действия' }).click()
   await expect(page.getByRole('region', { name: '@телефон' })).toContainText('Позвонить в банк про карту')
   await page.screenshot({ path: 'test-results/modes-simple-actions.png' })
-  // the header switch writes ui.mode and adds the section
-  await page.getByRole('switch', { name: 'Расширенный режим' }).click()
+  // Settings → Общие: the mode control writes ui.mode and adds the section
+  await nav.getByRole('link', { name: 'Настройки' }).click()
+  await page.getByRole('group', { name: 'Режим интерфейса' }).getByRole('button', { name: 'Расширенный' }).click()
   await expect(nav.getByRole('link', { name: 'Активность' })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { __LH_FAKE__: { settings: { values: { ui: unknown } } } }).__LH_FAKE__.settings.values.ui)).toEqual({ mode: 'extended' })
 })

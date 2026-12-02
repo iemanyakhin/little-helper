@@ -82,6 +82,9 @@ describe('memory screen', () => {
     await user.click(await screen.findByRole('tab', { name: 'Предложено (1)' }))
     const cand = screen.getByTestId('candidate')
     expect(cand).toHaveTextContent('заменит: «Живёт в Москве»')
+    // the text is shown as text; «Исправить» makes it editable
+    expect(within(cand).queryByRole('textbox')).toBeNull()
+    await user.click(within(cand).getByRole('button', { name: 'Исправить' }))
     const box = within(cand).getByRole('textbox')
     await user.clear(box)
     await user.type(box, 'Живёт в Казани с ноября')

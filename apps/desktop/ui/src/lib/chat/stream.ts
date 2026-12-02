@@ -65,7 +65,17 @@ export interface ThreadView {
   connectionError: string | null
   /** Memory facts used per turn (`memory_context`): turn id → fact ids, first use first. */
   memory: Record<string, string[]>
+  /** What the journal says about each turn (model, times, token usage) for the meta line. */
+  turns: Record<string, TurnInfo>
   nextKey: number
+}
+
+export interface TurnInfo {
+  model: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  inputTokens: number | null
+  outputTokens: number | null
 }
 
 type NewEntry = Entry extends infer E ? (E extends Entry ? Omit<E, 'key'> : never) : never
@@ -80,6 +90,7 @@ export function initial(threadId: string | null = null): ThreadView {
     connection: 'ok',
     connectionError: null,
     memory: {},
+    turns: {},
     nextKey: 1,
   }
 }
@@ -131,6 +142,7 @@ export function applyEvent(state: ThreadView, ev: ThreadEvent): ThreadView {
     case 'turn_started':
       state.turn = t
       state.model = (ev.model as string) ?? null
+      state.turns[t] = { model: state.model, startedAt: ev.ts ?? null, finishedAt: null, inputTokens: null, outputTokens: null }
       break
     case 'memory_context': {
       const ids = (state.memory[t] ??= [])
@@ -225,9 +237,17 @@ export function applyEvent(state: ThreadView, ev: ThreadEvent): ThreadView {
       if (tool && tool.status === 'awaiting_approval') tool.status = ev.decision === 'deny' ? 'cancelled' : 'running'
       break
     }
-    case 'turn_finished':
+    case 'turn_finished': {
       endTurn(state, t)
+      const info = state.turns[t]
+      const usage = ev.usage as { input_tokens?: unknown; output_tokens?: unknown } | undefined
+      if (info) {
+        info.finishedAt = ev.ts ?? null
+        info.inputTokens = typeof usage?.input_tokens === 'number' ? usage.input_tokens : null
+        info.outputTokens = typeof usage?.output_tokens === 'number' ? usage.output_tokens : null
+      }
       break
+    }
     case 'turn_failed':
       endTurn(state, t)
       state.entries.push(make(state, { kind: 'error', turnId: t, errorClass: str(ev.class), message: str(ev.message) }))
@@ -281,6 +301,17 @@ export function usedFacts(state: ThreadView, entry: Entry | undefined): string[]
   if (!ids?.length) return []
   const last = findLast(state.entries, (e): e is AssistantEntry => e.kind === 'assistant' && e.turnId === entry.turnId)
   return last === entry ? ids : []
+}
+
+/** The meta line of an answer: present under the last answer of a finished turn. */
+export function turnMeta(state: ThreadView, entry: Entry | undefined): (TurnInfo & { ms: number | null }) | null {
+  if (entry?.kind !== 'assistant' || entry.streaming) return null
+  const info = state.turns[entry.turnId]
+  if (!info || !info.finishedAt) return null
+  const last = findLast(state.entries, (e): e is AssistantEntry => e.kind === 'assistant' && e.turnId === entry.turnId)
+  if (last !== entry) return null
+  const ms = info.startedAt ? Date.parse(info.finishedAt) - Date.parse(info.startedAt) : NaN
+  return { ...info, ms: Number.isFinite(ms) && ms >= 0 ? ms : null }
 }
 
 /** Whether a turn is running (Stop is offered). */

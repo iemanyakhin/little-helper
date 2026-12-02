@@ -54,14 +54,37 @@ The Memory debug screen SHALL run a memory search for a query with `memory_searc
 - **THEN** the matching facts are listed best first with their scores
 
 ### Requirement: Inbox screen
-The app SHALL have an «Входящие» screen in both modes listing Inbox items from `GET /v1/inbox` with their clarify suggestions; the user SHALL be able to ask for a suggestion, accept it or reject it. Extended mode SHALL add the suggesting model, the reason and the resolved due date.
+The app SHALL have an «Входящие» screen in both modes listing Inbox items from `GET /v1/inbox` as the cards of prototype inbox.html (the captured text, then «Предложение агента» with the action and its date and context chips); the user SHALL be able to ask for a suggestion, accept, edit or reject it, and accept all complete cards at once. Extended mode SHALL add the suggesting model, the reason and the resolved due date.
 
 #### Scenario: Accept a suggestion
 - **WHEN** an Inbox item has a suggestion «Позвонить в банк» and the user presses «Принять»
 - **THEN** `inbox_accept` is called, the item leaves the list and the action appears under its context on the Actions screen
 
+### Requirement: Split cards in the Inbox
+A split card (add-clarify-split) SHALL show every part with its own context, date and warnings. «Принять» SHALL accept all parts in one call; editing a part SHALL send `parts: [{part: N, edit}]`; «Убрать эту часть» SHALL reject only that part (`part: N`); an incomplete card SHALL carry a warning and be left out of «Принять все предложения».
+
+#### Scenario: Accept a split card
+- **WHEN** a card has two parts and the user presses «Принять все 2»
+- **THEN** one `inbox_accept` call creates both actions
+
+#### Scenario: Edit one part
+- **WHEN** the user edits part 2 of a split card and saves
+- **THEN** `inbox_accept` is called with `parts: [{part: 2, edit: {next_action}}]`
+
+#### Scenario: Reject one part
+- **WHEN** the user presses «Убрать эту часть» on part 1
+- **THEN** `inbox_reject` is called with `part: 1` and the card keeps part 2
+
+#### Scenario: Incomplete card left out of accept all
+- **WHEN** one card is incomplete and the user presses «Принять все предложения»
+- **THEN** the other cards are accepted and the incomplete card stays with its warning
+
 ### Requirement: Actions screen
-The app SHALL have a «Действия» screen in both modes listing next actions from `GET /v1/tasks` grouped by context; Extended mode SHALL show them as a table with due date, energy, estimate and creation date.
+The app SHALL have a «Действия» screen in both modes listing next actions from `GET /v1/tasks` grouped by context, with a context filter and the Waiting and Someday lists; ticking an action SHALL mark it done (`POST /v1/tasks/{id}/complete` through `task_complete`). Extended mode SHALL show them as a table with due date, energy, estimate and creation date.
+
+#### Scenario: Context filter
+- **WHEN** the user picks «@дом» in the context filter
+- **THEN** only the actions of that context are listed
 
 #### Scenario: Actions table in Extended mode
 - **WHEN** the mode is Extended and there are two next actions
@@ -72,7 +95,11 @@ The app SHALL have a «Сегодня» screen in both modes with the Inbox coun
 
 #### Scenario: Today counts
 - **WHEN** the Inbox has two items, one next action is due today, another has no date and a project is stalled
-- **THEN** Today shows «Во входящих: 2», calls `tasks_now`, lists the due action first and shows the stalled project
+- **THEN** Today shows «Во входящих 2», calls `tasks_now`, lists the due action first and shows the stalled project
+
+#### Scenario: Tick an action done
+- **WHEN** the user ticks a ranked action on Today
+- **THEN** `task_complete` is called for it and the row is shown done
 
 #### Scenario: Extended today shows why an action is ranked
 - **WHEN** the mode is Extended and an overdue action is ranked

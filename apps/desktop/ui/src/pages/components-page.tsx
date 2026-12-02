@@ -419,7 +419,7 @@ export function ComponentsPage() {
                 <SidebarItem href="#/components" current icon={<Sun aria-hidden />}>
                   Сегодня
                 </SidebarItem>
-                <SidebarItem href="#/components" icon={<Inbox aria-hidden />} badge={<Badge>4</Badge>}>
+                <SidebarItem href="#/components" icon={<Inbox aria-hidden />} count={<span className="count">4</span>}>
                   Входящие
                 </SidebarItem>
                 <SidebarSection title="Проекты">

@@ -38,6 +38,8 @@ export interface FakeOptions {
   tasks?: { id: string; title: string; status?: string; contexts?: string[]; [k: string]: unknown }[]
   /** Active projects without a next action (`tasks_now` → `stalled_projects`). */
   stalledProjects?: { id: string; outcome: string }[]
+  /** Is the "Productivity and goals" module on at start (default off, as in the daemon). */
+  productivity?: boolean
 }
 
 export interface FakeHandle {
@@ -72,7 +74,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   const candidates: FakeHandle['candidates'] = new Map()
   const settings: FakeHandle['settings'] = {
     default_model: opts.defaultModel === undefined ? 'fake/echo' : opts.defaultModel,
-    values: { modules: { productivity: { enabled: false, goals: true, weekly_review: true } } },
+    values: { modules: { productivity: { enabled: opts.productivity ?? false, goals: true, weekly_review: true } } },
   }
   if (opts.uiMode) settings.values.ui = { mode: opts.uiMode }
   const inbox: FakeHandle['inbox'] = new Map()
@@ -149,6 +151,10 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     list.push(e)
     const th = threads.get(threadId)!
     th.updated_at = e.ts
+    // thread status as the daemon reports it in list_threads
+    if (ev.type === 'approval_requested') th.status = 'waiting_approval'
+    else if (ev.type === 'approval_resolved' || ev.type === 'turn_started') th.status = 'running'
+    else if (['turn_finished', 'turn_failed', 'turn_stopped'].includes(ev.type as string)) th.status = 'idle'
     deliver(threadId, { event: e })
     return e
   }
@@ -517,7 +523,15 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         if (a.mode !== 'simple' && a.mode !== 'extended') throw err('invalid_request', `unknown mode ${a.mode}`)
         settings.values.ui = { mode: a.mode }
         return view()
-      case 'usage':
+      case 'usage': {
+        // the report of the last `days` days (per_day is filtered and summed like the daemon does)
+        const u = opts.usage as { per_day?: { cost_usd: number | null; turns: number; input_tokens: number; output_tokens: number }[] } | undefined
+        if (u?.per_day && (a.days as number) < u.per_day.length) {
+          const per_day = u.per_day.slice(-(a.days as number))
+          const sum = (k: 'turns' | 'input_tokens' | 'output_tokens') => per_day.reduce((n, d) => n + d[k], 0)
+          const cost = per_day.some((d) => d.cost_usd !== null) ? per_day.reduce((n, d) => n + (d.cost_usd ?? 0), 0) : null
+          return { ...u, days: a.days, per_day, total: { turns: sum('turns'), input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens'), cost_usd: cost } }
+        }
         return (
           opts.usage ?? {
             days: a.days,
@@ -529,6 +543,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
             unpriced: [],
           }
         )
+      }
       case 'activity':
         return { turns: activity().slice(0, a.limit as number) }
       case 'permissions': {
@@ -579,27 +594,62 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         return { item, suggestion: s }
       }
       case 'inbox_accept': {
+        // the daemon's rules (add-clarify-split): every part becomes an item in one step;
+        // `request.edit` edits part 1, `request.parts[{part: N, edit}]` part N
         const item = inbox.get(a.id as string)
         const s = suggestions.get(a.id as string)
         if (!item || !s) throw err('not_found', 'no suggestion')
+        const req = (a.request ?? {}) as { edit?: Record<string, unknown>; parts?: { part: number; edit?: Record<string, unknown> }[] }
+        const parts = ((s.parts as Record<string, unknown>[] | undefined)?.length ? s.parts : [s]) as Record<string, unknown>[]
+        for (const pe of req.parts ?? [])
+          if (pe.part < 1 || pe.part > parts.length) throw err('invalid_request', `no part ${pe.part}`)
+        const made = parts
+          .map((p0, i) => {
+            const edit = { ...(i === 0 ? req.edit : {}), ...req.parts?.find((x) => x.part === i + 1)?.edit }
+            const p = { ...p0, ...edit } as Record<string, unknown>
+            if (p.kind === 'trash') return null
+            const due = typeof edit.due === 'string' ? { text: edit.due, display: edit.due } : p.due
+            const task = {
+              id: id('task'),
+              title: (p.next_action as string) ?? item.text,
+              status: p.kind === 'waiting' ? 'waiting' : p.kind === 'someday' ? 'someday' : 'next',
+              contexts: p.context ? [p.context] : [],
+              ...(due ? { due } : {}),
+              inbox_id: item.id,
+              created_at: now(),
+              updated_at: now(),
+            }
+            tasks.set(task.id, task)
+            return task
+          })
+          .filter((x) => x !== null)
         item.status = 'processed'
         suggestions.delete(a.id as string)
-        const task = {
-          id: id('task'),
-          title: s.next_action ?? item.text,
-          status: s.kind === 'waiting' ? 'waiting' : 'next',
-          contexts: s.context ? [s.context] : [],
-          ...(s.due ? { due: s.due } : {}),
-          inbox_id: item.id,
-          created_at: now(),
-          updated_at: now(),
-        }
-        tasks.set(task.id, task)
-        return { inbox: item, item: task }
+        return { inbox: item, item: made[0], ...(made.length > 1 ? { items: made } : {}) }
       }
-      case 'inbox_reject':
-        if (!suggestions.delete(a.id as string)) throw err('not_found', 'no suggestion')
-        return { id: a.id }
+      case 'inbox_reject': {
+        const s = suggestions.get(a.id as string)
+        if (!s) throw err('not_found', 'no suggestion')
+        const parts = s.parts as Record<string, unknown>[] | undefined
+        const n = a.part as number | undefined
+        if (n === undefined || n === null || !parts?.length) {
+          suggestions.delete(a.id as string)
+          return { id: a.id }
+        }
+        if (n < 1 || n > parts.length) throw err('invalid_request', `no part ${n}`)
+        const rest = parts.filter((_, i) => i !== n - 1)
+        // the flat fields are part 1; a single part left is a plain card again
+        const { parts: _drop, ...flat } = s
+        void _drop
+        suggestions.set(a.id as string, { ...flat, ...rest[0], ...(rest.length > 1 ? { parts: rest } : {}) })
+        return { id: a.id, part: n }
+      }
+      case 'task_complete': {
+        const x = tasks.get(a.id as string)
+        if (!x) throw err('not_found', 'no such task')
+        x.status = 'done'
+        return { item: x, project_stalled: false }
+      }
       case 'tasks_list':
         if (!['all', 'next', 'waiting', 'someday', 'reference', 'done', 'trashed'].includes(a.status as string))
           throw err('invalid_request', `unknown status ${a.status}`)

@@ -1,5 +1,5 @@
-import { Zap } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Icon } from '@/components/lh/icons'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { follow, invoke, unfollow, type StreamItem } from '@/lib/api'
@@ -89,13 +89,13 @@ export function QuickAsk() {
       className="flex h-screen flex-col overflow-hidden rounded-lg border border-line bg-raised text-fg"
       aria-label={t.quickLabel}
     >
-      <div className="flex items-center gap-3 border-b border-line px-4 py-3">
-        <Zap className="size-4.5 shrink-0 text-fg-2" aria-hidden />
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
+        <Icon name="quick" size={18} className="shrink-0 text-fg-2" />
         <input
           ref={input}
           aria-label={t.quickLabel}
           placeholder={t.quickPlaceholder}
-          className="min-w-0 flex-1 bg-transparent text-body-lg placeholder:text-fg-3"
+          className="min-w-0 flex-1 bg-transparent text-[18px] placeholder:text-fg-3 focus-visible:outline-none"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
@@ -104,10 +104,10 @@ export function QuickAsk() {
           autoFocus
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-3 text-body-lg whitespace-pre-wrap" data-testid="quick-answer">
+      <div className="min-h-0 flex-1 overflow-auto px-5 py-3 text-body-lg whitespace-pre-wrap" data-testid="quick-answer">
         {answer}
       </div>
-      <footer className="flex items-center gap-3 border-t border-line px-4 py-2 text-small text-fg-2">
+      <footer className="flex items-center gap-4 border-t border-line bg-app px-3 py-1 text-small text-fg-2">
         <span role="status" className="min-w-0 truncate" data-testid="quick-status">
           {status}
         </span>

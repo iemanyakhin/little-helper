@@ -547,15 +547,19 @@ impl Core {
     }
 
     /// Accept an item's suggestion as it is.
-    pub async fn inbox_accept(&self, id: &str) -> Result<ClarifyOutcome> {
-        Ok(self
-            .daemon()
-            .accept_card(path_segment(id)?, &AcceptRequest::default())
-            .await?)
+    /// Accept a card: every part, with the edits of `req` (`parts: [{part: N, edit}]` edits
+    /// one part of a split card; spec: tasks-clarify, "Split suggestions").
+    pub async fn inbox_accept(&self, id: &str, req: &AcceptRequest) -> Result<ClarifyOutcome> {
+        Ok(self.daemon().accept_card(path_segment(id)?, req).await?)
     }
 
-    pub async fn inbox_reject(&self, id: &str) -> Result<Rejected> {
-        Ok(self.daemon().reject_card(path_segment(id)?).await?)
+    /// Reject a card, or only part `part` (1-based) of a split card.
+    pub async fn inbox_reject(&self, id: &str, part: Option<usize>) -> Result<Rejected> {
+        let id = path_segment(id)?;
+        Ok(match part {
+            Some(n) => self.daemon().reject_part(id, n).await?,
+            None => self.daemon().reject_card(id).await?,
+        })
     }
 
     /// Task items with a status (`next`, `waiting`, `someday`, …, `all`).
@@ -566,6 +570,11 @@ impl Core {
     /// "What now": next actions ranked by the daemon (`GET /v1/now`, spec: tasks-lists).
     pub async fn tasks_now(&self, limit: Option<usize>) -> Result<NowAnswer> {
         Ok(self.daemon().what_now(&[], None, None, limit).await?)
+    }
+
+    /// Mark a next action done (`POST /v1/tasks/{id}/complete`, spec: tasks-lists).
+    pub async fn task_complete(&self, id: &str) -> Result<lh_proto::Completed> {
+        Ok(self.daemon().complete_task(path_segment(id)?).await?)
     }
 
     /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false

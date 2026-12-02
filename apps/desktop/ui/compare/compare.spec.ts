@@ -1,0 +1,142 @@
+// Prototype ↔ app comparison (not part of `npm run test:e2e`): screenshots every page of
+// docs/design/prototypes and the matching app route at 1440×900, DPR 1, in light and dark,
+// and composes side-by-side PNGs into test-results/compare/. Run: `npm run compare`.
+// The prototype's viewer toolbar is hidden and its window fills the viewport, so both sides
+// show the same app window.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { test, type Browser, type Page } from '@playwright/test'
+import { installFakeTauri } from '../src/testing/fake-tauri.ts'
+import { DATA } from './data.ts'
+
+const PROTO_DIR = path.resolve(import.meta.dirname, '../../../../docs/design/prototypes')
+const OUT = path.resolve(import.meta.dirname, '../test-results/compare')
+const PROTO_PORT = 5304
+const VIEW = { width: 1440, height: 900 }
+
+type Mode = 'simple' | 'extended'
+/** [name, prototype page, app hash route, mode, extra step on the app page] */
+const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?][] = [
+  ['today', 'today', '#/today', 'simple'],
+  ['today-ext', 'today', '#/today', 'extended'],
+  ['inbox', 'inbox', '#/inbox', 'simple'],
+  ['actions', 'next', '#/actions', 'simple'],
+  ['chat', 'chat', '#/chat/th-q4', 'simple'],
+  ['chat-ext', 'chat', '#/chat/th-q4', 'extended'],
+  ['memory', 'memory', '#/memory', 'simple'],
+  ['settings', 'settings', '#/settings', 'simple'],
+  ['activity', 'activity', '#/activity', 'extended'],
+  ['models', 'models', '#/models', 'extended'],
+  ['permissions', 'permissions', '#/permissions', 'extended'],
+  ['mcp', 'mcplog', '#/mcp', 'extended'],
+  [
+    'memdebug',
+    'memdebug',
+    '#/memdebug',
+    'extended',
+    async (p) => {
+      await p.getByRole('textbox', { name: 'Запрос к памяти' }).fill('отчёт Анна')
+      await p.getByRole('button', { name: 'Искать' }).click()
+      await p.waitForTimeout(300)
+    },
+  ],
+]
+
+const HIDE_PROTO_BAR = `
+  .proto-bar { display: none !important; }
+  body { padding: 0 !important; }
+  .window { max-width: none !important; height: 100vh !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+`
+
+let server: http.Server
+test.beforeAll(async () => {
+  mkdirSync(OUT, { recursive: true })
+  server = http.createServer((req, res) => {
+    const f = path.join(PROTO_DIR, decodeURIComponent((req.url ?? '/').split('?')[0]).replace(/^\/+/, '') || 'index.html')
+    if (!f.startsWith(PROTO_DIR) || !existsSync(f)) return void res.writeHead(404).end()
+    const type = f.endsWith('.css') ? 'text/css' : f.endsWith('.js') ? 'text/javascript' : 'text/html'
+    res.writeHead(200, { 'content-type': `${type}; charset=utf-8` }).end(readFileSync(f))
+  })
+  await new Promise<void>((r) => server.listen(PROTO_PORT, r))
+})
+test.afterAll(() => new Promise<void>((r) => server.close(() => r())))
+
+async function shootProto(browser: Browser, page: string, mode: Mode, theme: 'light' | 'dark') {
+  const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, colorScheme: theme })
+  const p = await ctx.newPage()
+  await p.addInitScript(
+    ([m, t]) => localStorage.setItem('lh-proto', JSON.stringify({ mode: m, themeChoice: t === 'dark' ? 'Тёмная' : 'Светлая', density: 'normal', prod: true })),
+    [mode, theme] as const,
+  )
+  await p.goto(`http://localhost:${PROTO_PORT}/${page}.html`)
+  await p.addStyleTag({ content: HIDE_PROTO_BAR })
+  await p.waitForTimeout(150)
+  const buf = await p.screenshot()
+  await ctx.close()
+  return buf
+}
+
+async function shootApp(browser: Browser, route: string, mode: Mode, theme: 'light' | 'dark', step?: (p: Page) => Promise<void>) {
+  const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, colorScheme: theme, bypassCSP: true })
+  const p = await ctx.newPage()
+  await p.addInitScript((t) => localStorage.setItem('lh.theme', t), theme)
+  await p.addInitScript(installFakeTauri, { ...DATA, uiMode: mode })
+  await p.goto(`/${route}`)
+  await p.waitForTimeout(600)
+  if (step) await step(p)
+  const buf = await p.screenshot()
+  await ctx.close()
+  return buf
+}
+
+async function compose(browser: Browser, name: string, proto: Buffer, app: Buffer, size = VIEW) {
+  writeFileSync(path.join(OUT, `${name}.proto.png`), proto)
+  writeFileSync(path.join(OUT, `${name}.app.png`), app)
+  const ctx = await browser.newContext({ viewport: { width: size.width * 2 + 24, height: size.height + 36 }, deviceScaleFactor: 1 })
+  const p = await ctx.newPage()
+  const img = (b: Buffer) => `data:image/png;base64,${b.toString('base64')}`
+  await p.setContent(`<body style="margin:0;background:#888;font:600 16px -apple-system,sans-serif;color:#fff">
+    <div style="display:flex;gap:24px"><div><div style="height:36px;line-height:36px;padding-left:8px">Прототип · ${name}</div><img src="${img(proto)}"></div>
+    <div><div style="height:36px;line-height:36px;padding-left:8px">Приложение · ${name}</div><img src="${img(app)}"></div></div></body>`)
+  await p.screenshot({ path: path.join(OUT, `${name}.png`) })
+  await ctx.close()
+}
+
+const only = process.env.ONLY?.split(',')
+const themes = (process.env.THEMES?.split(',') ?? ['light', 'dark']) as ('light' | 'dark')[]
+
+for (const [name, proto, route, mode, step] of PAIRS) {
+  if (only && !only.includes(name)) continue
+  test(`compare ${name}`, async ({ browser }) => {
+    for (const theme of themes) {
+      const a = await shootProto(browser, proto, mode, theme)
+      const b = await shootApp(browser, route, mode, theme, step)
+      await compose(browser, `${name}-${theme}`, a, b)
+    }
+  })
+}
+
+test('compare quick', async ({ browser }) => {
+  test.skip(!!only && !only.includes('quick'))
+  for (const theme of themes) {
+    // the quick ask is its own 560×360 window: the prototype's dialog against the window
+    const pctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, colorScheme: theme })
+    const pp = await pctx.newPage()
+    await pp.addInitScript((t) => localStorage.setItem('lh-proto', JSON.stringify({ mode: 'simple', themeChoice: t === 'dark' ? 'Тёмная' : 'Светлая', prod: true })), theme)
+    await pp.goto(`http://localhost:${PROTO_PORT}/quick.html`)
+    await pp.addStyleTag({ content: HIDE_PROTO_BAR })
+    await pp.waitForTimeout(150)
+    const a = await pp.locator('.quick').screenshot()
+    await pctx.close()
+    const ctx = await browser.newContext({ viewport: { width: 560, height: 360 }, deviceScaleFactor: 1, colorScheme: theme, bypassCSP: true })
+    const p = await ctx.newPage()
+    await p.addInitScript((t) => localStorage.setItem('lh.theme', t), theme)
+    await p.addInitScript(installFakeTauri, DATA)
+    await p.goto('/quick.html')
+    await p.waitForTimeout(400)
+    const b = await p.screenshot()
+    await ctx.close()
+    await compose(browser, `quick-${theme}`, a, b, { width: 660, height: 360 })
+  }
+})

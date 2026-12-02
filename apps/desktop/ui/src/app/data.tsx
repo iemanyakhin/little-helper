@@ -16,6 +16,9 @@ export interface AppData {
   pending: number
   setPending(n: number): void
   refreshPending(): Promise<void>
+  /** Items in the Inbox (null: the productivity module is off or the count is unknown). */
+  inbox: number | null
+  refreshInbox(): Promise<void>
   models: ModelList | null
   settings: SettingsView
   setSettings(s: SettingsView): void

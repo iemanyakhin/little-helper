@@ -10,17 +10,19 @@ import {
 import { fuzzyScore } from '@/lib/fuzzy'
 import type { Command } from '@/lib/types'
 import { t } from '@/strings'
-import { COMMANDS, GROUPS } from './commands'
+import { COMMANDS, GROUPS, PRODUCTIVITY_COMMANDS } from './commands'
 import { useMode } from './mode'
 
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   onRun: (cmd: Command) => void
+  /** The productivity module is on (its screens are offered). */
+  productivity?: boolean
 }
 
 /** ⌘K: fuzzy search that also matches a query typed in the wrong keyboard layout. */
-export function CommandPalette({ open, onOpenChange, onRun }: Props) {
+export function CommandPalette({ open, onOpenChange, onRun, productivity = true }: Props) {
   const [mode] = useMode()
   return (
     <CommandDialog
@@ -35,7 +37,7 @@ export function CommandPalette({ open, onOpenChange, onRun }: Props) {
         <CommandEmpty>{t.paletteEmpty}</CommandEmpty>
         {GROUPS.map((g) => (
           <CommandGroup key={g} heading={g}>
-            {COMMANDS.filter((c) => c.group === g).map((c) => (
+            {COMMANDS.filter((c) => c.group === g && (productivity || !PRODUCTIVITY_COMMANDS.includes(c.id))).map((c) => (
               <CommandItem
                 key={c.id}
                 value={c.title}

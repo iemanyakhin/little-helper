@@ -11,7 +11,7 @@ use lh_client::service::Ctx;
 use lh_desktop::core::{Core, FactUpdate, ServiceFactory};
 use lh_platform::autostart::{ServiceManager, State};
 use lh_platform::paths::{self, Os, Paths};
-use lh_proto::{Decision, EventKind, ThreadEvent};
+use lh_proto::{AcceptRequest, Decision, EventKind, ThreadEvent};
 use lhd::testing::TestDaemon;
 
 fn lh_paths(home: &Path) -> Paths {
@@ -792,6 +792,24 @@ async fn extended_screen_commands() {
         .unwrap();
     assert_eq!(e.core.inbox_list("inbox").await.unwrap().len(), 1);
     assert!(e.core.inbox_suggestions().await.unwrap().is_empty());
+    // accept and part reject go to the daemon (no card yet: not found, nothing changed)
+    let inbox_id = e.core.inbox_list("inbox").await.unwrap()[0].id.clone();
+    let req = AcceptRequest {
+        parts: vec![lh_proto::PartEdit {
+            part: 2,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(e.core.inbox_accept(&inbox_id, &req).await.is_err());
+    assert!(e.core.inbox_reject(&inbox_id, Some(2)).await.is_err());
+    assert_eq!(e.core.inbox_list("inbox").await.unwrap().len(), 1);
+    assert!(e.core.inbox_reject("../x", Some(1)).await.is_err());
+    // task_complete reaches the daemon (the productivity module is off by default)
+    assert_eq!(
+        e.core.task_complete("no-such-task").await.unwrap_err().code,
+        "module_disabled"
+    );
     assert!(e.core.tasks_list("next").await.unwrap().is_empty());
     let now = e.core.tasks_now(Some(3)).await.unwrap();
     assert!(now.actions.is_empty());

@@ -1,4 +1,3 @@
-import { Hand } from 'lucide-react'
 import { memo, useEffect, useRef, type KeyboardEvent } from 'react'
 import { Extended } from '@/app/mode'
 import { Button } from '@/components/ui/button'
@@ -59,77 +58,64 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
       onKeyDown={onKeyDown}
       data-testid="approval"
       data-status={a.status}
-      className={cn(
-        'overflow-hidden rounded-md border bg-surface text-body',
-        pending ? 'border-attention-border' : 'border-line',
-      )}
+      className={cn('approval', !pending && 'done')}
     >
-      <header
-        className={cn(
-          'flex items-center justify-between gap-3 px-4 py-1 font-medium',
-          pending ? 'bg-attention-bg text-attention-fg' : 'bg-hover text-fg-2',
-        )}
-      >
-        <span className="inline-flex items-center gap-2">
-          <Hand className="size-3.5" aria-hidden />
-          {a.status === 'pending' ? t.approvalHeading : DONE[a.status]}
+      <header className="approval-head">
+        <span>
+          {a.status === 'pending' ? `✋ ${t.approvalHeading}` : DONE[a.status]}
+          {!pending && <span className="font-normal"> · {a.title}</span>}
         </span>
         <span className="text-small font-normal">{a.dest ? `${a.skill} · ${a.dest}` : a.skill}</span>
       </header>
-      <div className="flex flex-col gap-3 p-4">
-        <h3 id={titleId} className="m-0 text-body-lg font-semibold">
+      {!pending ? (
+        <h3 id={titleId} className="sr-only">
           {a.title}
         </h3>
-        {a.quote && (
-          <blockquote className="m-0 border-l-2 border-accent-subtle-border pl-3 text-body-lg">{a.quote}</blockquote>
+      ) : (
+      <div className="approval-body">
+        <h3 id={titleId}>{a.title}</h3>
+        {a.quote && <blockquote className="mx-0 mt-1 mb-0 border-l-2 border-accent-subtle-border pl-3 text-body-lg">{a.quote}</blockquote>}
+        {a.diff && (
+          <div className="mt-2">
+            <DiffBlock path={a.path} lines={a.diff} />
+          </div>
         )}
-        {a.diff && <DiffBlock path={a.path} lines={a.diff} />}
         {!a.diff && a.details && (
-          <pre className="m-0 overflow-auto rounded-sm bg-inset p-2 font-mono text-small whitespace-pre-wrap">
+          <pre className="code mt-2 whitespace-pre-wrap">
             <span className="sr-only">{t.approvalCommand}: </span>
             {a.details}
           </pre>
         )}
-        {a.reversible !== undefined && (
-          <p className="m-0 text-fg-2">{a.reversible ? t.approvalReversible : t.approvalIrreversible}</p>
-        )}
+        {a.reversible !== undefined && <div className="rev">{a.reversible ? `↺ ${t.approvalReversible}` : t.approvalIrreversible}</div>}
         <Extended>
           {(a.args || a.rule) && (
-            <div className="flex flex-col gap-1" data-testid="approval-extended">
-              {a.rule && (
-                <p className="m-0 text-small text-fg-2">
-                  {t.approvalRule}: <span className="font-mono">{a.rule}</span>
-                </p>
-              )}
-              {a.args && (
-                <pre className="m-0 overflow-auto rounded-sm bg-inset p-2 font-mono text-small">
-                  <span className="sr-only">{t.approvalRaw}: </span>
-                  {a.args}
-                </pre>
-              )}
-            </div>
+            <pre className="code mt-3" data-testid="approval-extended">
+              {a.rule && `${t.approvalRule}: ${a.rule}\n`}
+              <span className="sr-only">{t.approvalRaw}: </span>
+              {a.args && `args: ${a.args.replace(/\s*\n\s*/g, ' ')}`}
+            </pre>
           )}
         </Extended>
         {pending && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="btn-row mt-3">
             <Button
               variant="primary"
               aria-keyshortcuts="Meta+Enter"
               disabled={busy}
               onClick={() => onDecide(a.id, 'allow')}
             >
-              {t.approvalAllow} <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">⌘↩</Kbd>
+              {t.approvalAllow} <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">⌘⏎</Kbd>
             </Button>
             <Button disabled={busy} onClick={() => onDecide(a.id, 'allow-thread')}>
               {t.approvalAllowThread}
             </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => onDecide(a.id, 'deny')}>
-              {t.approvalDeny}
+            <Button variant="ghost" aria-keyshortcuts="Escape" disabled={busy} onClick={() => onDecide(a.id, 'deny')}>
+              {t.approvalDeny} <Kbd aria-hidden>Esc</Kbd>
             </Button>
-            <span className="ml-auto text-small text-fg-2">{t.approvalKeys}</span>
           </div>
         )}
       </div>
+      )}
     </section>
   )
 })

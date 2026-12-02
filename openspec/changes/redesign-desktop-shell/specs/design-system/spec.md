@@ -4,7 +4,7 @@
 The Tauri app SHALL embed the built UI (`apps/desktop/ui/dist`): the main window loads `index.html` and the quick ask window loads `quick.html`, both built on the design system. The legacy pages SHALL stay in the build unchanged and reachable through «Старый интерфейс» until the user approves the new screens; `open-thread` and `choose-model` events from the quick ask window SHALL open the thread or the model choice in the new main window. The built UI SHALL run under the app's Content Security Policy without violations.
 
 #### Scenario: Legacy chat reachable
-- **WHEN** the user clicks «Старый интерфейс» in the new shell
+- **WHEN** the user runs «Старый интерфейс» from ⌘K in the new shell
 - **THEN** the legacy chat page `legacy/index.html` opens
 
 #### Scenario: Open a thread from quick ask

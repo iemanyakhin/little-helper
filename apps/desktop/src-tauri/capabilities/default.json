@@ -5,6 +5,7 @@
   "windows": ["main", "quick"],
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
     "allow-health",
     "allow-install-service",
     "allow-list-threads",
@@ -47,6 +48,7 @@
     "allow-inbox-accept",
     "allow-inbox-reject",
     "allow-tasks-list",
-    "allow-tasks-now"
+    "allow-tasks-now",
+    "allow-task-complete"
   ]
 }

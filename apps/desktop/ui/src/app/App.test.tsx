@@ -32,7 +32,7 @@ describe('shell', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Память' })).toBeInTheDocument()
     expect(within(nav()).getByRole('link', { name: 'Память' })).toHaveAttribute('aria-current', 'page')
     await user.click(within(nav()).getByRole('link', { name: 'Настройки' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Настройки' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /^Настройки/ })).toBeInTheDocument()
     await user.click(within(nav()).getByRole('link', { name: 'Чат' }))
     expect(await ready()).toBeVisible()
   })
@@ -45,13 +45,14 @@ describe('shell', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Память' })).toBeInTheDocument()
     const p = await palette('настр')
     await p.user.click(screen.getByRole('option', { name: /^Настройки/ }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Настройки' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /^Настройки/ })).toBeInTheDocument()
   })
 
-  it('legacy interface reachable', async () => {
+  it('legacy interface reachable from ⌘K only', async () => {
     renderApp()
     await ready()
-    expect(within(nav()).getByRole('link', { name: 'Старый интерфейс' })).toHaveAttribute('href', 'legacy/index.html')
+    // prototypes v1: the sidebar has no legacy or developer entries
+    expect(within(nav()).queryByRole('link', { name: 'Старый интерфейс' })).toBeNull()
     const { user } = await palette('старый')
     await user.click(screen.getByRole('option', { name: /Старый интерфейс/ }))
     expect(openUrl).toHaveBeenCalledWith('legacy/index.html')
@@ -72,11 +73,11 @@ describe('shell', () => {
   it('palette finds a command typed in the wrong layout', async () => {
     renderApp()
     await ready()
-    const { dialog } = await palette('ctujlyz')
-    expect(within(dialog).getAllByRole('option')[0]).toHaveTextContent('Сегодня')
+    const { dialog } = await palette('gfvznm')
+    expect(within(dialog).getAllByRole('option')[0]).toHaveTextContent('Память')
   })
 
-  it('components page from the sidebar', async () => {
+  it('components page by its route (⌘K), not in the sidebar', async () => {
     renderApp()
     await ready()
     await act(async () => {
@@ -84,7 +85,69 @@ describe('shell', () => {
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     })
     expect(await screen.findByRole('heading', { level: 1, name: 'Компоненты' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Компоненты' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav()).queryByRole('link', { name: 'Компоненты' })).toBeNull()
+  })
+
+  it('sidebar of prototypes v1: productivity screens with the module, Extended section, settings last', async () => {
+    renderApp({ productivity: true, uiMode: 'extended' })
+    await ready()
+    const links = await within(nav()).findAllByRole('link')
+    expect(links.map((l) => l.textContent)).toEqual([
+      'Сегодня',
+      'Входящие',
+      'Действия',
+      'Чат',
+      'Память',
+      'Активность',
+      'Модели и расход',
+      'Разрешения',
+      'Журнал MCP',
+      'Отладка памяти',
+      'Настройки',
+    ])
+    expect(within(nav()).getByText('Расширенные')).toBeInTheDocument()
+  })
+
+  it('without the productivity module its screens are not in the sidebar or ⌘K', async () => {
+    renderApp()
+    await ready()
+    expect(within(nav()).queryByRole('link', { name: 'Сегодня' })).toBeNull()
+    const { dialog } = await palette('сегодня')
+    expect(within(dialog).queryByRole('option', { name: /^Сегодня/ })).toBeNull()
+  })
+
+  it('title bar: a thread waiting for a decision is announced and opens', async () => {
+    renderApp({
+      threads: [
+        {
+          id: 'th-w',
+          title: 'Ждёт',
+          events: [
+            { type: 'user_message', text: 'Запиши файл' },
+            { type: 'turn_started', turn_id: 't', model: 'fake/echo' },
+            { type: 'tool_call', turn_id: 't', call_id: 'c', tool: 'fs_write', args: { path: 'a.md' } },
+            { type: 'approval_requested', turn_id: 't', call_id: 'c', tool: 'fs_write', args: { path: 'a.md' }, risk: 'write' },
+          ],
+        },
+      ],
+    })
+    await ready()
+    const user = userEvent.setup()
+    const pill = await screen.findByRole('button', { name: 'Нужно решение · 1' })
+    expect(within(nav()).getByRole('link', { name: /Чат/ })).toHaveTextContent('1')
+    expect(screen.getByText('облако разрешено')).toBeInTheDocument()
+    await user.click(pill)
+    expect(await screen.findByTestId('approval')).toHaveAttribute('data-status', 'pending')
+  })
+
+  it('⌘\\ hides and shows the sidebar', async () => {
+    renderApp()
+    await ready()
+    const user = userEvent.setup()
+    const toggle = screen.getByRole('button', { name: /Скрыть боковую панель/ })
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await user.keyboard('{Meta>}\\{/Meta}')
+    expect(screen.getByRole('button', { name: /Показать боковую панель/ })).toHaveAttribute('aria-pressed', 'false')
   })
 })
 

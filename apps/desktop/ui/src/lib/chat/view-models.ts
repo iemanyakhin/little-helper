@@ -23,7 +23,7 @@ export function toolCall(e: ToolEntry): ToolCall {
   return {
     id: e.callId,
     name: e.tool,
-    label: e.tool,
+    label: t.toolDoing[e.tool] ?? e.tool,
     summary: parts.join(' · '),
     args: e.args === null || e.args === undefined ? undefined : compactArgs(e.args),
     detail: e.content ? truncate(e.content, 4000) : undefined,
@@ -54,9 +54,10 @@ export function approval(e: ApprovalEntry): Approval {
   }
   const diff = parseDiff(e.details) ?? undefined
   const path = (e.args as { path?: unknown } | null)?.path
+  const doing = t.toolDoing[e.tool]
   return {
     ...base,
-    title: e.tool,
+    title: doing && typeof path === 'string' ? `${doing} ${path}` : (doing ?? e.tool),
     diff,
     path: diff && typeof path === 'string' ? path : undefined,
     // without details the arguments are what the call will do (shown in both modes)

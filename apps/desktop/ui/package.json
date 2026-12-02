@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "test": "vitest run && node --test tests/legacy/*.test.js",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "compare": "playwright test -c playwright.compare.config.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

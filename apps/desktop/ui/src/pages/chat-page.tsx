@@ -1,17 +1,17 @@
-import { ArrowUp, Square } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useData } from '@/app/data'
 import { navigate } from '@/app/route'
+import { Extended } from '@/app/mode'
 import { ApprovalCard } from '@/components/lh/approval-card'
+import { Icon } from '@/components/lh/icons'
 import { MessageBubble } from '@/components/lh/message-bubble'
 import { ToolCallLine } from '@/components/lh/tool-call-line'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
-import { NativeSelect } from '@/components/ui/native-select'
-import { Textarea } from '@/components/ui/textarea'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { follow, invoke, unfollow, type StreamItem } from '@/lib/api'
 import { useBox } from '@/lib/box'
-import { errorText, modelOptions } from '@/lib/chat/format'
+import { errorText, modelOptions, shortTime } from '@/lib/chat/format'
 import { startThread } from '@/lib/chat/quickask'
 import * as stream from '@/lib/chat/stream'
 import { approval, toolCall, wireDecision } from '@/lib/chat/view-models'
@@ -66,6 +66,8 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
       } else if (item.event) {
         setBanner((b) => (b?.warn ? null : b))
       }
+      // the title bar's «Нужно решение» follows the thread status
+      if (item.event?.type === 'approval_requested' || item.event?.type === 'approval_resolved') void refreshThreads()
       if (wasRunning && !stream.running(v)) {
         void refreshThreads()
         for (const ms of BADGE_AFTER_TURN_MS) setTimeout(() => void refreshPending(), ms)
@@ -163,6 +165,11 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape' && stream.running(view.get())) {
+      e.preventDefault()
+      void stop()
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       void send()
@@ -199,11 +206,25 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
 
   const lastPending = stream.pendingApprovals(v).at(-1)?.callId
   const defaultLabel = data.settings.default_model ? `${t.defaultModel} (${data.settings.default_model})` : t.defaultModel
-  const title = data.threads?.find((th) => th.id === v.threadId)?.title
+  const thread = data.threads?.find((th) => th.id === v.threadId)
+  const title = thread?.title
+  const chosen = model || data.settings.default_model || ''
+  const local = chosen.split('/')[0] === 'ollama'
+  const totalTokens = Object.values(v.turns).reduce((n, x) => n + (x.inputTokens ?? 0) + (x.outputTokens ?? 0), 0)
+  const last = v.entries.at(-1)
+  const thinking = running && (!last || last.kind === 'user')
+
+  // Consecutive tool calls of a turn are one activity line (prototype .activity).
+  const blocks: (stream.Entry | stream.ToolEntry[])[] = []
+  for (const e of v.entries) {
+    const prev = blocks.at(-1)
+    if (e.kind === 'tool' && Array.isArray(prev) && prev[0].turnId === e.turnId) prev.push(e)
+    else blocks.push(e.kind === 'tool' ? [e] : e)
+  }
 
   return (
-    <div className={cn('flex h-full flex-col', !active && 'hidden')} data-testid="chat">
-      {data.banner && (
+    <div className={cn('lh-chat', !active && 'hidden')} data-testid="chat">
+      {data.banner ? (
         <div
           role={data.banner.warn ? 'status' : 'alert'}
           className={cn(
@@ -215,23 +236,38 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
         >
           {data.banner.text}
         </div>
+      ) : (
+        <div />
       )}
-      <div
-        ref={box}
-        onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-auto"
-        role="log"
-        aria-label={title || t.emptyChatTitle}
-        aria-live="off"
-      >
-        <div className="mx-auto flex max-w-(--lh-size-content-max) flex-col gap-4 px-8 pt-6 pb-8">
-          {v.entries.length === 0 && (
-            <div className="pt-10 text-center">
-              <h1 className="m-0 text-title font-semibold">{t.emptyChatTitle}</h1>
-              <p className="mt-1 text-fg-2">{t.emptyChatText}</p>
+      <div ref={box} onScroll={onScroll} className="thread" role="log" aria-label={title || t.emptyChatTitle} aria-live="off">
+        <div className="thread-in">
+          <div className="mb-5 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="t-section truncate">{title || t.emptyChatTitle}</h1>
+              {thread ? (
+                <span className="text-small text-fg-2">{t.threadStarted(shortTime(thread.created_at))}</span>
+              ) : (
+                <span className="text-small text-fg-2">{t.emptyChatText}</span>
+              )}
             </div>
-          )}
-          {v.entries.map((e) => {
+            <div className="flex shrink-0 items-center gap-1">
+              <Extended>
+                {totalTokens > 0 && <span className="mr-2 text-small text-fg-2 tabular">{t.threadTokens(totalTokens)}</span>}
+              </Extended>
+              <ThreadsMenu current={v.threadId} />
+            </div>
+          </div>
+          {blocks.map((b) => {
+            if (Array.isArray(b)) {
+              return b.length === 1 ? (
+                <div key={b[0].key} className="activity">
+                  <ToolCallLine tool={toolCall(b[0])} />
+                </div>
+              ) : (
+                <ActivityGroup key={b[0].key} tools={b} />
+              )
+            }
+            const e = b
             const seqProps =
               'seq' in e && typeof e.seq === 'number'
                 ? {
@@ -249,26 +285,35 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
                 )
               case 'assistant': {
                 const ids = stream.usedFacts(v, e)
+                const meta = stream.turnMeta(v, e)
+                const footer =
+                  ids.length > 0 || meta || e.stopped || e.partial ? (
+                    <div className="msg-meta">
+                      {(e.stopped || e.partial) && <span>{e.stopped ? t.stopped : t.partial}</span>}
+                      {ids.length > 0 && <UsedFacts ids={ids} onOpen={(factId) => navigate({ page: 'memory', factId })} />}
+                      <Extended>
+                        {meta && (
+                          <span data-testid="turn-meta">
+                            {[
+                              meta.model,
+                              meta.inputTokens !== null && meta.outputTokens !== null ? t.tokensInOut(meta.inputTokens, meta.outputTokens) : null,
+                              meta.ms !== null ? t.seconds(meta.ms) : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </Extended>
+                    </div>
+                  ) : null
                 return (
-                  <div
-                    key={e.key}
-                    {...seqProps}
-                    className={cn('flex flex-col gap-1', hl && 'rounded-md ring-2 ring-attention-border')}
-                  >
-                    <MessageBubble role="assistant" streaming={e.streaming}>
+                  <div key={e.key} {...seqProps} className={cn(hl && 'rounded-md ring-2 ring-attention-border')}>
+                    <MessageBubble role="assistant" streaming={e.streaming} after={footer}>
                       {e.text}
                     </MessageBubble>
-                    {(e.stopped || e.partial) && (
-                      <span className="text-small text-fg-2">{e.stopped ? t.stopped : t.partial}</span>
-                    )}
-                    {ids.length > 0 && (
-                      <UsedFacts ids={ids} onOpen={(factId) => navigate({ page: 'memory', factId })} />
-                    )}
                   </div>
                 )
               }
-              case 'tool':
-                return <ToolCallLine key={e.key} tool={toolCall(e)} />
               case 'approval':
                 return (
                   <ApprovalCard
@@ -281,29 +326,39 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
                 )
               case 'error':
                 return (
-                  <p key={e.key} className="m-0 text-danger-fg" data-testid="turn-error">
+                  <p key={e.key} className="msg text-body text-danger-fg" data-testid="turn-error">
                     {t.errorTitle}: {errorText(e.errorClass, e.message)}
                   </p>
                 )
               case 'stopped':
                 return (
-                  <p key={e.key} className="m-0 text-small text-fg-2" data-testid="turn-stopped">
+                  <p key={e.key} className="msg text-small text-fg-2" data-testid="turn-stopped">
                     {t.stopped}
                   </p>
                 )
+              default:
+                return null
             }
           })}
+          {thinking && (
+            <div className="msg">
+              <span className="thinking" role="status">
+                <span className="dot active" aria-hidden />
+                {t.thinking}
+              </span>
+            </div>
+          )}
         </div>
       </div>
-      <form
-        className="mx-auto w-full max-w-(--lh-size-content-max) px-8 pb-5"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void send()
-        }}
-      >
-        <div className="flex flex-col gap-2 rounded-md border border-control bg-surface p-2 focus-within:border-ring">
-          <Textarea
+      <div className="composer-wrap">
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void send()
+          }}
+        >
+          <textarea
             ref={input}
             aria-label={t.composerLabel}
             placeholder={t.composerPlaceholder}
@@ -312,39 +367,108 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
             onKeyDown={onKeyDown}
             rows={2}
             autoFocus
-            className="min-h-12 border-0 bg-transparent focus-visible:border-0"
           />
-          <div className="flex items-center gap-2">
-            <NativeSelect
-              aria-label={t.model}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="max-w-72 text-small"
-            >
+          <div className="composer-bar">
+            <span className={local ? 'dot local' : 'dot cloud'} aria-hidden />
+            <select className="select-lite" aria-label={t.model} value={model} onChange={(e) => setModel(e.target.value)}>
               <option value="">{defaultLabel}</option>
               {modelOptions(data.models).map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
               ))}
-            </NativeSelect>
-            <span className="flex-1" />
-            {running && (
-              <Button type="button" onClick={stop}>
-                <Square aria-hidden className="size-3" />
-                {t.stop}
+            </select>
+            <span className="push" />
+            {running ? (
+              <Button type="button" onClick={stop} aria-keyshortcuts="Escape">
+                <Icon name="stop" size={12} />
+                {t.stop} <Kbd aria-hidden>Esc</Kbd>
+              </Button>
+            ) : (
+              <Button type="submit" variant="primary" disabled={sending} aria-label={t.send} aria-keyshortcuts="Enter">
+                <Icon name="send" size={14} strokeWidth={1.8} />
+                <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">
+                  ⏎
+                </Kbd>
               </Button>
             )}
-            <Button type="submit" variant="primary" disabled={sending} aria-keyshortcuts="Enter">
-              <ArrowUp aria-hidden />
-              {t.send}
-              <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">
-                ↩
-              </Kbd>
-            </Button>
           </div>
-        </div>
-      </form>
+        </form>
+      </div>
     </div>
+  )
+}
+
+/** Several tool calls of one turn: one collapsed line «Искал в памяти · Прочитал файл — 2 шага, 0,2 с». */
+function ActivityGroup({ tools }: { tools: stream.ToolEntry[] }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const busy = tools.find((x) => x.status === 'running' || x.status === 'awaiting_approval')
+  const labels = [...new Set(tools.map((x) => t.toolDoing[x.tool] ?? x.tool))]
+  const ms = tools.reduce((n, x) => n + (x.durationMs ?? 0), 0)
+  const summary = `${labels.slice(0, 3).join(' · ')}${labels.length > 3 ? ' …' : ''} — ${t.steps(tools.length)}${ms ? `, ${t.seconds(ms)}` : ''}`
+  return (
+    <div className="activity" data-testid="activity">
+      <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen((o) => !o)}>
+        {busy ? <span className="dot active" aria-hidden /> : <span className="chev" aria-hidden>▸</span>}
+        <span>{busy ? `${t.working} ${summary}` : summary}</span>
+      </button>
+      {open && (
+        <div id={id} className="steps">
+          {tools.map((x) => (
+            <ToolCallLine key={x.key} tool={toolCall(x)} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The threads of the chat (prototype: the chat screen owns its conversations). */
+function ThreadsMenu({ current }: { current: string | null }) {
+  const { threads } = useData()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="sm" aria-label={t.threadsMenu}>
+            {t.threadsMenu}
+            <Icon name="chevronDown" size={12} />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-80 p-1">
+          {!threads?.length ? (
+            <p className="m-0 px-2 py-1.5 text-small text-fg-2">{t.noThreads}</p>
+          ) : (
+            <ul className="m-0 flex max-h-80 list-none flex-col gap-px overflow-auto p-0" aria-label={t.navThreads}>
+              {threads.map((th) => (
+                <li key={th.id}>
+                  <a
+                    href={`#/chat/${encodeURIComponent(th.id)}`}
+                    aria-current={th.id === current ? 'page' : undefined}
+                    className="nav-item h-auto py-1"
+                    onClick={() => setOpen(false)}
+                  >
+                    <span className="label">{th.title || t.untitled}</span>
+                    {th.status === 'waiting_approval' && <span className="count attn">!</span>}
+                    <span className="count">{shortTime(th.updated_at)}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </PopoverContent>
+      </Popover>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`${t.newThread} (⌘N)`}
+        title={`${t.newThread} (⌘N)`}
+        onClick={() => navigate({ page: 'chat' })}
+      >
+        <Icon name="plus" />
+      </Button>
+    </>
   )
 }

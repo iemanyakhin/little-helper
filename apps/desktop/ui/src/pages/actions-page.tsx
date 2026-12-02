@@ -1,66 +1,127 @@
+import { useState } from 'react'
 import { useMode } from '@/app/mode'
 import { Empty, ErrorLine, Page, Section, Table, Td, Th, useLoad } from '@/components/lh/page'
-import { Badge } from '@/components/ui/badge'
-import { invoke } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { invoke, type TaskItem } from '@/lib/api'
 import { shortDate } from '@/lib/chat/format'
 import { byContext } from '@/lib/tasks'
 import { t } from '@/strings'
+import { ActionRow, useComplete } from './today-page'
 
-/** Actions: next actions by context; Extended mode shows them as a table with more columns. */
+const ALL = ''
+
+/**
+ * Actions (prototype next.html): next actions by context with a context filter ("what now");
+ * Extended mode shows one table with more columns. Waiting and Someday open below.
+ */
 export function ActionsPage() {
   const [mode] = useMode()
-  const { data, error } = useLoad(() => invoke('tasks_list', { status: 'next' }))
-  const groups = data ? byContext(data, t.actionsNoContext) : []
+  const { data, error } = useLoad(async () => {
+    const [next, waiting, someday] = await Promise.all([
+      invoke('tasks_list', { status: 'next' }),
+      invoke('tasks_list', { status: 'waiting' }),
+      invoke('tasks_list', { status: 'someday' }),
+    ])
+    return { next, waiting, someday }
+  })
+  const [ctx, setCtx] = useState(ALL)
+  const [list, setList] = useState<'waiting' | 'someday' | null>(null)
+  const { done, complete, error: doneError } = useComplete()
+  const groups = data ? byContext(data.next, t.actionsNoContext) : []
+  const shown = ctx === ALL ? groups : groups.filter(([c]) => c === ctx)
 
   return (
-    <Page wide={mode === 'extended'} title={t.navActions} lead={t.actionsLead}>
-      {error && <ErrorLine text={error} />}
-      {data && !data.length && <Empty>{t.actionsEmpty}</Empty>}
-      {data && data.length > 0 && mode === 'simple' && (
-        <div className="flex flex-col gap-4">
-          {groups.map(([ctx, items]) => (
-            <Section key={ctx} title={ctx}>
-              <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={ctx}>
-                {items.map((i) => (
-                  <li key={i.id} className="flex items-center gap-2 rounded-sm border border-line bg-surface px-3 py-2" data-testid="action">
-                    <span className="flex-1">{i.title}</span>
-                    {i.due?.display && <Badge variant="outline">{i.due.display}</Badge>}
-                    {i.estimate_min ? <span className="text-small text-fg-2 tabular">{t.minutes(i.estimate_min)}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            </Section>
-          ))}
-        </div>
-      )}
-      {data && data.length > 0 && mode === 'extended' && (
-        <Table aria-label={t.navActions}>
-          <thead>
-            <tr>
-              <Th>{t.actionsTitle}</Th>
-              <Th>{t.actionsContext}</Th>
-              <Th>{t.actionsDue}</Th>
-              <Th>{t.actionsEnergy}</Th>
-              <Th num>{t.actionsEstimate}</Th>
-              <Th>{t.actionsCreated}</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.flatMap(([, items]) =>
-              items.map((i) => (
-                <tr key={i.id} data-testid="action">
-                  <Td>{i.title}</Td>
-                  <Td>{i.contexts.join(', ') || '—'}</Td>
-                  <Td className="tabular">{i.due?.display ?? i.due?.value ?? '—'}</Td>
-                  <Td>{i.energy ? (t.energy[i.energy] ?? i.energy) : '—'}</Td>
-                  <Td num>{i.estimate_min ? t.minutes(i.estimate_min) : '—'}</Td>
-                  <Td className="tabular">{shortDate(i.created_at)}</Td>
+    <Page wide title={t.actionsHeading} lead={t.actionsLead}>
+      {(error || doneError) && <ErrorLine text={(error || doneError)!} />}
+      {data && !data.next.length && <Empty>{t.actionsEmpty}</Empty>}
+      {data && data.next.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="seg" role="group" aria-label={t.actionsContext}>
+              {[ALL, ...groups.map(([c]) => c)].map((c) => (
+                <button key={c || 'all'} type="button" aria-pressed={ctx === c} onClick={() => setCtx(c)}>
+                  {c || t.actionsAll}
+                </button>
+              ))}
+            </div>
+          </div>
+          {mode === 'simple' ? (
+            shown.map(([c, items]) => (
+              <Section key={c} title={c} aside={<span className="tabular">{items.length}</span>} first>
+                <ul className="list" aria-label={c}>
+                  {items.map((i) => (
+                    <ActionRow
+                      key={i.id}
+                      item={i}
+                      testId="action"
+                      showContext={false}
+                      done={done.has(i.id)}
+                      onDone={() => void complete(i.id)}
+                    />
+                  ))}
+                </ul>
+              </Section>
+            ))
+          ) : (
+            <Table aria-label={t.navActions}>
+              <thead>
+                <tr>
+                  <Th>{t.actionsTitle}</Th>
+                  <Th>{t.actionsContext}</Th>
+                  <Th>{t.actionsDue}</Th>
+                  <Th>{t.actionsEnergy}</Th>
+                  <Th num>{t.actionsEstimate}</Th>
+                  <Th>{t.actionsCreated}</Th>
                 </tr>
-              )),
-            )}
-          </tbody>
-        </Table>
+              </thead>
+              <tbody>
+                {shown.flatMap(([, items]) =>
+                  items.map((i) => (
+                    <tr key={i.id} data-testid="action">
+                      <Td>{i.title}</Td>
+                      <Td>{i.contexts[0] ? <span className="chip ctx">{i.contexts.join(', ')}</span> : '—'}</Td>
+                      <Td className="tabular">{i.due?.display ?? i.due?.value ?? '—'}</Td>
+                      <Td>{i.energy ? (t.energy[i.energy] ?? i.energy) : '—'}</Td>
+                      <Td num>{i.estimate_min ? t.minutes(i.estimate_min) : '—'}</Td>
+                      <Td className="text-fg-2">{shortDate(i.created_at)}</Td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </Table>
+          )}
+        </>
+      )}
+      {data && (
+        <section className="mt-2">
+          <div className="btn-row">
+            <Button variant="ghost" aria-pressed={list === 'waiting'} onClick={() => setList(list === 'waiting' ? null : 'waiting')}>
+              {t.actionsWaiting(data.waiting.length)}
+            </Button>
+            <Button variant="ghost" aria-pressed={list === 'someday'} onClick={() => setList(list === 'someday' ? null : 'someday')}>
+              {t.actionsSomeday(data.someday.length)}
+            </Button>
+          </div>
+          {list && <PlainList items={list === 'waiting' ? data.waiting : data.someday} label={list === 'waiting' ? t.todayWaiting : t.clarifyKind.someday} />}
+        </section>
       )}
     </Page>
+  )
+}
+
+function PlainList({ items, label }: { items: TaskItem[]; label: string }) {
+  if (!items.length) return <p className="mt-2 mb-0 text-fg-2">{t.listEmpty}</p>
+  return (
+    <ul className="list mt-2" aria-label={label}>
+      {items.map((i) => (
+        <li key={i.id} className="lh-row">
+          <span className="title">
+            {i.waiting_on ? <b className="font-medium">{i.waiting_on} — </b> : null}
+            {i.title}
+          </span>
+          {i.due?.display && <span className="meta">{t.dueLabel(i.due.display)}</span>}
+        </li>
+      ))}
+    </ul>
   )
 }

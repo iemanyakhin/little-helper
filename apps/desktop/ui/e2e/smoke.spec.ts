@@ -34,8 +34,8 @@ test('UI under the app CSP', async ({ page }) => {
   // ⌘K with a query typed in the wrong layout
   await page.keyboard.press('Meta+k')
   const palette = page.getByRole('dialog')
-  await palette.getByRole('combobox').fill('ctujlyz')
-  await expect(palette.getByRole('option').first()).toHaveText(/Сегодня/)
+  await palette.getByRole('combobox').fill('gfvznm')
+  await expect(palette.getByRole('option').first()).toHaveText(/Память/)
   await page.keyboard.press('Escape')
   await expect(palette).toBeHidden()
 
@@ -88,7 +88,10 @@ for (const theme of ['light', 'dark'] as const) {
 test('legacy interface reachable', async ({ page }) => {
   await withFake(page, { threads: [{ id: 'th-1', title: 'Старый разговор', events: [] }] })
   await page.goto('/')
-  await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Старый интерфейс' }).click()
+  // ⌘K only (prototypes v1: not in the sidebar)
+  await page.getByRole('button', { name: /Поиск и команды/ }).click()
+  await page.getByRole('combobox').fill('старый')
+  await page.getByRole('option', { name: /Старый интерфейс/ }).click()
   await expect(page).toHaveURL(/\/legacy\/index\.html$/)
   // the legacy chat works against the same app commands
   await expect(page.getByText('Старый разговор')).toBeVisible()

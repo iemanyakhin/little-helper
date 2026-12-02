@@ -13,7 +13,12 @@ async function ask(text: string) {
   return user
 }
 
-const threadList = () => screen.getByRole('list', { name: 'Разговоры' })
+/** The conversations menu of the chat header (prototypes v1: no thread list in the sidebar). */
+async function threadList() {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Разговоры' }))
+  return screen.findByRole('list', { name: 'Разговоры' })
+}
 
 describe('startup and service', () => {
   it('daemon down then installed', async () => {
@@ -45,12 +50,13 @@ describe('main window chat', () => {
     const { fake } = renderApp({ threads: [{ id: 'old', title: 'Старый разговор', events: [] }] })
     await ask('Привет')
     const log = screen.getByRole('log')
-    await within(log).findByText('Привет')
+    expect(await within(log).findByTestId('msg-user')).toHaveTextContent('Привет')
     // the answer streams in: first a part, then the whole text
     await waitFor(() => expect(within(log).getByTestId('msg-assistant')).toHaveTextContent(/^.*Отв/))
     await within(log).findByText('Ответ: Привет')
     // the new thread is at the top of the list, and the window shows it
-    await waitFor(() => expect(within(threadList()).getAllByRole('link')[0]).toHaveTextContent('Привет'))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: /Привет/ })).toBeInTheDocument())
+    expect(within(await threadList()).getAllByRole('link')[0]).toHaveTextContent('Привет')
     const id = [...fake.threads.keys()].find((k) => k !== 'old')!
     expect(window.location.hash).toBe(`#/chat/${id}`)
     // create → follow → send: the first answer streams from its first delta
@@ -96,13 +102,14 @@ describe('main window chat', () => {
       ],
     })
     const user = userEvent.setup()
-    await user.click(await within(await screen.findByRole('list', { name: 'Разговоры' })).findByRole('link', { name: /Про чай/ }))
+    await screen.findByRole('button', { name: 'Разговоры' })
+    await user.click(await within(await threadList()).findByRole('link', { name: /Про чай/ }))
     const log = screen.getByRole('log')
     await within(log).findByText('Чай.')
     expect(within(log).getByText('Что я пью?')).toBeInTheDocument()
     // the tool call is one collapsed line with its status; the result shows when expanded
     const line = within(log).getByTestId('tool-line')
-    expect(line).toHaveTextContent(/memory_search\s*· готово · 7 мс/)
+    expect(line).toHaveTextContent(/Искал в памяти\s*· готово · 7 мс/)
     await user.click(within(line).getByRole('button'))
     expect(within(line).getByText('1 факт')).toBeInTheDocument()
   })
@@ -133,7 +140,7 @@ describe('approval cards', () => {
     const user = await ask('Запиши файл')
     const card = await screen.findByTestId('approval')
     expect(card).toHaveAttribute('data-status', 'pending')
-    expect(within(card).getByRole('heading', { name: 'fs_write' })).toBeInTheDocument()
+    expect(within(card).getByRole('heading', { name: 'Записать файл notes/plan.md' })).toBeInTheDocument()
     expect(card).toHaveTextContent('изменение данных')
     expect(within(card).getByTestId('diff')).toHaveTextContent('notes/plan.md')
     // the tool line waits below the card, not shown as running

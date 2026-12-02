@@ -43,20 +43,23 @@ describe('mode persisted in settings', () => {
     const { fake } = renderApp({ uiMode: 'simple' })
     await ready()
     const user = userEvent.setup()
-    await user.click(screen.getByRole('switch', { name: 'Расширенный режим' }))
+    // ⌘K: the mode is a command, not a title bar switch (prototypes v1)
+    const p = await palette('расширенный')
+    await p.user.click(within(p.dialog).getByRole('option', { name: /Расширенный режим/ }))
     await waitFor(() => expect(called(fake, 'set_ui_mode')).toEqual([{ mode: 'extended' }]))
     expect(fake.settings.values.ui).toEqual({ mode: 'extended' })
     // back to Simple from the Settings page writes again
     await user.click(within(nav()).getByRole('link', { name: 'Настройки' }))
-    const sw = await screen.findAllByRole('switch', { name: 'Расширенный режим' })
-    await user.click(sw[sw.length - 1])
+    const group = await screen.findByRole('group', { name: 'Режим интерфейса' })
+    expect(within(group).getByRole('button', { name: 'Расширенный' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(within(group).getByRole('button', { name: 'Простой' }))
     await waitFor(() => expect(fake.settings.values.ui).toEqual({ mode: 'simple' }))
   })
 })
 
 describe('extended-only screens', () => {
   it('section only in Extended mode', async () => {
-    renderApp({}, { mode: 'simple' })
+    renderApp({ productivity: true }, { mode: 'simple' })
     await ready()
     expect(within(nav()).queryByRole('link', { name: 'Активность' })).toBeNull()
     for (const name of ['Сегодня', 'Входящие', 'Действия'])
@@ -66,7 +69,8 @@ describe('extended-only screens', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Активность' })).toBeInTheDocument()
     // Extended adds the section, the Simple items stay where they were
     const before = within(nav()).getAllByRole('link').map((l) => l.textContent)
-    await user.click(screen.getByRole('switch', { name: 'Расширенный режим' }))
+    const p = await palette('расширенный')
+    await p.user.click(within(p.dialog).getByRole('option', { name: /Расширенный режим/ }))
     for (const name of ['Активность', 'Модели и расход', 'Разрешения', 'Журнал MCP', 'Отладка памяти'])
       expect(within(nav()).getByRole('link', { name })).toBeInTheDocument()
     const after = within(nav()).getAllByRole('link').map((l) => l.textContent)
@@ -111,10 +115,10 @@ describe('extended-only screens', () => {
     const table = await screen.findByRole('table', { name: 'По моделям' })
     const rows = within(table).getAllByRole('row')
     expect(rows[1]).toHaveTextContent('openrouter/mistral-nemo')
-    expect(rows[1]).toHaveTextContent('0,0123 $')
+    expect(rows[1]).toHaveTextContent('0,012 $')
     expect(rows[2]).toHaveTextContent('нет цены')
     expect(screen.getByText(/Нет цены для: chatgpt\/gpt-6-luna/)).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: /Токены по дням/ })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /Расход по дням за 30 дней, максимум 0,012 \$/ })).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Провайдеры' })).toHaveTextContent('fake')
   })
 
@@ -169,7 +173,7 @@ describe('extended-only screens', () => {
     const hits = await screen.findAllByTestId('hit')
     expect(hits).toHaveLength(2)
     expect(hits[0]).toHaveTextContent('рыжий')
-    expect(hits[0]).toHaveTextContent('0.0333')
+    expect(hits[0]).toHaveTextContent('0,0333')
     expect(called(fake, 'memory_search')[0]).toEqual({ q: 'Шарик рыжий', limit: 20, history: false })
     await user.click(screen.getByRole('button', { name: 'Переиндексировать' }))
     expect(await screen.findByText('Индекс пересобран: 3 фактов')).toBeInTheDocument()
@@ -185,6 +189,7 @@ describe('today, inbox and actions', () => {
           { id: 'i2', text: 'идея для книги' },
         ],
         suggestions: { i1: { kind: 'action', next_action: 'Позвонить в банк', context: '@телефон', reason: 'Звонок' } },
+        productivity: true,
       },
       { hash: '#/inbox' },
     )
@@ -194,6 +199,7 @@ describe('today, inbox and actions', () => {
     expect(within(card).queryByTestId('inbox-extended')).toBeNull()
     await user.click(within(card).getByRole('button', { name: 'Принять' }))
     await waitFor(() => expect(screen.queryByRole('listitem', { name: 'банк позвонить' })).toBeNull())
+    expect(screen.getByTestId('inbox-resolved')).toHaveTextContent(/✓ В «Следующие действия»\s*— банк позвонить/)
     expect(called(fake, 'inbox_accept')).toEqual([{ id: 'i1' }])
     // the other item has no suggestion yet: ask for one
     const other = screen.getByRole('listitem', { name: 'идея для книги' })
@@ -237,7 +243,7 @@ describe('today, inbox and actions', () => {
       },
       { hash: '#/today' },
     )
-    expect(await screen.findByText('Во входящих: 2')).toBeInTheDocument()
+    expect(await screen.findByText('Во входящих 2')).toBeInTheDocument()
     // the order is the daemon's ranking (`tasks_now`), not picked by the page
     expect(called(fake, 'tasks_now')).toEqual([{ limit: 5 }])
     const now = screen.getAllByTestId('now-item')

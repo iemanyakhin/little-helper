@@ -242,6 +242,47 @@ export interface ClarifySuggestion {
   warnings?: string[]
   model: string
   created_at: string
+  /** All parts when the item holds two or more actions (part 1 is also the flat fields). */
+  parts?: ClarifyPart[]
+  /** Words of the item are in no part (`warnings` quotes them): check before accepting. */
+  incomplete?: boolean
+}
+
+/** One part of a split suggestion (add-clarify-split). */
+export interface ClarifyPart {
+  /** The fragment of the item text the part comes from. */
+  text?: string
+  kind: string
+  next_action?: string
+  project?: string
+  context?: string
+  due_phrase?: string
+  due?: SuggestedDate
+  waiting_on?: string
+  energy?: string
+  estimate_min?: number
+  two_minute?: boolean
+  reason?: string
+  warnings?: string[]
+}
+
+/** Edits of one suggestion part on accept (`ClarifyEdit`; `due` is a phrase). */
+export interface ClarifyEdit {
+  kind?: string
+  next_action?: string
+  project?: string
+  context?: string
+  due?: string
+  waiting_on?: string
+  energy?: string
+  estimate_min?: number
+}
+
+/** `AcceptRequest`: `edit` is part 1; `parts` edit single parts (1-based). */
+export interface AcceptRequest {
+  edit?: ClarifyEdit
+  done?: boolean
+  parts?: { part: number; edit?: ClarifyEdit; done?: boolean }[]
 }
 
 export interface ClarifyCard {
@@ -334,8 +375,9 @@ export interface Commands {
   inbox_list: [{ status: string }, InboxItem[]]
   inbox_suggestions: [undefined, ClarifyCard[]]
   inbox_clarify: [{ id: string }, ClarifyCard]
-  inbox_accept: [{ id: string }, { inbox: InboxItem; item?: TaskItem }]
-  inbox_reject: [{ id: string }, { id: string }]
+  inbox_accept: [{ id: string; request?: AcceptRequest }, { inbox: InboxItem; item?: TaskItem; items?: TaskItem[] }]
+  inbox_reject: [{ id: string; part?: number }, { id: string }]
+  task_complete: [{ id: string }, { item: TaskItem; project_stalled: boolean }]
   tasks_list: [{ status: string }, TaskItem[]]
   tasks_now: [{ limit: number | null }, NowAnswer]
 }

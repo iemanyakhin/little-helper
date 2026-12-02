@@ -63,7 +63,10 @@ test('chat: stream, approval, used facts, stop', async ({ page }) => {
   await page.getByRole('button', { name: 'Использованы факты (2)' }).click()
   await expect(page.getByRole('button', { name: 'Собаку зовут Шарик' })).toBeVisible()
   // the new thread is in the sidebar list
+  await expect(page.getByRole('heading', { level: 1, name: /Что любит Шарик\?/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Разговоры' }).click()
   await expect(page.getByRole('list', { name: 'Разговоры' }).getByRole('link').first()).toContainText('Что любит Шарик?')
+  await page.keyboard.press('Escape')
 
   // Stop during a slow answer
   await input.fill('Ответь медленно')
@@ -97,11 +100,14 @@ test('settings: the productivity module switch', async ({ page }) => {
   const problems = recordProblems(page)
   await withFake(page)
   await page.goto('/#/settings')
+  await page.getByRole('button', { name: 'Модули' }).click()
   const sw = page.getByRole('switch', { name: 'Продуктивность и цели', exact: true })
   await expect(sw).toHaveAttribute('aria-checked', 'false')
   await sw.click()
   await expect(sw).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByRole('switch', { name: 'Продуктивность и цели: Цели' })).toBeEnabled()
+  // the module's screens join the sidebar
+  await expect(page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Входящие' })).toBeVisible()
   await page.screenshot({ path: 'test-results/settings.png', fullPage: true })
   expect(problems).toEqual([])
 })
@@ -131,7 +137,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
       await expect(page.getByRole('navigation', { name: 'Little Helper' })).toBeVisible()
       if (hash === '#/chat/th-1') await expect(page.getByTestId('approval')).toBeVisible()
-      if (hash === '#/settings') await expect(page.getByTestId('module-productivity')).toBeVisible()
+      if (hash === '#/settings') await expect(page.getByRole('group', { name: 'Режим интерфейса' })).toBeVisible()
       await page.screenshot({ path: `test-results/${hash.slice(2).replace('/', '-')}-${theme}.png` })
       expect(await axe(page), hash).toEqual([])
     }

@@ -28,3 +28,11 @@
 - [x] 5.2 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 5.3 Manual, by the user (the app reads the Keychain): open the app, switch modes, check the Extended screens against real data; set `usage.prices` for paid models
 - [x] 5.4 After `add-tasks-lists` is on main: Today uses `GET /v1/now` and drops the preliminary note (`tasks_now` command; Vitest: today counts, extended today shows why an action is ranked)
+
+## 6. Prototypes v1 and split cards
+
+- [x] 6.1 Today, Inbox, Actions on the prototype rows and cards; ticking an action calls `task_complete` (new app command → `POST /v1/tasks/{id}/complete`; core, commands list, capability; `extended_screen_commands` checks it reaches the daemon)
+- [x] 6.2 Split cards (add-clarify-split): every part with its chips and warnings, accept all parts, edit one part (`inbox_accept` with `request.parts`), reject one part (`inbox_reject` with `part`), incomplete warning, «Принять все предложения» skips incomplete cards; `inbox_accept` / `inbox_reject` commands take the request / part
+- [x] 6.3 Actions: context filter, Waiting and Someday lists
+- [x] 6.4 Fake bridge: parts on accept and reject, `task_complete`, `usage` per period, thread status `waiting_approval`, `productivity` option
+- [x] 6.5 Vitest `src/pages/prototype-v1.test.tsx`: accept a split card, edit one part, reject one part, incomplete card left out of accept all, tick an action done, context filter

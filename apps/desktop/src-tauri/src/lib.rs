@@ -9,10 +9,10 @@ use std::sync::Mutex;
 
 use lh_client::StreamItem;
 use lh_proto::{
-    ActivityList, CandidateRejected, ClarifyCard, ClarifyOutcome, Decision, FactErased, FactHit,
-    GrantRevoked, InboxItem, McpAccess, MemoryCandidate, MemoryFact, ModelList, ModuleList,
-    NowAnswer, PermissionsView, Reindexed, Rejected, SettingsView, TaskItem, Thread, ThreadEvent,
-    UsageReport,
+    AcceptRequest, ActivityList, CandidateRejected, ClarifyCard, ClarifyOutcome, Decision,
+    FactErased, FactHit, GrantRevoked, InboxItem, McpAccess, MemoryCandidate, MemoryFact,
+    ModelList, ModuleList, NowAnswer, PermissionsView, Reindexed, Rejected, SettingsView, TaskItem,
+    Thread, ThreadEvent, UsageReport,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -253,13 +253,17 @@ async fn inbox_clarify(core: State<'_, Core>, id: String) -> Result<ClarifyCard>
 }
 
 #[tauri::command]
-async fn inbox_accept(core: State<'_, Core>, id: String) -> Result<ClarifyOutcome> {
-    core.inbox_accept(&id).await
+async fn inbox_accept(
+    core: State<'_, Core>,
+    id: String,
+    request: Option<AcceptRequest>,
+) -> Result<ClarifyOutcome> {
+    core.inbox_accept(&id, &request.unwrap_or_default()).await
 }
 
 #[tauri::command]
-async fn inbox_reject(core: State<'_, Core>, id: String) -> Result<Rejected> {
-    core.inbox_reject(&id).await
+async fn inbox_reject(core: State<'_, Core>, id: String, part: Option<usize>) -> Result<Rejected> {
+    core.inbox_reject(&id, part).await
 }
 
 #[tauri::command]
@@ -270,6 +274,11 @@ async fn tasks_list(core: State<'_, Core>, status: String) -> Result<Vec<TaskIte
 #[tauri::command]
 async fn tasks_now(core: State<'_, Core>, limit: Option<usize>) -> Result<NowAnswer> {
     core.tasks_now(limit).await
+}
+
+#[tauri::command]
+async fn task_complete(core: State<'_, Core>, id: String) -> Result<lh_proto::Completed> {
+    core.task_complete(&id).await
 }
 
 #[tauri::command]
@@ -482,6 +491,7 @@ pub fn run() {
             inbox_reject,
             tasks_list,
             tasks_now,
+            task_complete,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

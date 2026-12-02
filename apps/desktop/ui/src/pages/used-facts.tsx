@@ -26,19 +26,19 @@ export function UsedFacts({ ids, onOpen }: { ids: string[]; onOpen: (factId: str
   }
 
   return (
-    <div className="text-small text-fg-2" data-testid="used-facts">
+    <div className="contents" data-testid="used-facts">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         onClick={toggle}
-        className="inline-flex items-center gap-1 rounded-xs hover:text-fg"
+        className="link-btn inline-flex items-center gap-1 rounded-xs"
       >
         {usedFactsLabel(ids)}
         {open ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
       </button>
       {open && (
-        <ul id={listId} className="mt-1 mb-0 flex flex-col gap-1 rounded-md border border-line bg-surface py-2 pr-3 pl-7">
+        <ul id={listId} className="facts-pop mb-0 basis-full pl-7">
           {ids.map((id) => {
             const f = facts[id]
             return (

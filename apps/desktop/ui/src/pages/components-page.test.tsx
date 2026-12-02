@@ -23,6 +23,6 @@ describe('gallery', () => {
     renderWith(<ComponentsPage />, { mode: 'extended' })
     expect(screen.getByTestId('extended-note')).toBeInTheDocument()
     expect(screen.getAllByTestId('gallery-section')).toHaveLength(SPEC_LIST.length)
-    expect(screen.getByText('gpt-6-luna', { selector: 'span.font-mono' })).toBeInTheDocument()
+    expect(screen.getAllByText('gpt-6-luna').length).toBeGreaterThan(0)
   })
 })

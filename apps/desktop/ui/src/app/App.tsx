@@ -1,30 +1,19 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Icon, type IconName } from '@/components/lh/icons'
+import { usd } from '@/components/lh/page'
 import {
-  Activity,
-  Blocks,
-  Brain,
-  Cpu,
-  History,
-  Inbox,
-  ListChecks,
-  MessageSquare,
-  Plug,
-  Plus,
-  ScanSearch,
-  Search,
-  Settings,
-  ShieldCheck,
-  Sun,
-} from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Sidebar, SidebarItem, SidebarLayout, SidebarSection, SidebarSpacer, StatusBar } from '@/components/lh/sidebar-layout'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Kbd } from '@/components/ui/kbd'
-import { Switch } from '@/components/ui/switch'
+  Sidebar,
+  SidebarItem,
+  SidebarLayout,
+  SidebarSection,
+  SidebarSeparator,
+  SidebarSpacer,
+  StatusBar,
+} from '@/components/lh/sidebar-layout'
 import { toast, Toaster } from '@/components/ui/toast'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { invoke, type ModelList, type SettingsView, type Thread } from '@/lib/api'
-import { commandError, shortTime } from '@/lib/chat/format'
+import { inApp, invoke, type ModelList, type SettingsView, type Thread } from '@/lib/api'
+import { commandError } from '@/lib/chat/format'
 import { openUrl } from '@/lib/nav'
 import type { Store } from '@/lib/store'
 import { LEGACY, listen } from '@/lib/tauri'
@@ -109,13 +98,30 @@ function Main() {
   return <Shell version={status.version} onDown={(error) => setStatus({ kind: 'service', error })} />
 }
 
+/** Is the "Productivity and goals" module on (its screens are in the sidebar only then). */
+export const productivityOn = (s: SettingsView) =>
+  Boolean((s.values?.modules as { productivity?: { enabled?: boolean } } | undefined)?.productivity?.enabled)
+
+/** Providers that run on this machine (lh-models presets: `ollama` is the local one). */
+const LOCAL_PROVIDERS = ['ollama']
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+
+/** Status bar figures (Extended): today's spend and the memory size, when the daemon reports them. */
+interface Figures {
+  todayUsd: number | null
+  facts: number | null
+}
+
 function Shell({ version, onDown }: { version: string | null; onDown: (error: string | null) => void }) {
   const route = useRoute()
   const [mode, setMode] = useMode()
   const [, setTheme] = useTheme()
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [sidebarHidden, setSidebarHidden] = useState(false)
   const [threads, setThreads] = useState<Thread[] | null>(null)
   const [pending, setPending] = useState(0)
+  const [inbox, setInbox] = useState<number | null>(null)
+  const [figures, setFigures] = useState<Figures>({ todayUsd: null, facts: null })
   const [models, setModels] = useState<ModelList | null>(null)
   const [settings, setSettings] = useState<SettingsView>({ default_model: null })
   const [banner, setBanner] = useState<Banner | null>(null)
@@ -126,6 +132,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   const [lastChat, setLastChat] = useState<Route>(route.page === 'chat' ? route : { page: 'chat' })
   if (route.page === 'chat' && route !== lastChat) setLastChat(route)
   const chatRoute = route.page === 'chat' ? route : lastChat
+  const productivity = productivityOn(settings)
 
   const fail = useCallback(
     (e: unknown) => {
@@ -148,6 +155,13 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
       // the daemon is down: the chat shows that
     }
   }, [])
+  const refreshInbox = useCallback(async () => {
+    try {
+      setInbox((await invoke('inbox_list', { status: 'inbox' })).length)
+    } catch {
+      setInbox(null)
+    }
+  }, [])
   const reloadModels = useCallback(async () => {
     try {
       const [m, s] = await Promise.all([invoke('list_models'), invoke('get_settings')])
@@ -161,7 +175,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   }, [fail])
 
   // Main window: models and threads, then the first-run model choice (desktop-app
-  // "First-run default model"); the review badge is polled.
+  // "First-run default model"); the badges are polled.
   useEffect(() => {
     let live = true
     void (async () => {
@@ -169,19 +183,73 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
       void refreshPending()
       if (live && r && !r[1].default_model) setChoosing(true)
     })()
-    const timer = setInterval(() => void refreshPending(), BADGE_POLL_MS)
+    const timer = setInterval(() => {
+      void refreshPending()
+      void refreshThreads()
+    }, BADGE_POLL_MS)
     return () => {
       live = false
       clearInterval(timer)
     }
   }, [reloadModels, refreshThreads, refreshPending])
 
-  // ⌘K anywhere toggles the palette.
+  // The Inbox counter exists only with the productivity module.
+  useEffect(() => {
+    if (!productivity) return
+    void Promise.resolve().then(refreshInbox)
+    const timer = setInterval(() => void refreshInbox(), BADGE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [productivity, refreshInbox])
+
+  // Status bar figures, in Extended mode only (nothing is shown that the daemon did not report).
+  useEffect(() => {
+    if (mode !== 'extended') return
+    let live = true
+    const load = async () => {
+      const [u, f] = await Promise.allSettled([invoke('usage', { days: 1 }), invoke('memory_list')])
+      if (!live) return
+      setFigures({
+        todayUsd: u.status === 'fulfilled' ? u.value.total.cost_usd : null,
+        facts: f.status === 'fulfilled' ? f.value.filter((x) => !x.valid_to).length : null,
+      })
+    }
+    void load()
+    const timer = setInterval(() => void load(), BADGE_POLL_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [mode])
+
+  const chatRouteRef = useRef(chatRoute)
+  useEffect(() => {
+    chatRouteRef.current = chatRoute
+  })
+
+  // ⌘K palette, ⌘\ sidebar, ⌘N new chat, ⌘, settings, ⌘1…⌘6 screens (prototype app.js).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      const mod = e.metaKey || e.ctrlKey
+      if (!mod || e.altKey || e.shiftKey) return
+      const k = e.key.toLowerCase()
+      if (k === 'k' || k === 'л') {
         e.preventDefault()
         setPaletteOpen((o) => !o)
+      } else if (e.key === '\\') {
+        e.preventDefault()
+        setSidebarHidden((h) => !h)
+      } else if (k === 'n' || k === 'т') {
+        e.preventDefault()
+        navigate({ page: 'chat' })
+      } else if (e.key === ',') {
+        e.preventDefault()
+        navigate({ page: 'settings' })
+      } else if (/^[1-6]$/.test(e.key)) {
+        const page = SCREEN_KEYS[e.key]
+        if (page) {
+          e.preventDefault()
+          navigate(page === 'chat' ? chatRouteRef.current : { page })
+        }
       }
     }
     window.addEventListener('keydown', onKey)
@@ -207,6 +275,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
       pending,
       setPending,
       refreshPending,
+      inbox: productivity ? inbox : null,
+      refreshInbox,
       models,
       settings,
       setSettings,
@@ -216,7 +286,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
       fail,
       openModelChoice: () => setChoosing(true),
     }),
-    [threads, refreshThreads, pending, refreshPending, models, settings, reloadModelsQuietly, banner, fail],
+    [threads, refreshThreads, pending, refreshPending, inbox, productivity, refreshInbox, models, settings, reloadModelsQuietly, banner, fail],
   )
 
   const run = (c: Command) => {
@@ -251,6 +321,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         return openUrl(LEGACY.chat)
       case 'view.mode':
         return setMode(mode === 'extended' ? 'simple' : 'extended')
+      case 'view.sidebar':
+        return setSidebarHidden((h) => !h)
       case 'view.theme.system':
         return setTheme('system')
       case 'view.theme.light':
@@ -262,99 +334,140 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
     }
   }
 
+  // Threads waiting for an approval: the title bar pill and the chat counter.
+  const waiting = (threads ?? []).filter((th) => th.status === 'waiting_approval')
+  const provider = settings.default_model?.split('/')[0]
+  const local = provider ? LOCAL_PROVIDERS.includes(provider) : null
+
   const header = (
-    <header className="grid h-10 grid-cols-[1fr_minmax(0,420px)_1fr] items-center gap-4 border-b border-line bg-sidebar px-4">
-      <span className="font-semibold">{t.appTitle}</span>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="w-full justify-start bg-app text-fg-2"
-        onClick={() => setPaletteOpen(true)}
-        aria-keyshortcuts="Meta+K"
-      >
-        <Search aria-hidden />
-        <span className="flex-1 text-left">{t.searchHint}</span>
-        <Kbd>⌘K</Kbd>
-      </Button>
-      <label className="flex items-center justify-end gap-2 text-small text-fg-2">
-        {t.modeLabel}
-        <Switch checked={mode === 'extended'} onCheckedChange={(on) => setMode(on ? 'extended' : 'simple')} />
-      </label>
+    <header className="lh-titlebar" data-tauri-drag-region>
+      <div className="left" data-tauri-drag-region>
+        {/* room for the macOS traffic lights of the overlay title bar */}
+        {isMac && inApp() && <span className="w-14 shrink-0" data-tauri-drag-region aria-hidden />}
+        <button
+          type="button"
+          className="inline-grid size-(--lh-size-control) place-items-center rounded-sm text-fg-2 hover:bg-hover hover:text-fg"
+          onClick={() => setSidebarHidden((h) => !h)}
+          aria-label={sidebarHidden ? t.showSidebar : t.hideSidebar}
+          aria-pressed={!sidebarHidden}
+          aria-keyshortcuts="Meta+Backslash"
+        >
+          <Icon name="sidebar" />
+        </button>
+      </div>
+      <button type="button" className="lh-searchbtn" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Meta+K">
+        <Icon name="search" size={14} />
+        <span>{t.searchHint}</span>
+        <span className="lh-kbd">⌘K</span>
+      </button>
+      <div className="right" data-tauri-drag-region>
+        {waiting.length > 0 && (
+          <button
+            type="button"
+            className="inline-flex h-5 items-center rounded-xs bg-warning-bg px-1.5 text-caption font-medium whitespace-nowrap text-warning-fg tabular"
+            title={t.needDecisionHint}
+            onClick={() => navigate({ page: 'chat', threadId: waiting[0].id })}
+          >
+            {t.needDecision(waiting.length)}
+          </button>
+        )}
+        {local !== null && (
+          <span className="privacy" data-tauri-drag-region>
+            <span className={local ? 'dot local' : 'dot cloud'} aria-hidden />
+            {local ? t.localOnly : t.cloudAllowed}
+          </span>
+        )}
+      </div>
     </header>
+  )
+
+  const item = (page: Page, label: string, icon: IconName, count?: ReactNode) => (
+    <SidebarItem
+      key={page}
+      href={`#/${page}`}
+      current={route.page === page}
+      icon={<Icon name={icon} />}
+      count={count}
+      onClick={
+        page === 'chat'
+          ? (e) => {
+              e.preventDefault()
+              navigate(chatRoute)
+            }
+          : undefined
+      }
+    >
+      {label}
+    </SidebarItem>
   )
 
   const sidebar = (
     <Sidebar label={t.appTitle}>
-      <Button variant="primary" className="mb-2 w-full justify-start" onClick={() => navigate({ page: 'chat' })}>
-        <Plus aria-hidden />
-        {t.newThread}
-      </Button>
-      <SidebarItem href="#/today" current={route.page === 'today'} icon={<Sun aria-hidden />}>
-        {t.navToday}
-      </SidebarItem>
-      <SidebarItem href="#/inbox" current={route.page === 'inbox'} icon={<Inbox aria-hidden />}>
-        {t.navInbox}
-      </SidebarItem>
-      <SidebarItem href="#/actions" current={route.page === 'actions'} icon={<ListChecks aria-hidden />}>
-        {t.navActions}
-      </SidebarItem>
-      <SidebarItem
-        href="#/chat"
-        current={route.page === 'chat' && !route.threadId}
-        icon={<MessageSquare aria-hidden />}
-        onClick={(e) => {
-          e.preventDefault()
-          navigate(chatRoute)
-        }}
-      >
-        {t.navChat}
-      </SidebarItem>
-      <SidebarItem
-        href="#/memory"
-        current={route.page === 'memory'}
-        icon={<Brain aria-hidden />}
-        badge={pending ? <Badge variant="info" aria-label={`${t.memoryProposed}: ${pending}`}>{pending}</Badge> : undefined}
-      >
-        {t.navMemory}
-      </SidebarItem>
-      <SidebarItem href="#/settings" current={route.page === 'settings'} icon={<Settings aria-hidden />}>
-        {t.navSettings}
-      </SidebarItem>
+      {productivity && (
+        <>
+          {item('today', t.navToday, 'today')}
+          {item(
+            'inbox',
+            t.navInbox,
+            'inbox',
+            inbox && productivity ? (
+              <span className="count" aria-label={`${t.navInbox}: ${inbox}`}>
+                {inbox}
+              </span>
+            ) : undefined,
+          )}
+          {item('actions', t.navActions, 'next')}
+          <SidebarSeparator />
+        </>
+      )}
+      {item(
+        'chat',
+        t.navChat,
+        'chat',
+        waiting.length ? (
+          <span className="count attn" title={t.needDecisionHint} aria-label={`${t.needDecisionHint}: ${waiting.length}`}>
+            {waiting.length}
+          </span>
+        ) : undefined,
+      )}
+      {item(
+        'memory',
+        t.navMemory,
+        'memory',
+        pending ? (
+          <span className="count" aria-label={`${t.memoryProposed}: ${pending}`}>
+            {pending}
+          </span>
+        ) : undefined,
+      )}
       {mode === 'extended' && (
         <SidebarSection title={t.navExtended}>
-          {EXTENDED_NAV.map(([page, label, icon]) => (
-            <SidebarItem key={page} href={`#/${page}`} current={route.page === page} icon={icon}>
-              {label}
-            </SidebarItem>
-          ))}
+          {EXTENDED_NAV.map(([page, label, icon]) => item(page, label, icon))}
         </SidebarSection>
       )}
-      <SidebarSection title={t.navThreads}>
-        <ThreadList threads={threads} current={chatRoute.threadId} active={route.page === 'chat'} />
-      </SidebarSection>
       <SidebarSpacer />
-      <SidebarItem href={LEGACY.chat} icon={<History aria-hidden />}>
-        {t.navOldUi}
-      </SidebarItem>
-      <SidebarSection title={t.navDev}>
-        <SidebarItem href="#/components" current={route.page === 'components'} icon={<Blocks aria-hidden />}>
-          {t.navComponents}
-        </SidebarItem>
-      </SidebarSection>
+      {item('settings', t.navSettings, 'settings')}
     </Sidebar>
   )
+
+  const running = (threads ?? []).filter((th) => th.status !== 'idle').length
 
   return (
     <DataContext value={data}>
       <SidebarLayout
         header={header}
         sidebar={sidebar}
+        sidebarHidden={sidebarHidden}
         statusBar={
           <StatusBar data-testid="status-bar">
-            <span>
-              {t.statusDaemon} {version ?? ''}
+            <span className="inline-flex items-center gap-1.5" title={version ? `lhd ${version}` : undefined}>
+              <span className="dot ok" aria-hidden />
+              {t.statusRunning}
             </span>
-            <span>{settings.default_model ?? t.defaultModel}</span>
+            {settings.default_model && <span>{settings.default_model}</span>}
+            {running > 0 && <span>{t.statusRunningTurns(running)}</span>}
+            {figures.todayUsd !== null && <span>{t.statusToday(usd(figures.todayUsd))}</span>}
+            {figures.facts !== null && <span className="push">{t.statusFacts(figures.facts)}</span>}
           </StatusBar>
         }
       >
@@ -375,38 +488,20 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
           </Suspense>
         )}
       </SidebarLayout>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onRun={run} />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onRun={run} productivity={productivity} />
       <ModelChoiceDialog open={choosing} onOpenChange={setChoosing} />
     </DataContext>
   )
 }
 
-/** Extended-only screens (ui-research §5); ⌘K opens them in both modes. */
-const EXTENDED_NAV: [Page, string, ReactNode][] = [
-  ['activity', t.navActivity, <Activity aria-hidden key="i" />],
-  ['models', t.navModels, <Cpu aria-hidden key="i" />],
-  ['permissions', t.navPermissions, <ShieldCheck aria-hidden key="i" />],
-  ['mcp', t.navMcp, <Plug aria-hidden key="i" />],
-  ['memdebug', t.navMemDebug, <ScanSearch aria-hidden key="i" />],
-]
+/** ⌘1…⌘6 as in the prototype: Today, Inbox, Actions, (Goals), Chat, Memory. */
+const SCREEN_KEYS: Record<string, Page> = { '1': 'today', '2': 'inbox', '3': 'actions', '5': 'chat', '6': 'memory' }
 
-function ThreadList({ threads, current, active }: { threads: Thread[] | null; current?: string; active: boolean }) {
-  if (!threads) return null
-  if (!threads.length) return <p className="m-0 px-2 py-1 text-small text-fg-2">{t.noThreads}</p>
-  return (
-    <ul className="m-0 flex list-none flex-col gap-px p-0" aria-label={t.navThreads}>
-      {threads.map((th) => (
-        <li key={th.id}>
-          <SidebarItem
-            href={`#/chat/${encodeURIComponent(th.id)}`}
-            current={active && th.id === current}
-            className="h-auto flex-col items-start gap-0 py-1"
-          >
-            <span className="w-full truncate">{th.title || t.untitled}</span>
-            <span className="text-caption text-fg-2 tabular">{shortTime(th.updated_at)}</span>
-          </SidebarItem>
-        </li>
-      ))}
-    </ul>
-  )
-}
+/** Extended-only screens (ui-research §5); ⌘K opens them in both modes. */
+const EXTENDED_NAV: [Page, string, IconName][] = [
+  ['activity', t.navActivity, 'activity'],
+  ['models', t.navModels, 'models'],
+  ['permissions', t.navPermissions, 'permissions'],
+  ['mcp', t.navMcp, 'mcplog'],
+  ['memdebug', t.navMemDebug, 'search'],
+]

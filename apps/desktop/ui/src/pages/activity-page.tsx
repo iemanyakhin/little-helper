@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react'
 import { navigate } from '@/app/route'
 import { Empty, ErrorLine, num, Page, Table, Td, Th, useLoad, usd } from '@/components/lh/page'
-import { Badge } from '@/components/ui/badge'
+import { Icon } from '@/components/lh/icons'
 import { Button } from '@/components/ui/button'
 import { invoke, type ThreadEvent, type TurnSummary } from '@/lib/api'
 import { commandError, shortTime, truncate } from '@/lib/chat/format'
 import { t } from '@/strings'
 
-const STATUS_VARIANT = {
-  running: 'info',
-  finished: 'success',
-  failed: 'danger',
-  stopped: 'neutral',
-  interrupted: 'warning',
+/** Status dots of the prototype (design.html "agent states"): always with the text. */
+const STATUS_DOT = {
+  running: 'dot active',
+  finished: 'dot ok',
+  failed: 'dot err',
+  stopped: 'dot',
+  interrupted: 'dot warn',
 } as const
 
 /** Activity (Extended): recent turns of all threads and the trace of the selected one. */
@@ -35,7 +36,7 @@ export function ActivityPage() {
       {error && <ErrorLine text={error} />}
       {turns && !turns.length && <Empty>{t.activityEmpty}</Empty>}
       {turns && turns.length > 0 && (
-        <div className="flex flex-col gap-4">
+        <div className={selected ? 'grid grid-cols-[minmax(0,1fr)_var(--lh-size-inspector)] items-start gap-4' : 'flex flex-col gap-2'}>
           <Table aria-label={t.navActivity}>
             <thead>
               <tr>
@@ -52,7 +53,7 @@ export function ActivityPage() {
               {turns.map((r) => {
                 const on = selected?.turn_id === r.turn_id
                 return (
-                  <tr key={r.turn_id} className={on ? 'bg-selected' : undefined} data-testid="activity-row">
+                  <tr key={r.turn_id} className={on ? 'click selected' : 'click'} data-testid="activity-row">
                     <Td num>{shortTime(r.started_at)}</Td>
                     <Td>
                       <Button
@@ -65,9 +66,12 @@ export function ActivityPage() {
                         {r.thread_title || t.untitled}
                       </Button>
                     </Td>
-                    <Td className="font-mono text-small">{r.model}</Td>
+                    <Td>{r.model}</Td>
                     <Td>
-                      <Badge variant={STATUS_VARIANT[r.status] ?? 'neutral'}>{t.turnStatus[r.status] ?? r.status}</Badge>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className={STATUS_DOT[r.status] ?? 'dot'} aria-hidden />
+                        {t.turnStatus[r.status] ?? r.status}
+                      </span>
                     </Td>
                     <Td num>{r.tool_calls}</Td>
                     <Td num>
@@ -79,14 +83,14 @@ export function ActivityPage() {
               })}
             </tbody>
           </Table>
-          <Trace turn={selected} />
+          {selected ? <Trace turn={selected} onClose={() => setSelected(null)} /> : <p className="m-0 text-small text-fg-2">{t.activityTraceEmpty}</p>}
         </div>
       )}
     </Page>
   )
 }
 
-function Trace({ turn }: { turn: TurnSummary | null }) {
+function Trace({ turn, onClose }: { turn: TurnSummary | null; onClose: () => void }) {
   const [events, setEvents] = useState<ThreadEvent[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -106,8 +110,13 @@ function Trace({ turn }: { turn: TurnSummary | null }) {
   }, [turn])
 
   return (
-    <aside aria-label={t.activityTrace} className="rounded-md border border-line bg-surface p-3" data-testid="trace">
-      <h2 className="m-0 text-body-lg font-semibold">{t.activityTrace}</h2>
+    <aside aria-label={t.activityTrace} className="lh-card sticky top-0" data-testid="trace">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="t-section">{t.activityTrace}</h2>
+        <Button variant="ghost" size="icon" aria-label={t.close} onClick={onClose}>
+          <Icon name="close" />
+        </Button>
+      </div>
       {!turn && <p className="mb-0 text-small text-fg-2">{t.activityTraceEmpty}</p>}
       {turn && (
         <>

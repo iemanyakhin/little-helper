@@ -15,7 +15,8 @@ test("truncate counts characters", () => {
 test("tool line is one collapsed line with status", () => {
   const e: any = { kind: "tool", key: 1, turnId: "t", callId: "c", tool: "fs_read", args: { path: "a" }, status: "ok", content: "текст", durationMs: 12 };
   const line = toolCall(e);
-  assert.equal(line.label, "fs_read");
+  assert.equal(line.label, "Прочитал файл");
+  assert.equal(line.name, "fs_read");
   assert.equal(line.summary, "готово · 12 мс");
   assert.equal(line.args, '{"path":"a"}');
   assert.equal(line.detail, "текст");

@@ -1,6 +1,7 @@
 import { Pin } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useData } from '@/app/data'
+import { Extended } from '@/app/mode'
 import { navigate } from '@/app/route'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,6 +16,11 @@ import { commandError } from '@/lib/chat/format'
 import { createMemory, KINDS, kindLabel, mcpClientOf, sourceOf, validity, type MemoryController } from '@/lib/memory'
 import { cn } from '@/lib/utils'
 import { t } from '@/strings'
+
+/** Underline tabs of the prototype (.tabs) on the Radix tabs. */
+const TABS = 'lh-tabs h-auto w-full justify-start gap-4 rounded-none bg-transparent p-0'
+const TAB =
+  'h-auto rounded-none bg-transparent px-0 py-2 shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none'
 
 /**
  * Memory screen (memory-ui "Memory screen", "Review queue in the app"): facts with search,
@@ -83,24 +89,34 @@ export function MemoryPage({ highlight }: { highlight: string | null }) {
 
   const facts = m.visible()
   return (
-    <div className="mx-auto max-w-(--lh-size-content-max) px-8 pt-7 pb-12">
-      <h1 className="m-0 text-title font-semibold">{t.memoryTitle}</h1>
-      <p className="mt-1 mb-5 text-fg-2">{t.memoryLead}</p>
+    <div className="screen center">
+      <div className="screen-head">
+        <div>
+          <h1 className="t-title">{t.memoryTitle}</h1>
+          <p className="lead">{t.memoryLead}</p>
+        </div>
+        <Extended>
+          {loaded && <span className="text-small text-fg-2 tabular">{t.memoryCount(m.facts.filter((f) => !f.valid_to).length)}</span>}
+        </Extended>
+      </div>
       {banner && (
         <p role="alert" className="mb-4 rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-danger-fg">
           {banner}
         </p>
       )}
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="facts">{t.memoryFacts}</TabsTrigger>
-          <TabsTrigger value="proposed">
+        <TabsList className={TABS}>
+          <TabsTrigger className={TAB} value="facts">
+            {t.memoryFacts}
+          </TabsTrigger>
+          <TabsTrigger className={TAB} value="proposed">
             {t.memoryProposed} ({m.candidates.length})
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="facts" className="pt-4">
-          <div className="mb-4 flex gap-2">
+        <TabsContent value="facts">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <Input
+              className="max-w-90"
               type="search"
               aria-label={t.memorySearch}
               placeholder={t.memorySearch}
@@ -111,6 +127,7 @@ export function MemoryPage({ highlight }: { highlight: string | null }) {
               }}
             />
             <NativeSelect
+              className="w-auto"
               aria-label={t.memoryKind}
               value={m.query.kind}
               onChange={(e) => {
@@ -129,7 +146,7 @@ export function MemoryPage({ highlight }: { highlight: string | null }) {
           {loaded && !facts.length && (
             <p className="text-fg-2">{m.facts.length ? t.memoryNoMatch : t.memoryEmpty}</p>
           )}
-          <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={t.memoryFacts}>
+          <ul className="stack m-0 list-none p-0" aria-label={t.memoryFacts}>
             {facts.map((f) =>
               editing === f.id ? (
                 <FactEditor
@@ -162,10 +179,10 @@ export function MemoryPage({ highlight }: { highlight: string | null }) {
             )}
           </ul>
         </TabsContent>
-        <TabsContent value="proposed" className="pt-4">
+        <TabsContent value="proposed">
           <p className="mt-0 text-fg-2">{t.memoryProposedLead}</p>
           {!m.candidates.length && <p className="text-fg-2">{t.memoryNoProposed}</p>}
-          <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={t.memoryProposed}>
+          <ul className="stack m-0 list-none p-0" aria-label={t.memoryProposed}>
             {m.candidates.map((c) => (
               <CandidateCard key={c.id} c={c} m={m} act={act} />
             ))}
@@ -242,10 +259,7 @@ function FactCard({
       data-fact={f.id}
       data-testid="fact"
       aria-current={highlighted || undefined}
-      className={cn(
-        'rounded-md border bg-surface p-4',
-        highlighted ? 'border-attention-border ring-2 ring-attention-border' : 'border-line',
-      )}
+      className={cn('lh-card', highlighted && 'border-attention-border ring-2 ring-attention-border')}
     >
       <div className="flex items-start justify-between gap-3">
         <p className="m-0 text-body-lg">{f.text}</p>
@@ -255,13 +269,13 @@ function FactCard({
           </Badge>
         )}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-small text-fg-2">
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-small text-fg-2">
         <Badge variant="outline">{kindLabel(f.kind)}</Badge>
         {f.private && <Badge variant="info">{t.memoryPrivate}</Badge>}
         <span className="tabular">{validity(f)}</span>
         <Source item={f} m={m} />
       </div>
-      <div className="mt-3 flex flex-wrap gap-1">
+      <div className="btn-row mt-2">
         <Button size="sm" onClick={onEdit}>
           {t.memoryEdit}
         </Button>
@@ -306,7 +320,7 @@ function FactEditor({
   const [text, setText] = useState(fact.text)
   const [kind, setKind] = useState(fact.kind)
   return (
-    <li className="flex flex-col gap-2 rounded-md border border-ring bg-surface p-4" data-fact={fact.id}>
+    <li className="lh-card flex flex-col gap-2 border-ring" data-fact={fact.id}>
       <Textarea aria-label={t.memoryText} value={text} onChange={(e) => setText(e.target.value)} rows={2} autoFocus />
       <div className="flex items-center gap-2">
         <NativeSelect aria-label={t.memoryKind} value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -347,10 +361,15 @@ function CandidateCard({
   act: (fn: () => Promise<unknown>) => Promise<void>
 }) {
   const [text, setText] = useState(c.text)
+  const [editing, setEditing] = useState(false)
   return (
-    <li className="flex flex-col gap-2 rounded-md border border-line bg-surface p-4" data-testid="candidate">
-      <Textarea aria-label={t.memoryText} value={text} onChange={(e) => setText(e.target.value)} rows={2} />
-      <div className="flex flex-wrap items-center gap-3 text-small text-fg-2">
+    <li className="lh-card" data-testid="candidate">
+      {editing ? (
+        <Textarea aria-label={t.memoryText} value={text} onChange={(e) => setText(e.target.value)} rows={2} autoFocus />
+      ) : (
+        <p className="m-0 text-body-lg">{text}</p>
+      )}
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-small text-fg-2">
         <Badge variant="outline">{kindLabel(c.kind)}</Badge>
         {c.private && <Badge variant="info">{t.memoryPrivate}</Badge>}
         <Source item={c} m={m} />
@@ -360,9 +379,12 @@ function CandidateCard({
           </span>
         )}
       </div>
-      <div className="flex gap-2">
+      <div className="btn-row mt-2">
         <Button size="sm" variant="primary" onClick={() => void act(() => m.accept(c.id, text))}>
           {t.memoryAccept}
+        </Button>
+        <Button size="sm" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>
+          {t.memoryEdit}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => void act(() => m.reject(c.id))}>
           {t.memoryReject}

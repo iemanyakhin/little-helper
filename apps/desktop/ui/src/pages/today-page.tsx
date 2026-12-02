@@ -1,15 +1,22 @@
+import { useState } from 'react'
+import { useData } from '@/app/data'
 import { Extended } from '@/app/mode'
-import { ErrorLine, Page, Section, useLoad } from '@/components/lh/page'
-import { Badge } from '@/components/ui/badge'
-import { invoke } from '@/lib/api'
-import { reasonText, urgencyOf } from '@/lib/tasks'
+import { ErrorLine, Section, useLoad } from '@/components/lh/page'
+import { invoke, type TaskItem } from '@/lib/api'
+import { commandError } from '@/lib/chat/format'
+import { localDate, reasonText, urgencyOf } from '@/lib/tasks'
 import { t } from '@/strings'
 
 /** How many ranked actions Today shows. */
 const NOW_LIMIT = 5
 
-/** Today: Inbox count, the daemon's "what now" ranking (`GET /v1/now`), stalled projects, waiting items. */
+/**
+ * Today (prototype today.html): the date and a one-line summary, the daemon's "what now"
+ * ranking (`GET /v1/now`) as checkable rows, stalled projects, waiting items and the Inbox.
+ * The calendar and the weekly goals of the prototype appear when the app gets their data.
+ */
 export function TodayPage() {
+  const { refreshInbox } = useData()
   const { data, error } = useLoad(async () => {
     const [inbox, now, waiting] = await Promise.all([
       invoke('inbox_list', { status: 'inbox' }),
@@ -18,58 +25,63 @@ export function TodayPage() {
     ])
     return { inbox, now, waiting }
   })
+  const { done, complete, error: doneError } = useComplete(() => void refreshInbox())
+
+  const today = new Date()
+  const dueToday = data?.now.actions.filter((a) => urgencyOf(a.reasons) !== null).length ?? 0
 
   return (
-    <Page title={t.navToday} lead={t.todayLead}>
-      {error && <ErrorLine text={error} />}
+    <div className="screen center">
+      <h1 className="t-display">{t.navToday}</h1>
+      <div className="agent-line">
+        <time dateTime={today.toISOString().slice(0, 10)}>{t.todayDate(today)}</time>
+        {data && (
+          <>
+            <span aria-hidden>·</span>
+            <span>{t.todaySummary(data.now.total, dueToday, data.inbox.length)}</span>
+          </>
+        )}
+      </div>
+      {(error || doneError) && <ErrorLine text={(error || doneError)!} />}
       {data && (
         <>
-          <a
-            href="#/inbox"
-            className="flex items-center justify-between rounded-md border border-line bg-surface px-4 py-3 text-fg no-underline hover:bg-hover"
-          >
-            <span className="font-medium">{t.todayInbox(data.inbox.length)}</span>
-            <span className="text-accent-text">{t.todayInboxOpen}</span>
-          </a>
           <Section
             title={t.todayNow}
-            lead={data.now.total > data.now.actions.length ? t.todayNowMore(data.now.total - data.now.actions.length) : undefined}
+            aside={
+              <a className="link-btn" href="#/actions">
+                {t.todayAllActions}
+              </a>
+            }
           >
             {!data.now.actions.length ? (
               <p className="m-0 text-fg-2">{t.todayNoNow}</p>
             ) : (
-              <ol className="m-0 flex list-none flex-col gap-1 p-0" aria-label={t.todayNow}>
-                {data.now.actions.map(({ item: i, project, reasons }) => {
-                  const u = urgencyOf(reasons)
-                  return (
-                    <li key={i.id} className="rounded-sm border border-line bg-surface px-3 py-2" data-testid="now-item">
-                      <div className="flex items-center gap-2">
-                        <span className="flex-1">{i.title}</span>
-                        {i.contexts[0] && <Badge variant="outline">{i.contexts[0]}</Badge>}
-                        {u === 'overdue' && <Badge variant="danger">{`${t.overdue}: ${i.due?.display ?? i.due?.value}`}</Badge>}
-                        {u === 'today' && <Badge variant="warning">{t.dueToday}</Badge>}
-                      </div>
-                      {project && <div className="mt-1 text-small text-fg-2">{t.todayProject(project.outcome)}</div>}
-                      <Extended>
-                        {reasons.length > 0 && (
-                          <div className="mt-1 text-small text-fg-2">
-                            {t.todayWhy(reasons.map(reasonText).join(', '))}
-                            {i.due?.text ? ` · «${i.due.text}»` : ''}
-                          </div>
-                        )}
-                      </Extended>
-                    </li>
-                  )
-                })}
+              <ol className="list" aria-label={t.todayNow}>
+                {data.now.actions.map(({ item: i, project, reasons }) => (
+                  <ActionRow
+                    key={i.id}
+                    item={i}
+                    testId="now-item"
+                    done={done.has(i.id)}
+                    onDone={() => void complete(i.id)}
+                    urgency={urgencyOf(reasons)}
+                    project={project?.outcome}
+                    why={reasons.length ? reasons.map(reasonText).join(', ') + (i.due?.text ? ` · «${i.due.text}»` : '') : null}
+                  />
+                ))}
               </ol>
+            )}
+            {data.now.total > data.now.actions.length && (
+              <p className="mt-1 mb-0 text-small text-fg-2">{t.todayNowMore(data.now.total - data.now.actions.length)}</p>
             )}
           </Section>
           {data.now.stalled_projects.length > 0 && (
-            <Section title={t.todayStalled} lead={t.todayStalledLead}>
-              <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={t.todayStalled}>
+            <Section title={t.todayStalled} aside={t.todayStalledLead}>
+              <ul className="list" aria-label={t.todayStalled}>
                 {data.now.stalled_projects.map((p) => (
-                  <li key={p.id} className="rounded-sm border border-line bg-surface px-3 py-2">
-                    {p.outcome}
+                  <li key={p.id} className="lh-row">
+                    <span className="dot warn" aria-hidden />
+                    <span className="title">{p.outcome}</span>
                   </li>
                 ))}
               </ul>
@@ -79,20 +91,115 @@ export function TodayPage() {
             {!data.waiting.length ? (
               <p className="m-0 text-fg-2">{t.todayNoWaiting}</p>
             ) : (
-              <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={t.todayWaiting}>
+              <ul className="list" aria-label={t.todayWaiting}>
                 {data.waiting.map((i) => (
-                  <li key={i.id} className="rounded-sm border border-line bg-surface px-3 py-2">
-                    {i.waiting_on ? <b className="font-medium">{i.waiting_on}</b> : null}
-                    {i.waiting_on ? ' — ' : ''}
-                    {i.title}
-                    {i.due?.display && <span className="text-small text-fg-2"> · {i.due.display}</span>}
+                  <li key={i.id} className="lh-row">
+                    <span className="dot warn" aria-hidden />
+                    <span className="title">
+                      {i.waiting_on ? <b className="font-medium">{i.waiting_on}</b> : null}
+                      {i.waiting_on ? ' — ' : ''}
+                      {i.title}
+                      {i.due?.display && <span className="text-small text-fg-2"> · {t.dueLabel(i.due.display)}</span>}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
           </Section>
+          <section className="section">
+            <a className="inbox-link" href="#/inbox">
+              <span>
+                <b className="font-medium">{t.todayInbox(data.inbox.length)}</b>
+                {data.inbox.length > 0 && <span className="text-fg-2"> · {t.todayOldest(oldestDays(data.inbox))}</span>}
+              </span>
+              <span className="link-btn">{t.todayInboxOpen}</span>
+            </a>
+          </section>
         </>
       )}
-    </Page>
+    </div>
+  )
+}
+
+/** Days since the oldest Inbox capture. */
+export function oldestDays(items: { created_at: string }[]): number {
+  const first = Math.min(...items.map((i) => Date.parse(i.created_at)).filter((x) => !Number.isNaN(x)))
+  return Number.isFinite(first) ? Math.max(0, Math.floor((Date.now() - first) / 86_400_000)) : 0
+}
+
+/** Mark next actions done (`task_complete`); a failure unticks the row again. */
+export function useComplete(after?: () => void) {
+  const [done, setDone] = useState<ReadonlySet<string>>(new Set())
+  const [error, setError] = useState<string | null>(null)
+  const complete = async (id: string) => {
+    if (done.has(id)) return
+    setError(null)
+    setDone((d) => new Set(d).add(id))
+    try {
+      await invoke('task_complete', { id })
+      after?.()
+    } catch (e) {
+      setError(commandError(e))
+      setDone((d) => {
+        const n = new Set(d)
+        n.delete(id)
+        return n
+      })
+    }
+  }
+  return { done, complete, error }
+}
+
+/** One next action (prototype `.row`): a round check, the title, context, due and estimate. */
+export function ActionRow({
+  item: i,
+  done,
+  onDone,
+  urgency,
+  project,
+  why,
+  showContext = true,
+  testId,
+}: {
+  item: TaskItem
+  done: boolean
+  onDone: () => void
+  urgency?: 'overdue' | 'today' | null
+  project?: string
+  why?: string | null
+  showContext?: boolean
+  testId?: string
+}) {
+  // without the daemon's reasons (Actions), the due day alone says it
+  if (urgency === undefined && i.due?.value) {
+    const day = i.due.value.slice(0, 10)
+    const today = localDate(new Date())
+    urgency = day < today ? 'overdue' : day === today ? 'today' : null
+  }
+  return (
+    <li className={done ? 'lh-row wrap done' : 'lh-row wrap'} data-testid={testId}>
+      <input
+        type="checkbox"
+        className="lh-check"
+        checked={done}
+        disabled={done}
+        onChange={onDone}
+        aria-label={t.markDone(i.title)}
+      />
+      <span className="title">{i.title}</span>
+      <span className="meta">
+        {project && <span>{project}</span>}
+        {showContext && i.contexts[0] && <span className="chip ctx">{i.contexts[0]}</span>}
+        {urgency === 'overdue' && <span className="chip overdue">{`${t.overdue}: ${i.due?.display ?? i.due?.value}`}</span>}
+        {urgency === 'today' && <span className="chip due">{t.dueTodayChip}</span>}
+        {!urgency && i.due?.display && <span className="chip due">{t.dueLabel(i.due.display)}</span>}
+        {i.estimate_min ? <span className="tabular">{t.minutes(i.estimate_min)}</span> : null}
+      </span>
+      {why && (
+        <Extended>
+          <span className="why">{t.todayWhy(why)}</span>
+        </Extended>
+      )}
+    </li>
   )
 }

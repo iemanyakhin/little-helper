@@ -57,7 +57,7 @@ export function MemoryDebugPage() {
           void search()
         }}
       >
-        <Input aria-label={t.memDebugQuery} value={q} onChange={(e) => setQ(e.target.value)} className="flex-1" />
+        <Input aria-label={t.memDebugQuery} value={q} onChange={(e) => setQ(e.target.value)} className="max-w-90" />
         <label className="flex items-center gap-2 text-small text-fg-2">
           <Switch aria-label={t.memDebugHistory} checked={history} onCheckedChange={setHistory} />
           {t.memDebugHistory}
@@ -83,9 +83,7 @@ export function MemoryDebugPage() {
             {hits.map((h, i) => (
               <tr key={h.id} data-testid="hit">
                 <Td num>{i + 1}</Td>
-                <Td num className="font-mono">
-                  {h.score.toFixed(4)}
-                </Td>
+                <Td num>{h.score.toLocaleString('ru-RU', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}</Td>
                 <Td>
                   <Badge variant={h.current ? 'success' : 'neutral'}>{h.current ? t.memDebugCurrent : t.memDebugPast}</Badge>
                 </Td>
