@@ -27,8 +27,13 @@
 
 ## 6. Checks and live check
 
-- [ ] 6.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 6.2 Live check: create a test project from `documents` under a temp path (not ~/Projects) with a scratch daemon, show it, remove it from the registry, delete the temp folder; record the output here
+- [x] 6.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 6.2 Live check: create a test project from `documents` under a temp path (not ~/Projects) with a scratch daemon, show it, remove it from the registry, delete the temp folder; record the output here
+  - 2026-12-02 ~17:00 MSK, `scripts/build-dev.sh` binaries, scratch `lhd --listen 127.0.0.1:38591` with `LH_HOME=/tmp/lh-live.n0Q9/home`, `LH_SECRET_STORE=memory` (the user's service and data untouched):
+    `lh new --template documents "Аналитика продаж Q4" --in /tmp/lh-live.n0Q9/docs` → «Проект «Аналитика продаж Q4» создан: /private/tmp/lh-live.n0Q9/docs/Аналитика продаж Q4», files AGENTS.md, README.md, inbox/.gitkeep, out/.gitkeep, «git: первый коммит сделан» (`233a94c Little Helper: проект «Аналитика продаж Q4» по шаблону documents`);
+    `lh project show` → template documents, scope `project:<id>`, the seed fact about inbox/ and out/;
+    the first run showed «git: main, изменений: 1» (the seed fact was exported after the commit) → fixed: seed facts are written before the first commit; rerun shows «git: main, чисто»;
+    `lh project rm` → «убран из списка проектов. Папка и файлы остались», `lh project list` → «Проектов нет»; `lh project show` after rm → exit 1 `not_found`; daemon stopped, temp folder deleted.
 
 ## 7. Desktop
 

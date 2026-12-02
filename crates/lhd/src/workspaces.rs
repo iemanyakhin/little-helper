@@ -336,14 +336,30 @@ impl Workspaces {
         }
         let spec = req.template.clone().unwrap_or_else(|| "general".into());
         let sources = self.sources();
+        let template = blocking(move || Ok(sources.resolve(&spec)?)).await?;
         let id = uuid::Uuid::now_v7().to_string();
         let now = self.now();
         let today = self.time.now().date().to_string();
-        let (tid, vars, d2) = (id.clone(), req.variables.clone(), dir.clone());
-        let (created, template, path) = blocking(move || {
-            let t = sources.resolve(&spec)?;
+        // seed facts go to memory first, so the first commit already has them in .lh/memory/
+        let scope = lh_projects::scope_of(&id);
+        let mut seeded = Vec::new();
+        for s in &template.seed {
+            seeded.push(
+                self.memory
+                    .add(NewFact::manual(s, Kind::Fact).in_scope(&scope))
+                    .await?,
+            );
+        }
+        let (tid, vars, d2, t2, facts) = (
+            id.clone(),
+            req.variables.clone(),
+            dir.clone(),
+            template.clone(),
+            seeded.clone(),
+        );
+        let made = blocking(move || {
             let c = lh_projects::project::create(lh_projects::project::CreateSpec {
-                template: &t,
+                template: &t2,
                 id: tid,
                 name,
                 dir: d2.clone(),
@@ -351,11 +367,21 @@ impl Workspaces {
                 now,
                 today,
                 git: true,
+                facts,
             })?;
             let path = d2.canonicalize().unwrap_or(d2);
-            Ok((c, t, path))
+            Ok((c, path))
         })
-        .await?;
+        .await;
+        let (created, path) = match made {
+            Ok(x) => x,
+            Err(e) => {
+                for f in seeded {
+                    let _ = self.memory.erase(&f.id).await;
+                }
+                return Err(e);
+            }
+        };
         let commands = template.def.post_create.clone();
         let row = WorkspaceRow {
             id: id.clone(),
@@ -373,12 +399,6 @@ impl Workspaces {
         };
         let r2 = row.clone();
         self.store.call(move |db| db.insert_workspace(&r2)).await?;
-        let scope = lh_projects::scope_of(&id);
-        for s in &template.seed {
-            self.memory
-                .add(NewFact::manual(s, Kind::Fact).in_scope(&scope))
-                .await?;
-        }
         let ran = if req.approve_post_create && !commands.is_empty() {
             let p = path.clone();
             blocking(move || Ok(lh_projects::project::run_post_create(&p, &commands))).await?

@@ -338,6 +338,7 @@ mod tests {
             now: "2026-12-02T10:00:00Z".into(),
             today: "2026-12-02".into(),
             git: crate::git::available(),
+            facts: vec![],
         })
         .unwrap();
         let saved = s.save(&dir, "my-docs", None).unwrap();
@@ -367,6 +368,7 @@ mod tests {
             now: "2026-12-02T10:00:00Z".into(),
             today: "2026-12-02".into(),
             git: false,
+            facts: vec![],
         })
         .unwrap();
         let a2 = std::fs::read_to_string(dir2.join("AGENTS.md")).unwrap();

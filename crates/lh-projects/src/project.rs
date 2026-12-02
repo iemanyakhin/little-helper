@@ -66,6 +66,9 @@ pub struct CreateSpec<'a> {
     pub today: String,
     /// Make the repository and its first commit.
     pub git: bool,
+    /// Project facts already in memory (the seed): written to `.lh/memory/` before the
+    /// first commit, so a new project starts clean.
+    pub facts: Vec<Fact>,
 }
 
 /// What creating a project did.
@@ -165,6 +168,9 @@ pub fn create(spec: CreateSpec<'_>) -> Result<Created> {
         let mem = dir.join(LH_DIR).join(MEMORY_DIR);
         write_new(&mem.join(lh_memory::export::FACTS_FILE), b"")?;
         write_new(&mem.join(lh_memory::export::ENTITIES_FILE), b"")?;
+        if !spec.facts.is_empty() {
+            write_memory(dir, &spec.id, &spec.facts)?;
+        }
         files.extend(LH_FILES.iter().map(|s| s.to_string()));
         files.sort();
         let committed = if spec.git {
@@ -419,6 +425,7 @@ mod tests {
             now: "2026-12-02T10:00:00Z".into(),
             today: "2026-12-02".into(),
             git,
+            facts: vec![],
         }
     }
 

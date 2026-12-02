@@ -120,6 +120,16 @@ async fn create_through_the_api() {
     assert!(dir.join(".lh/project.yaml").is_file());
     assert_eq!(c.committed, git_available());
     assert!(c.post_create.is_empty());
+    if c.committed {
+        // the seed fact is in the first commit: a new project starts clean
+        assert!(
+            lh_projects::git::status(&dir).clean,
+            "{:?}",
+            lh_projects::git::status(&dir)
+        );
+        let t = std::fs::read_to_string(dir.join(".lh/memory/facts.jsonl")).unwrap();
+        assert!(t.contains("inbox/"), "{t}");
+    }
     let seed = facts(&h, &w.memory_scope).await;
     assert_eq!(seed.len(), 1, "{seed:?}");
     assert!(seed[0].text.contains("inbox/"));
