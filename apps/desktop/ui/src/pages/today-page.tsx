@@ -6,14 +6,17 @@ import { invoke, type TaskItem } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
 import { localDate, reasonText, urgencyOf } from '@/lib/tasks'
 import { t } from '@/strings'
+import { BriefSection, CalendarSection, calendarView } from './today-calendar'
 
 /** How many ranked actions Today shows. */
 const NOW_LIMIT = 5
 
 /**
- * Today (prototype today.html): the date and a one-line summary, the daemon's "what now"
+ * Today (prototype today.html): the date and a one-line summary, today's brief
+ * (`GET /v1/briefs/today`), today's calendar (`GET /v1/calendar/events`), the daemon's "what now"
  * ranking (`GET /v1/now`) as checkable rows, stalled projects, waiting items and the Inbox.
- * The calendar and the weekly goals of the prototype appear when the app gets their data.
+ * The calendar and the brief load on their own: a failed read there never hides the actions.
+ * The weekly goals of the prototype appear when the app gets their data.
  */
 export function TodayPage() {
   const { refreshInbox } = useData()
@@ -25,6 +28,16 @@ export function TodayPage() {
     ])
     return { inbox, now, waiting }
   })
+  const day = useLoad(() =>
+    Promise.all([
+      invoke('calendar_today').then(
+        (ok) => ({ ok }),
+        (e) => ({ error: commandError(e) }),
+      ),
+      // the brief is optional: none yet, or the module off, shows nothing
+      invoke('brief_today').catch(() => null),
+    ]),
+  )
   const { done, complete, error: doneError } = useComplete(() => void refreshInbox())
 
   const today = new Date()
@@ -43,6 +56,8 @@ export function TodayPage() {
         )}
       </div>
       {(error || doneError) && <ErrorLine text={(error || doneError)!} />}
+      {day.data?.[1] && <BriefSection brief={day.data[1]} />}
+      {day.data && <CalendarSection view={calendarView(day.data[0])} />}
       {data && (
         <>
           <Section

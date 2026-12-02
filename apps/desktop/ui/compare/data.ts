@@ -6,9 +6,29 @@ const d = new Date()
 const p2 = (k: number) => String(k).padStart(2, '0')
 const iso = (x: Date) => `${x.getFullYear()}-${p2(x.getMonth() + 1)}-${p2(x.getDate())}`
 const plus = (days: number) => iso(new Date(d.getTime() + days * 86_400_000))
+/** Today at `hm` in the machine's zone with its offset, as the daemon writes event times. */
+const at = (hm: string) => {
+  const off = -new Date(`${plus(0)}T${hm}:00`).getTimezoneOffset()
+  return `${plus(0)}T${hm}:00${off >= 0 ? '+' : '-'}${p2(Math.floor(Math.abs(off) / 60))}:${p2(Math.abs(off) % 60)}`
+}
+
+/** The morning brief (prototype's agent line as the brief text); shown by the `today-brief` pair. */
+export const BRIEF: FakeOptions['brief'] = {
+  text: 'Доброе утро! Сегодня 3 встречи и 2 срока, во входящих 5. Начните с плана отчёта для Анны — до созвона в 15:00 есть окно 11:30–12:00. После обеда позвоните в клинику: она работает до 13:00.',
+  created_at: `${plus(0)}T08:00:00`,
+  model: 'chatgpt/gpt-6-luna',
+}
 
 export const DATA: FakeOptions = {
   productivity: true,
+  calendar: {
+    events: [
+      { title: 'Планёрка', start: at('09:30'), end: at('09:45') },
+      { title: 'Обед с Олегом', start: at('12:00'), end: at('13:00'), location: 'Кафе «Хлеб и вино»' },
+      { title: 'Созвон с Анной: отчёт Q4', start: at('15:00'), end: at('16:00'), location: 'Zoom' },
+      { title: 'Тренировка: интервалы', start: at('18:30'), end: at('19:30'), location: 'Стадион' },
+    ],
+  },
   facts: [
     { id: 'f-1', text: 'Анна Иванова — руководитель, отчёты ждёт по пятницам до 18:00.', kind: 'person', pinned: true },
     { id: 'f-2', text: 'В отчётах используйте оформление по ГОСТ 7.32.', kind: 'preference', pinned: true },

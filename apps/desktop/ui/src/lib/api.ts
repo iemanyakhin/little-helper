@@ -329,6 +329,65 @@ export interface NowAnswer {
   stalled_projects: Project[]
 }
 
+/** One calendar occurrence (`GET /v1/calendar/events`, spec: calendar-read). */
+export interface CalendarEvent {
+  calendar_id: string
+  account_id: string
+  calendar: string
+  uid: string
+  instance: string
+  title: string
+  location?: string
+  /** RFC 3339 with the user's offset, or `YYYY-MM-DD` when `all_day`. */
+  start: string
+  /** RFC 3339 (exclusive), or the last day `YYYY-MM-DD` (inclusive) when `all_day`. */
+  end: string
+  all_day: boolean
+  tz?: string
+  /** `confirmed`, `tentative` or `cancelled`. */
+  status: string
+  busy: boolean
+  recurring: boolean
+}
+
+/** A calendar source that failed; its cached data was used. */
+export interface CalendarIssue {
+  account_id: string
+  code: string
+  message: string
+}
+
+export interface CalendarEvents {
+  zone: string
+  from: string
+  to: string
+  events: CalendarEvent[]
+  /** Some events come from a cache that could not be refreshed. */
+  stale: boolean
+  issues?: CalendarIssue[]
+}
+
+/** `calendar_today`: `events` is null when no calendar account is connected. */
+export interface TodayCalendar {
+  connected: boolean
+  events: CalendarEvents | null
+}
+
+/** A stored daily brief (`GET /v1/briefs/today`, spec: daily-brief); `data` is not used here. */
+export interface Brief {
+  id: string
+  date: string
+  /** `scheduled` or `manual`. */
+  trigger: string
+  created_at: string
+  tone: string
+  /** `model` or `template`. */
+  source: string
+  model?: string
+  fallback?: string
+  text: string
+}
+
 /** Error of a rejected command: `not_running`, an API error code, or `failed`. */
 export interface CmdError {
   code: string
@@ -380,6 +439,8 @@ export interface Commands {
   task_complete: [{ id: string }, { item: TaskItem; project_stalled: boolean }]
   tasks_list: [{ status: string }, TaskItem[]]
   tasks_now: [{ limit: number | null }, NowAnswer]
+  calendar_today: [undefined, TodayCalendar]
+  brief_today: [undefined, Brief | null]
 }
 
 export type WireDecision = 'allow' | 'deny' | 'allow_thread'

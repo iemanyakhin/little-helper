@@ -66,11 +66,25 @@ The webview SHALL change module flags only through the `set_module` command, whi
 - **THEN** `modules.productivity.enabled` is true in the settings, the switch is on, the module's part switches become available and its screens join the sidebar
 
 ### Requirement: Screens follow prototypes v1
-Every screen SHALL use the layout, metrics and component look of its prototype page (`docs/design/prototypes`): paddings, centred or 1080 px frames, 20 px titles, 13 px section headings, 32 px rows with round checks, cards, underline tabs, segmented controls, tables. A prototype element without daemon data (calendar, goals, jobs, backup time) SHALL be left out, never invented. `npm run compare` SHALL show each prototype page beside its screen at 1440×900.
+Every screen SHALL use the layout, metrics and component look of its prototype page (`docs/design/prototypes`): paddings, centred or 1080 px frames, 20 px titles, 13 px section headings, 32 px rows with round checks, cards, underline tabs, segmented controls, tables. A prototype element without daemon data (goals, jobs, backup time) SHALL be left out, never invented. `npm run compare` SHALL show each prototype page beside its screen at 1440×900.
 
 #### Scenario: Tick an action on a prototype row
 - **WHEN** the user ticks the round check of a next action on Today
 - **THEN** the action is marked done in the daemon and its row is struck through
+
+### Requirement: Today calendar
+Today SHALL show «Календарь» under the date line with today's events from `GET /v1/calendar/events` (read-only command `calendar_today`): time range or «весь день», title and location on one line, past events dimmed, a «Сейчас ЧЧ:ММ» line between past and coming events. It SHALL load apart from the actions, so its failure never hides them. Free-time hints SHALL not be shown (the API gives none).
+
+#### Scenario: Calendar states
+- **WHEN** no calendar account is connected, or the read fails, or it succeeds empty, or it is stale with cached events, or stale with nothing cached
+- **THEN** Today shows `lh calendar connect eventkit`, «Календарь не прочитан», «Событий нет», the events with «может быть устаревшим», or «Календарь не прочитан», respectively; «Событий нет» appears only after a successful read
+
+### Requirement: Today brief
+Today SHALL show a compact «Утренняя сводка» with today's latest brief (`GET /v1/briefs/today`, read-only command `brief_today`) and its time, and nothing before the first brief of the day.
+
+#### Scenario: Long brief collapsed
+- **WHEN** today's brief is longer than 280 characters
+- **THEN** «Утренняя сводка» shows its first three lines and «Показать полностью» opens the whole text
 
 ### Requirement: Chat activity and meta lines
 The chat SHALL show consecutive tool calls of a turn as one collapsed activity line («Искал в памяти · Прочитал файл — 2 шага, 0,2 с»), answers with paragraphs, lists and bold, and a meta line under the last answer of a turn with «Использованы факты (N)»; Extended mode SHALL add model · tokens in → out · duration and the thread's token total. The composer SHALL be the compact one of the prototype: model, send ⏎, or «Стоп Esc» while an answer runs.

@@ -106,6 +106,16 @@
   .agent-line { display: flex; gap: 8px; align-items: center; margin-top: 8px; color: var(--lh-text-secondary); flex-wrap: wrap; }
   .inbox-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: var(--lh-radius-md); background: var(--lh-bg-surface); border: 1px solid var(--lh-border-subtle); width: 100%; text-align: left; color: inherit; text-decoration: none; }
   .inbox-link:hover { border-color: var(--lh-border-strong); }
+  .events { list-style: none; margin: 0; border-left: 2px solid var(--lh-border-subtle); padding-left: 16px; }
+  .event { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; padding: 3px 0; align-items: baseline; }
+  .event time { color: var(--lh-text-secondary); font-variant-numeric: tabular-nums; }
+  /* past: secondary, not tertiary — tertiary text fails AA contrast on the app background */
+  .event.past { color: var(--lh-text-secondary); }
+  .now-line { display: flex; align-items: center; gap: 12px; color: var(--lh-accent-text); font-size: var(--lh-text-small-size); font-weight: 500; margin: 2px 0 2px -21px; }
+  .now-line::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--lh-accent-solid); }
+  .now-line::after { content: ''; flex: 1; height: 1px; background: var(--lh-accent-subtle-border); }
+  .brief-text { margin: 0; white-space: pre-line; }
+  .brief-text.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
   /* inbox clarify cards */
   .clarify { padding: 0; overflow: hidden; }

@@ -44,4 +44,6 @@ pub const COMMANDS: &[&str] = &[
     "tasks_list",
     "tasks_now",
     "task_complete",
+    "calendar_today",
+    "brief_today",
 ];

@@ -9,6 +9,8 @@ use std::time::Duration;
 use futures::StreamExt;
 use lh_client::service::{self, Ctx};
 use lh_client::{Daemon, StreamItem};
+use lh_proto::brief::Brief;
+use lh_proto::calendar::CalendarEvents;
 use lh_proto::{
     AcceptCandidate, AcceptRequest, ActivityList, CandidateList, CandidateRejected, ClarifyCard,
     ClarifyOutcome, Decision, EditFact, EraseFact, FactErased, FactHit, FactHits, FactList,
@@ -577,6 +579,33 @@ impl Core {
         Ok(self.daemon().complete_task(path_segment(id)?).await?)
     }
 
+    /// Today's calendar for the Today screen (read-only; spec: calendar-read, "Calendar API"):
+    /// whether an account is connected and, if so, today's events in the daemon's zone with
+    /// `stale`/`issues` as the daemon reports them. A failed read is an error, never an empty day.
+    pub async fn calendar_today(&self) -> Result<TodayCalendar> {
+        let d = self.daemon();
+        if d.calendar_accounts().await?.accounts.is_empty() {
+            return Ok(TodayCalendar {
+                connected: false,
+                events: None,
+            });
+        }
+        Ok(TodayCalendar {
+            connected: true,
+            events: Some(d.calendar_events_days(None, 1).await?),
+        })
+    }
+
+    /// Today's latest brief (`GET /v1/briefs/today`, spec: daily-brief); `None` before the
+    /// first brief of the day.
+    pub async fn brief_today(&self) -> Result<Option<Brief>> {
+        match self.daemon().brief_today().await {
+            Ok(b) => Ok(Some(b)),
+            Err(lh_client::Error::Api(a)) if a.error.code == "not_found" => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false
     /// or the follow under the same `key` (a window) is replaced or stopped. Returns once the
     /// daemon has subscribed this follow, so nothing sent afterwards is missed.
@@ -638,6 +667,13 @@ impl Core {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_SHORTCUT.to_string())
     }
+}
+
+/// `calendar_today`: `events` is absent when no calendar account is connected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TodayCalendar {
+    pub connected: bool,
+    pub events: Option<CalendarEvents>,
 }
 
 /// Where the app looks for `lhd` (design §4): next to the app executable (also where a bundled

@@ -40,6 +40,19 @@ export interface FakeOptions {
   stalledProjects?: { id: string; outcome: string }[]
   /** Is the "Productivity and goals" module on at start (default off, as in the daemon). */
   productivity?: boolean
+  /**
+   * `calendar_today`: absent means no account connected; `error` fails the read (a command
+   * error with that code). Events are as `GET /v1/calendar/events` returns them; `uid`,
+   * `calendar` and the other ids are filled in.
+   */
+  calendar?: {
+    error?: string
+    stale?: boolean
+    issues?: { account_id: string; code: string; message: string }[]
+    events?: { title: string; start: string; end: string; all_day?: boolean; location?: string; status?: string }[]
+  }
+  /** `brief_today` (absent: no brief yet). */
+  brief?: { text: string; created_at: string; trigger?: string; source?: string; model?: string }
 }
 
 export interface FakeHandle {
@@ -680,6 +693,40 @@ export function installFakeTauri(opts: FakeOptions = {}) {
           })),
         }
       }
+      case 'calendar_today': {
+        const c = opts.calendar
+        if (!c) return { connected: false, events: null }
+        if (c.error) throw err(c.error, `fake calendar read failed: ${c.error}`)
+        const d0 = new Date()
+        const p2 = (k: number) => String(k).padStart(2, '0')
+        const today = `${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}`
+        return {
+          connected: true,
+          events: {
+            zone: 'Europe/Moscow',
+            from: today,
+            to: today,
+            stale: c.stale ?? false,
+            ...(c.issues ? { issues: c.issues } : {}),
+            events: (c.events ?? []).map((e, i) => ({
+              calendar_id: 'cal-1',
+              account_id: 'acc-1',
+              calendar: 'Личный',
+              uid: `ev-${i}`,
+              instance: e.start,
+              all_day: false,
+              status: 'confirmed',
+              busy: true,
+              recurring: false,
+              ...e,
+            })),
+          },
+        }
+      }
+      case 'brief_today':
+        return opts.brief
+          ? { id: 'br-1', date: opts.brief.created_at.slice(0, 10), trigger: 'scheduled', tone: 'neutral', source: 'model', ...opts.brief }
+          : null
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }

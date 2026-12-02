@@ -819,3 +819,22 @@ async fn extended_screen_commands() {
         "invalid_request"
     );
 }
+
+/// Today screen's calendar and brief commands (read-only): nothing connected is reported as
+/// such (not as an empty day), no brief yet is `None`, and a built brief comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn today_calendar_and_brief_commands() {
+    let e = Env::running().await;
+    let c = e.core.calendar_today().await.unwrap();
+    assert!(!c.connected);
+    assert!(c.events.is_none());
+    assert!(e.core.brief_today().await.unwrap().is_none());
+
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let made: lh_proto::brief::Brief = d.post("/v1/briefs", &serde_json::json!({})).await.unwrap();
+    let b = e.core.brief_today().await.unwrap().expect("today's brief");
+    assert_eq!(b.id, made.id);
+    assert!(!b.text.trim().is_empty());
+    assert!(!b.data.calendar.connected);
+}

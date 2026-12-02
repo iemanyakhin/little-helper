@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { test, type Browser, type Page } from '@playwright/test'
-import { installFakeTauri } from '../src/testing/fake-tauri.ts'
-import { DATA } from './data.ts'
+import { installFakeTauri, type FakeOptions } from '../src/testing/fake-tauri.ts'
+import { BRIEF, DATA } from './data.ts'
 
 const PROTO_DIR = path.resolve(import.meta.dirname, '../../../../docs/design/prototypes')
 const OUT = path.resolve(import.meta.dirname, '../test-results/compare')
@@ -16,10 +16,12 @@ const PROTO_PORT = 5304
 const VIEW = { width: 1440, height: 900 }
 
 type Mode = 'simple' | 'extended'
-/** [name, prototype page, app hash route, mode, extra step on the app page] */
-const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?][] = [
+/** [name, prototype page, app hash route, mode, extra step on the app page, extra fake data] */
+const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?, FakeOptions?][] = [
   ['today', 'today', '#/today', 'simple'],
   ['today-ext', 'today', '#/today', 'extended'],
+  // the prototype has no brief block (its agent line plays that role): the app with one
+  ['today-brief', 'today', '#/today', 'simple', undefined, { brief: BRIEF }],
   ['inbox', 'inbox', '#/inbox', 'simple'],
   ['actions', 'next', '#/actions', 'simple'],
   ['chat', 'chat', '#/chat/th-q4', 'simple'],
@@ -77,11 +79,18 @@ async function shootProto(browser: Browser, page: string, mode: Mode, theme: 'li
   return buf
 }
 
-async function shootApp(browser: Browser, route: string, mode: Mode, theme: 'light' | 'dark', step?: (p: Page) => Promise<void>) {
+async function shootApp(
+  browser: Browser,
+  route: string,
+  mode: Mode,
+  theme: 'light' | 'dark',
+  step?: (p: Page) => Promise<void>,
+  extra: FakeOptions = {},
+) {
   const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, colorScheme: theme, bypassCSP: true })
   const p = await ctx.newPage()
   await p.addInitScript((t) => localStorage.setItem('lh.theme', t), theme)
-  await p.addInitScript(installFakeTauri, { ...DATA, uiMode: mode })
+  await p.addInitScript(installFakeTauri, { ...DATA, ...extra, uiMode: mode })
   await p.goto(`/${route}`)
   await p.waitForTimeout(600)
   if (step) await step(p)
@@ -106,12 +115,12 @@ async function compose(browser: Browser, name: string, proto: Buffer, app: Buffe
 const only = process.env.ONLY?.split(',')
 const themes = (process.env.THEMES?.split(',') ?? ['light', 'dark']) as ('light' | 'dark')[]
 
-for (const [name, proto, route, mode, step] of PAIRS) {
+for (const [name, proto, route, mode, step, extra] of PAIRS) {
   if (only && !only.includes(name)) continue
   test(`compare ${name}`, async ({ browser }) => {
     for (const theme of themes) {
       const a = await shootProto(browser, proto, mode, theme)
-      const b = await shootApp(browser, route, mode, theme, step)
+      const b = await shootApp(browser, route, mode, theme, step, extra)
       await compose(browser, `${name}-${theme}`, a, b)
     }
   })

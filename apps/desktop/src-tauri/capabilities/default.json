@@ -49,6 +49,8 @@
     "allow-inbox-reject",
     "allow-tasks-list",
     "allow-tasks-now",
-    "allow-task-complete"
+    "allow-task-complete",
+    "allow-calendar-today",
+    "allow-brief-today"
   ]
 }

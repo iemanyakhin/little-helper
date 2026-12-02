@@ -19,7 +19,9 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use crate::core::{CmdError, Core, DaemonStatus, FactDetail, FactUpdate, Result, Sent};
+use crate::core::{
+    CmdError, Core, DaemonStatus, FactDetail, FactUpdate, Result, Sent, TodayCalendar,
+};
 
 /// Label of the quick ask window.
 pub const QUICK: &str = "quick";
@@ -282,6 +284,16 @@ async fn task_complete(core: State<'_, Core>, id: String) -> Result<lh_proto::Co
 }
 
 #[tauri::command]
+async fn calendar_today(core: State<'_, Core>) -> Result<TodayCalendar> {
+    core.calendar_today().await
+}
+
+#[tauri::command]
+async fn brief_today(core: State<'_, Core>) -> Result<Option<lh_proto::brief::Brief>> {
+    core.brief_today().await
+}
+
+#[tauri::command]
 async fn unfollow(window: tauri::Window, core: State<'_, Core>) -> Result<()> {
     core.unfollow(window.label());
     Ok(())
@@ -492,6 +504,8 @@ pub fn run() {
             tasks_list,
             tasks_now,
             task_complete,
+            calendar_today,
+            brief_today,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")
