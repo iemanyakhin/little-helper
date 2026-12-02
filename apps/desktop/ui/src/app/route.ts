@@ -7,6 +7,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/settings', '#/components'
 //   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
 //   '#/goals', '#/goals/<id>'                                  (add-goals: list, goal page)
+//   '#/projects', '#/projects/<id>'                           (add-projects: list, project page)
 //   '#/review'                                                 (weekly review)
 //   '#/activity', '#/models', '#/permissions', '#/mcp', '#/memdebug'   (Extended screens)
 export const SIMPLE_PAGES = ['today', 'inbox', 'actions'] as const
@@ -19,6 +20,8 @@ export type Page =
   | 'components'
   | 'goals'
   | 'goal'
+  | 'projects'
+  | 'project'
   | 'review'
   | (typeof SIMPLE_PAGES)[number]
   | ExtendedPage
@@ -31,6 +34,7 @@ export interface Route {
   seq?: number
   factId?: string
   goalId?: string
+  workspaceId?: string
 }
 
 export function parseRoute(hash: string): Route {
@@ -50,6 +54,8 @@ export function parseRoute(hash: string): Route {
       return parts[1] ? { page: 'memory', factId: parts[1] } : { page: 'memory' }
     case 'goals':
       return parts[1] ? { page: 'goal', goalId: parts[1] } : { page: 'goals' }
+    case 'projects':
+      return parts[1] ? { page: 'project', workspaceId: parts[1] } : { page: 'projects' }
     case 'chat': {
       if (!parts[1]) return { page: 'chat' }
       const seq = Number(parts[2])
@@ -73,6 +79,10 @@ export function href(r: Route): string {
       return '#/goals'
     case 'goal':
       return r.goalId ? `#/goals/${e(r.goalId)}` : '#/goals'
+    case 'projects':
+      return '#/projects'
+    case 'project':
+      return r.workspaceId ? `#/projects/${e(r.workspaceId)}` : '#/projects'
     default:
       return `#/${r.page}`
   }

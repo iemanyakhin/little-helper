@@ -24,7 +24,7 @@ export interface FakeOptions {
     private?: boolean
   }[]
   /** Threads with their journals, oldest first. */
-  threads?: { id: string; title: string; project_id?: string; events: { type: string; [k: string]: unknown }[] }[]
+  threads?: { id: string; title: string; project_id?: string; workspace_id?: string; events: { type: string; [k: string]: unknown }[] }[]
   /** `ui.mode` in the daemon settings (absent: the key is not reported). */
   uiMode?: 'simple' | 'extended'
   /** `usage` result (default: an empty report). */
@@ -75,6 +75,13 @@ export interface FakeOptions {
   telegram?: Record<string, unknown>
   /** `backup_status` (default: one commit, no remote). */
   backup?: Record<string, unknown>
+  /**
+   * Workspace projects as `GET /v1/workspaces/{id}` returns them (`WorkspaceDetail`; missing
+   * fields filled in: an ok status, a clean git repo on `main`, empty lists).
+   */
+  workspaces?: Record<string, unknown>[]
+  /** `templates_list` (default: the built-in general, documents, research and code). */
+  templates?: { templates: Record<string, unknown>[]; projects_root: string }
 }
 
 export interface FakeHandle {
@@ -96,6 +103,8 @@ export interface FakeHandle {
       status: string
       project_id?: string | null
       project?: string | null
+      workspace_id?: string | null
+      workspace?: string | null
       model?: string | null
     }
   >
@@ -104,6 +113,8 @@ export interface FakeHandle {
   inbox: Map<string, Record<string, unknown>>
   suggestions: Map<string, Record<string, unknown>>
   tasks: Map<string, Record<string, unknown>>
+  /** Workspace project details by id. */
+  workspaces: Map<string, Record<string, unknown>>
 }
 
 export function installFakeTauri(opts: FakeOptions = {}) {
@@ -138,6 +149,73 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     reminders.set(rid, { kind: 'explicit', status: 'scheduled', created_at: '2026-11-01T10:00:00+03:00', deliveries: [], ...r, id: rid })
   }
   const goalNudges: FakeHandle['goalNudges'] = new Map()
+  // ---- workspace projects (add-projects): details by id, templates ----
+  const workspaces: FakeHandle['workspaces'] = new Map()
+  const wsDetail = (x: Record<string, unknown>) => {
+    const w = (x.workspace as Record<string, unknown>) ?? {}
+    const wid = (w.id as string) ?? `ws-${workspaces.size + 1}`
+    return {
+      policy: { privacy: 'normal', default_model: 'auto' },
+      skills: [],
+      git: { repo: true, branch: 'main', clean: true, changed: 0 },
+      facts: [],
+      outcomes: [],
+      goals: [],
+      threads: [],
+      post_create: [],
+      ...x,
+      workspace: {
+        id: wid,
+        name: 'Проект',
+        path: `/Users/me/Projects/${wid}`,
+        created_at: '2026-12-01T09:00:00Z',
+        status: 'ok',
+        memory_scope: `project:${wid}`,
+        ...w,
+      },
+    }
+  }
+  for (const x of opts.workspaces ?? []) {
+    const d = wsDetail(x)
+    workspaces.set(d.workspace.id, d)
+  }
+  const templates = opts.templates ?? {
+    projects_root: '/Users/me/Projects',
+    templates: [
+      { name: 'general', source: 'builtin', description: 'Пустой проект: AGENTS.md и память', variables: [], skills: [], post_create: [] },
+      {
+        name: 'documents',
+        source: 'builtin',
+        description: 'Документы и отчёты: черновики, источники, итог',
+        variables: [{ name: 'author', prompt: 'Автор', default: 'Я' }],
+        skills: [],
+        post_create: [],
+        suggested_location: '~/Documents/Little Helper',
+      },
+      {
+        name: 'research',
+        source: 'builtin',
+        description: 'Исследование: вопросы, заметки, выводы',
+        variables: [],
+        skills: [],
+        post_create: [],
+        suggested_location: '~/Documents/Little Helper',
+      },
+      {
+        name: 'code',
+        source: 'builtin',
+        description: 'Программный проект с git',
+        variables: [{ name: 'language', prompt: 'Язык', default: 'rust' }],
+        skills: [],
+        post_create: ['cargo init --vcs none'],
+      },
+    ],
+  }
+  const wsOf = (wid: unknown) => {
+    const d = workspaces.get(String(wid)) ?? [...workspaces.values()].find((x) => (x.workspace as Record<string, unknown>).name === wid)
+    if (!d) throw err('not_found', `no workspace ${String(wid)}`)
+    return d as Record<string, unknown> & { workspace: Record<string, unknown>; outcomes: Record<string, unknown>[]; post_create: string[] }
+  }
   // ---- goals (progress as the daemon computes it: linear, clamped, mean of key results) ----
   type Rec = Record<string, unknown> & { [k: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
   const goals = new Map<string, Rec>()
@@ -323,6 +401,10 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     if (t.project_id) {
       const p = (opts.projects ?? []).find((x) => x.id === t.project_id)
       Object.assign(th, { project_id: t.project_id, project: p?.outcome ?? null })
+    }
+    if (t.workspace_id) {
+      const ws = workspaces.get(t.workspace_id)?.workspace as { name?: string } | undefined
+      Object.assign(th, { workspace_id: t.workspace_id, workspace: ws?.name ?? null })
     }
     threads.set(t.id, th)
     events.set(t.id, [])
@@ -1379,6 +1461,106 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         return opts.brief
           ? { id: 'br-1', date: opts.brief.created_at.slice(0, 10), trigger: 'scheduled', tone: 'neutral', source: 'model', ...opts.brief }
           : null
+      case 'workspaces_list':
+        return [...workspaces.values()].map((d) => d.workspace)
+      case 'workspace_get':
+        return wsOf(a.id)
+      case 'workspace_create': {
+        const r = (a.request ?? {}) as Record<string, unknown> & { variables?: Record<string, string> }
+        const name = String(r.name ?? '').trim()
+        if (!name) throw err('invalid_request', 'empty project name')
+        const tpl = templates.templates.find((x) => x.name === (r.template ?? 'general')) as { post_create?: string[] } | undefined
+        if (!tpl) throw err('invalid_request', `unknown template ${String(r.template)}`)
+        const location = String(r.location ?? templates.projects_root)
+        const path = `${location.replace(/\/+$/, '')}/${String(r.folder ?? name.replace(/[/:]/g, '-'))}`
+        if ([...workspaces.values()].some((d) => (d.workspace as Record<string, unknown>).path === path))
+          throw err('conflict', `${path} is already a project`)
+        const wid = id('ws-new-')
+        const pending = r.approve_post_create ? [] : (tpl.post_create ?? [])
+        const d = wsDetail({ workspace: { id: wid, name, path, template: r.template ?? 'general', created_at: now() }, post_create: pending })
+        workspaces.set(wid, d)
+        return {
+          workspace: d.workspace,
+          files: ['.lh/.gitignore', '.lh/memory/entities.jsonl', '.lh/memory/facts.jsonl', '.lh/project.yaml', 'AGENTS.md'],
+          committed: true,
+          post_create: pending,
+          ran: r.approve_post_create ? (tpl.post_create ?? []).map((c) => ({ command: c, ok: true, output: '' })) : [],
+        }
+      }
+      case 'workspace_adopt': {
+        const r = (a.request ?? {}) as { path?: string; name?: string; confirm?: boolean }
+        const path = String(r.path ?? '').trim().replace(/\/+$/, '')
+        if (!path) throw err('invalid_request', 'empty folder path')
+        if ([...workspaces.values()].some((d) => (d.workspace as Record<string, unknown>).path === path))
+          throw err('conflict', `${path} is already a project`)
+        const plan: Record<string, unknown> = {
+          path,
+          name: r.name ?? path.split('/').pop(),
+          existing: false,
+          git_repo: true,
+          writes: ['.lh/.gitignore', '.lh/memory/entities.jsonl', '.lh/memory/facts.jsonl', '.lh/project.yaml'],
+          facts_to_import: 0,
+        }
+        if (!r.confirm) return plan
+        const d = wsDetail({ workspace: { id: id('ws-adopted-'), name: plan.name, path, created_at: now() } })
+        workspaces.set(d.workspace.id, d)
+        return { ...plan, workspace: d.workspace }
+      }
+      case 'workspace_rename': {
+        const d = wsOf(a.id)
+        const name = String(a.name ?? '').trim()
+        if (!name) throw err('invalid_request', 'empty project name')
+        d.workspace.name = name
+        return d.workspace
+      }
+      case 'workspace_remove': {
+        const d = wsOf(a.id)
+        workspaces.delete(d.workspace.id as string)
+        return { id: d.workspace.id }
+      }
+      case 'workspace_post_create': {
+        const d = wsOf(a.id)
+        const ran = a.approve ? d.post_create.map((c) => ({ command: c, ok: true, output: '' })) : []
+        d.post_create = []
+        return { ran }
+      }
+      case 'workspace_link_outcome':
+      case 'workspace_unlink_outcome': {
+        const d = wsOf(a.id)
+        const linked = cmd === 'workspace_link_outcome'
+        d.outcomes = d.outcomes.filter((o) => (o.project as Record<string, unknown>).id !== a.projectId)
+        if (linked) {
+          const p = (opts.projects ?? []).find((x) => x.id === a.projectId)
+          if (!p) throw err('not_found', `project ${String(a.projectId)} not found`)
+          d.outcomes.push({ project: { ...p, status: 'active', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' }, open_actions: [] })
+        }
+        return { workspace_id: d.workspace.id, project_id: a.projectId, linked }
+      }
+      case 'workspace_open': {
+        const d = wsOf(a.id)
+        if (!['finder', 'terminal', 'vscode'].includes(String(a.target))) throw err('invalid_request', `unknown target ${String(a.target)}`)
+        if (d.workspace.status === 'missing') throw err('missing', 'the project folder is not available')
+        d.workspace.last_opened_at = now()
+        return d.workspace
+      }
+      case 'templates_list':
+        return templates
+      case 'template_get': {
+        const tpl = templates.templates.find((x) => x.name === a.name)
+        if (!tpl) throw err('not_found', `no template ${String(a.name)}`)
+        return tpl
+      }
+      case 'set_thread_workspace': {
+        const th = threads.get(a.threadId as string)
+        if (!th) throw err('not_found', 'no such thread')
+        const d = a.workspaceId ? wsOf(a.workspaceId) : null
+        th.workspace_id = (d?.workspace.id as string) ?? null
+        th.workspace = (d?.workspace.name as string) ?? null
+        // picking a workspace project clears the outcome (link-task-projects design §2)
+        th.project_id = null
+        th.project = null
+        return { ...th }
+      }
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }
@@ -1394,6 +1576,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     inbox,
     suggestions,
     tasks,
+    workspaces,
     reminders,
     goalNudges,
     review: opts.review ?? null,

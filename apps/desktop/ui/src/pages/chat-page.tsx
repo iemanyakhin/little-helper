@@ -20,7 +20,7 @@ import type { Decision } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/strings'
 import { UsedFacts } from './used-facts'
-import { Composer, ProjectPicker, type Outgoing } from './composer'
+import { Composer, ProjectPicker, type Outgoing, type ProjectChoice } from './composer'
 
 /** Extraction runs after a turn finishes; look at the review queue again a moment later. */
 const BADGE_AFTER_TURN_MS = [500, 4_000]
@@ -49,7 +49,7 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
   /** Results of built-in commands: local messages, not journaled. */
   const [notes, setNotes] = useState<{ key: number; threadId: string | null; text: string }[]>([])
   /** The project chosen before the thread exists. */
-  const [pendingProject, setPendingProject] = useState<{ id: string; outcome: string } | null>(null)
+  const [pendingProject, setPendingProject] = useState<ProjectChoice | null>(null)
   const noteKey = useRef(0)
   const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set())
   /** The event a source link asked for (the thread it belongs to, and its seq). */
@@ -172,7 +172,7 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
             view.set(stream.initial(id))
             await follow(id, 0, onItemFor(id))
           },
-          { ...extras, projectId: pendingProject?.id ?? null },
+          { ...extras, projectId: pendingProject?.outcome?.id ?? null, workspaceId: pendingProject?.workspace?.id ?? null },
         )
         setPendingProject(null)
         navigate({ page: 'chat', threadId: sent.thread.id })
@@ -196,13 +196,21 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
     atBottom.current = true
   }
 
-  const setProject = async (p: { id: string; outcome: string } | null) => {
+  /** Link the thread: the workspace project first, then the outcome. */
+  const setProject = async (p: ProjectChoice) => {
     const id = view.get().threadId
     if (id) {
-      await invoke('set_thread_project', { threadId: id, projectId: p?.id ?? null })
+      if (p.workspace !== undefined) await invoke('set_thread_workspace', { threadId: id, workspaceId: p.workspace?.id ?? null })
+      // clearing an outcome the thread does not have is skipped
+      const had = data.threads?.find((th) => th.id === id)?.project_id
+      if (p.outcome !== undefined && (p.outcome || had))
+        await invoke('set_thread_project', { threadId: id, projectId: p.outcome?.id ?? null })
       await refreshThreads()
     } else {
-      setPendingProject(p)
+      setPendingProject((old) => {
+        const next = { ...old, ...p }
+        return next.workspace || next.outcome ? next : null
+      })
     }
   }
 
@@ -261,7 +269,7 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
             note(r.error === 'many' ? t.projectMany(args) : t.projectNotFound(args))
             break
           }
-          await setProject(r.project)
+          await setProject({ outcome: r.project })
           note(t.projectSet(r.project?.outcome ?? null))
           break
         }
@@ -305,7 +313,12 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
   const thread = data.threads?.find((th) => th.id === v.threadId)
   const baseModel = thread?.model || data.settings.default_model
   const defaultLabel = baseModel ? `${t.defaultModel} (${baseModel})` : t.defaultModel
-  const project = thread ? (thread.project_id ? { id: thread.project_id, outcome: thread.project ?? '' } : null) : pendingProject
+  const project: ProjectChoice | null = thread
+    ? {
+        workspace: thread.workspace_id ? { id: thread.workspace_id, name: thread.workspace ?? '' } : null,
+        outcome: thread.project_id ? { id: thread.project_id, outcome: thread.project ?? '' } : null,
+      }
+    : pendingProject
   const projectsOn = Boolean(catalog?.commands.some((c) => c.name === 'project'))
   const shownNotes = notes.filter((n) => n.threadId === v.threadId)
   const title = thread?.title
@@ -478,7 +491,7 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
                   </option>
                 ))}
               </select>
-              {projectsOn && <ProjectPicker current={project} onPick={(p) => void setProject(p).catch(fail)} />}
+              <ProjectPicker current={project} outcomes={projectsOn} onPick={(p) => void setProject(p).catch(fail)} />
               <span className="push" />
               {running ? (
                 <Button type="button" onClick={stop} aria-keyshortcuts="Escape">
@@ -554,7 +567,11 @@ function ThreadsMenu({ current }: { current: string | null }) {
                   >
                     <span className="label">
                       {th.title || t.untitled}
-                      {th.project && <span className="block truncate text-small text-fg-2">{t.projectLabel(th.project)}</span>}
+                      {(th.workspace || th.project) && (
+                        <span className="block truncate text-small text-fg-2">
+                          {t.projectLabel([th.workspace, th.project].filter(Boolean).join(' · '))}
+                        </span>
+                      )}
                     </span>
                     {th.status === 'waiting_approval' && <span className="count attn">!</span>}
                     <span className="count">{shortTime(th.updated_at)}</span>

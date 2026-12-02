@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { invoke, type ComposerCommands, type ContextRef, type Project } from '@/lib/api'
 import * as c from '@/lib/chat/composer'
 import { cn } from '@/lib/utils'
+import { pj, type Workspace } from '@/lib/workspaces'
 import { t } from '@/strings'
 
 /** What the composer sends: text plus the chips (composer-context). */
@@ -302,65 +303,138 @@ function ChipView({ label, kind, onRemove }: { label: string; kind: string; onRe
   )
 }
 
-/** The project chip of the composer bar: none by default, a picker of active projects. */
+/** A thread's project choice: `undefined` keeps that part as it is, `null` clears it. */
+export interface ProjectChoice {
+  workspace?: { id: string; name: string } | null
+  outcome?: { id: string; outcome: string } | null
+}
+
+/** Picker groups: workspace projects with their linked outcomes, then unlinked outcomes. */
+interface PickerData {
+  workspaces: { id: string; name: string; outcomes: Project[] }[]
+  outcomes: Project[]
+}
+
+/** Workspace projects whose linked outcomes the picker reads (one `workspace_get` each). */
+const PICKER_DETAILS = 8
+
+async function loadPicker(withOutcomes: boolean): Promise<PickerData> {
+  const [ws, all] = await Promise.all([
+    invoke('workspaces_list').catch(() => [] as Workspace[]),
+    withOutcomes ? invoke('projects_list').catch(() => [] as Project[]) : Promise.resolve([] as Project[]),
+  ])
+  const details = await Promise.all(
+    ws.slice(0, PICKER_DETAILS).map((w) =>
+      withOutcomes ? invoke('workspace_get', { id: w.id }).catch(() => null) : Promise.resolve(null),
+    ),
+  )
+  const linked = new Set<string>()
+  const workspaces = ws.map((w, i) => {
+    const outcomes = details[i]?.outcomes.map((o) => o.project) ?? []
+    for (const o of outcomes) linked.add(o.id)
+    return { id: w.id, name: w.name, outcomes }
+  })
+  return { workspaces, outcomes: all.filter((p) => !linked.has(p.id)) }
+}
+
+/** Label of the composer's project chip: the workspace project, its outcome, or both. */
+export function choiceLabel(c: ProjectChoice | null): string | null {
+  const parts = [c?.workspace?.name, c?.outcome?.outcome].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
+
+/**
+ * The project chip of the composer bar (spec: workspace-links, "Thread linked to a project"):
+ * none by default; the picker lists workspace projects («Проекты», each with its linked
+ * outcomes), then outcomes linked to no project («Результаты»).
+ */
 export function ProjectPicker({
   current,
+  outcomes,
   onPick,
 }: {
-  current: { id: string; outcome: string } | null
-  onPick(p: Project | null): void
+  current: ProjectChoice | null
+  /** Task projects exist (the productivity module is on). */
+  outcomes: boolean
+  onPick(p: ProjectChoice): void
 }) {
   const [open, setOpen] = useState(false)
-  const [projects, setProjects] = useState<Project[] | null>(null)
+  const [data, setData] = useState<PickerData | null>(null)
+  const gid = useId()
   useEffect(() => {
     if (!open) return
     let live = true
-    invoke('projects_list')
-      .then((p) => live && setProjects(p))
-      .catch(() => live && setProjects([]))
+    loadPicker(outcomes).then((d) => live && setData(d))
     return () => {
       live = false
     }
-  }, [open])
+  }, [open, outcomes])
+  const label = choiceLabel(current)
+  const pick = (p: ProjectChoice) => {
+    setOpen(false)
+    onPick(p)
+  }
+  const item = (key: string, text: string, selected: boolean, p: ProjectChoice, nested = false) => (
+    <li key={key}>
+      <button
+        type="button"
+        aria-current={selected || undefined}
+        className={cn('nav-item h-auto w-full py-1', nested && 'pl-6')}
+        onClick={() => pick(p)}
+      >
+        <span className="label">{text}</span>
+      </button>
+    </li>
+  )
+  const empty = data && !data.workspaces.length && !data.outcomes.length
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="composer-project" aria-label={`${t.projectLabel(current?.outcome ?? null)}. ${t.projectPick}`}>
+        <Button type="button" variant="ghost" size="sm" className="composer-project" aria-label={`${t.projectLabel(label)}. ${t.projectPick}`}>
           <Icon name="folder" size={13} />
-          <span className="truncate">{current ? current.outcome : t.projectNone}</span>
+          <span className="truncate">{label ?? t.projectNone}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-1">
         <ul aria-label={t.projectPick} className="m-0 flex max-h-72 list-none flex-col gap-px overflow-auto p-0">
-          <li>
-            <button
-              type="button"
-              aria-current={current === null || undefined}
-              className="nav-item h-auto w-full py-1"
-              onClick={() => {
-                setOpen(false)
-                onPick(null)
-              }}
-            >
-              <span className="label">{t.projectNone}</span>
-            </button>
-          </li>
-          {projects?.length === 0 && <li className="px-2 py-1.5 text-small text-fg-2">{t.projectNoProjects}</li>}
-          {projects?.map((p) => (
-            <li key={p.id}>
-              <button
-                type="button"
-                aria-current={current?.id === p.id || undefined}
-                className="nav-item h-auto w-full py-1"
-                onClick={() => {
-                  setOpen(false)
-                  onPick(p)
-                }}
-              >
-                <span className="label">{p.outcome}</span>
-              </button>
+          {item('none', t.projectNone, !label, { workspace: null, outcome: null })}
+          {empty && <li className="px-2 py-1.5 text-small text-fg-2">{t.projectNoProjects}</li>}
+          {data && data.workspaces.length > 0 && (
+            <li>
+              <span className="block px-2 pt-2 pb-1 text-caption text-fg-2" id={`${gid}-ws`}>
+                {pj.pickerProjects}
+              </span>
+              <ul aria-labelledby={`${gid}-ws`} className="m-0 flex list-none flex-col gap-px p-0">
+                {data.workspaces.flatMap((w) => [
+                  item(w.id, w.name, current?.workspace?.id === w.id && !current?.outcome, {
+                    workspace: { id: w.id, name: w.name },
+                    outcome: null,
+                  }),
+                  ...w.outcomes.map((o) =>
+                    item(
+                      `${w.id}/${o.id}`,
+                      o.outcome,
+                      current?.outcome?.id === o.id,
+                      { workspace: { id: w.id, name: w.name }, outcome: { id: o.id, outcome: o.outcome } },
+                      true,
+                    ),
+                  ),
+                ])}
+              </ul>
             </li>
-          ))}
+          )}
+          {data && data.outcomes.length > 0 && (
+            <li>
+              <span className="block px-2 pt-2 pb-1 text-caption text-fg-2" id={`${gid}-out`}>
+                {pj.pickerOutcomes}
+              </span>
+              <ul aria-labelledby={`${gid}-out`} className="m-0 flex list-none flex-col gap-px p-0">
+                {data.outcomes.map((o) =>
+                  item(o.id, o.outcome, current?.outcome?.id === o.id, { outcome: { id: o.id, outcome: o.outcome } }),
+                )}
+              </ul>
+            </li>
+          )}
         </ul>
       </PopoverContent>
     </Popover>

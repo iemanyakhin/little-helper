@@ -22,6 +22,9 @@ import { g, goalsOn } from '@/lib/goals'
 import { ActionsPage } from '@/pages/actions-page'
 import { GoalPage } from '@/pages/goal-page'
 import { GoalsPage } from '@/pages/goals-page'
+import { ProjectPage } from '@/pages/project-page'
+import { ProjectsPage } from '@/pages/projects-page'
+import { pj } from '@/lib/workspaces'
 import { useDaemonEvents } from '@/pages/reminders'
 import { ReviewPage } from '@/pages/review-page'
 import { reviewOn, rv } from '@/lib/review'
@@ -305,6 +308,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         return navigate(chatRoute)
       case 'new.chat':
         return navigate({ page: 'chat' })
+      case 'go.projects':
+        return navigate({ page: 'projects' })
       case 'go.memory':
         return navigate({ page: 'memory' })
       case 'go.settings':
@@ -397,7 +402,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
     <SidebarItem
       key={page}
       href={`#/${page}`}
-      current={route.page === page || (page === 'goals' && route.page === 'goal')}
+      current={route.page === page || (page === 'goals' && route.page === 'goal') || (page === 'projects' && route.page === 'project')}
       icon={<Icon name={icon} />}
       count={count}
       onClick={
@@ -444,6 +449,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
           </span>
         ) : undefined,
       )}
+      {item('projects', pj.nav, 'folder')}
       {item(
         'memory',
         t.navMemory,
@@ -493,6 +499,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         {route.page === 'actions' && <ActionsPage />}
         {route.page === 'goals' && <GoalsPage />}
         {route.page === 'goal' && route.goalId && <GoalPage id={route.goalId} />}
+        {route.page === 'projects' && <ProjectsPage />}
+        {route.page === 'project' && route.workspaceId && <ProjectPage id={route.workspaceId} />}
         {route.page === 'review' && <ReviewPage />}
         {route.page === 'activity' && <ActivityPage />}
         {route.page === 'models' && <ModelsPage />}

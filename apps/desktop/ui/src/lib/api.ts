@@ -13,6 +13,10 @@ export interface Thread {
   project_id?: string | null
   /** Its outcome, for display. */
   project?: string | null
+  /** Workspace project the thread is linked to directly (workspace-links). */
+  workspace_id?: string | null
+  /** Its name, for display. */
+  workspace?: string | null
   /** Model used when a message names none (`/model`). */
   model?: string | null
 }

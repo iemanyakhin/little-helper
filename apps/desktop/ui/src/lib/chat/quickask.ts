@@ -13,10 +13,12 @@ export async function startThread(
   model: string | null,
   invoke: Invoke,
   follow: (threadId: string) => Promise<void>,
-  extras: { toolHint?: string | null; contextRefs?: ContextRef[]; projectId?: string | null } = {},
+  extras: { toolHint?: string | null; contextRefs?: ContextRef[]; projectId?: string | null; workspaceId?: string | null } = {},
 ): Promise<Sent> {
   const thread = await invoke('create_thread', { text })
-  // the composer's project applies before the first message (its prompt carries the project)
+  // the composer's project applies before the first message (its prompt carries the project);
+  // the workspace project first: linking it clears the outcome
+  if (extras.workspaceId) await invoke('set_thread_workspace', { threadId: thread.id, workspaceId: extras.workspaceId })
   if (extras.projectId) await invoke('set_thread_project', { threadId: thread.id, projectId: extras.projectId })
   await follow(thread.id)
   if (extras.toolHint || extras.contextRefs?.length) {
