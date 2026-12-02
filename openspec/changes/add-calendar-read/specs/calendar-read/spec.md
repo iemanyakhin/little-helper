@@ -78,6 +78,14 @@ On macOS the daemon SHALL ask the system for calendar access only when the user 
 - **WHEN** EventKit is connected on a system without EventKit
 - **THEN** the API answers 501 `unsupported`
 
+### Requirement: EventKit store that sees no calendars
+A read in which the system store sees none of the account's calendars SHALL fail with `unavailable`, never succeed with no events: EventKit answers a store that is not connected to its daemon with no calendars and no events instead of an error, and such an answer must not be cached as an empty day.
+
+#### Scenario: Store that sees no calendars
+- **GIVEN** a connected EventKit account with an event cached for a day, and the cache has expired
+- **WHEN** the day is requested again while the system store sees none of the calendars
+- **THEN** the cached event is returned with `stale: true` and an `unavailable` issue
+
 ### Requirement: Calendar cache
 The daemon SHALL keep accounts, calendars and fetched occurrences in `lh.db`. A range covered by a fetch younger than 15 minutes SHALL be answered from the cache without contacting the source. When a source fails, the cached occurrences SHALL be returned marked stale with the failure as an issue. Disconnecting an account SHALL delete its cached data and its secret.
 

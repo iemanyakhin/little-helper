@@ -13,7 +13,7 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use lh_calendar::fake::{FakeCalDav, FakeSource};
 use lh_calendar::{CalendarInfo, Event, Status, When};
-use lh_platform::calendar::{Access, FakeEventStore};
+use lh_platform::calendar::{Access, EkAvailability, EkEvent, EkStatus, FakeEventStore};
 use lh_platform::secrets::MemoryStore;
 use lh_proto::brief::{Brief, BriefList, BriefReady, JobList};
 use lh_proto::{ProjectDetail, TaskItem};
@@ -91,6 +91,19 @@ async fn open(
     clock: Arc<AtomicI64>,
     telegram: Option<Arc<dyn BriefChannel>>,
 ) -> Env {
+    let ek = Arc::new(FakeEventStore::new(
+        Access::NotDetermined,
+        Access::FullAccess,
+    ));
+    open_with(home, clock, telegram, ek).await
+}
+
+async fn open_with(
+    home: tempfile::TempDir,
+    clock: Arc<AtomicI64>,
+    telegram: Option<Arc<dyn BriefChannel>>,
+    ek: Arc<FakeEventStore>,
+) -> Env {
     lh_models::init_tls();
     let mut cancelled = timed(
         "Отменённая встреча",
@@ -111,10 +124,7 @@ async fn open(
         ],
     ));
     let backends = lhd::calendar::Backends {
-        event_store: Arc::new(FakeEventStore::new(
-            Access::NotDetermined,
-            Access::FullAccess,
-        )),
+        event_store: ek,
         secrets: Arc::new(MemoryStore::new()),
         caldav: Arc::new(FakeCalDav::new(dav, "app-password")),
     };
@@ -628,4 +638,68 @@ async fn brief_time_change_and_quiet_day() {
     let b = &e.briefs().await[0];
     assert!(b.data.quiet_day);
     assert!(b.text.contains("тихий день"), "{}", b.text);
+}
+
+/// daily-brief "Unreadable calendar is not an empty day" (live bug 2026-12-02: at 09:00 EventKit
+/// saw no calendars, answered with no events instead of an error, and the cached empty day gave
+/// «событий нет»).
+#[tokio::test]
+async fn unreadable_calendar_is_not_an_empty_day() {
+    let secs = |s: &str| s.parse::<jiff::Timestamp>().unwrap().as_second() as f64;
+    let ek = Arc::new(
+        FakeEventStore::new(Access::FullAccess, Access::FullAccess)
+            .with_calendar("home", "Home")
+            .with_event(EkEvent {
+                calendar_id: "home".into(),
+                uid: "meeting@icloud".into(),
+                title: "Встреча".into(),
+                location: None,
+                start: secs("2026-12-01T10:00:00Z"),
+                end: secs("2026-12-01T11:00:00Z"),
+                all_day: false,
+                tz: Some("Europe/Moscow".into()),
+                status: EkStatus::Confirmed,
+                availability: EkAvailability::Busy,
+                recurring: false,
+            }),
+    );
+    // 08:41: connected, a manual brief sees the meeting
+    let e = open_with(
+        home(&yaml(false, true, "")),
+        Arc::new(AtomicI64::new(at("2026-12-01T05:41:00Z"))),
+        None,
+        ek.clone(),
+    )
+    .await;
+    let r = e
+        .post("/v1/calendar/accounts", json!({"kind": "eventkit"}))
+        .await;
+    assert_eq!(r.status(), 201, "{}", r.text().await.unwrap_or_default());
+    let b: Brief = ok(e.brief_now(json!({})).await).await;
+    assert_eq!(b.data.calendar.events.len(), 1);
+    e.daemon.scheduler().tick().await;
+    // 09:00: the cache is older than 15 minutes and the store sees no calendars
+    ek.set_blind(true);
+    e.set_clock(at("2026-12-01T06:00:07Z"));
+    let ran = e.daemon.scheduler().tick().await;
+    assert_eq!(ran, [("morning_brief".to_string(), "ran".to_string())]);
+    let b = &e.briefs().await[0];
+    assert_eq!(b.trigger, "scheduled");
+    let cal = &b.data.calendar;
+    assert!(cal.connected && cal.stale, "{cal:?}");
+    let ev: Vec<&str> = cal.events.iter().map(|e| e.title.as_str()).collect();
+    assert_eq!(ev, ["Встреча"], "the cached meeting is kept");
+    assert!(!b.text.contains("Событий нет"), "{}", b.text);
+    assert!(b.text.contains("13:00–14:00 Встреча"), "{}", b.text);
+    assert!(b.text.contains("недоступна"), "{}", b.text);
+    // nothing cached and nothing readable: «couldn't read», not «no events»
+    let b: Brief = ok(e.brief_now(json!({"date": "2026-12-02"})).await).await;
+    assert!(b.data.calendar.stale && b.data.calendar.events.is_empty());
+    assert!(!b.text.contains("Событий нет"), "{}", b.text);
+    assert!(b.text.contains("не удалось прочитать"), "{}", b.text);
+    // the store sees its calendars again: a fresh read
+    ek.set_blind(false);
+    let b: Brief = ok(e.brief_now(json!({})).await).await;
+    assert!(!b.data.calendar.stale);
+    assert_eq!(b.data.calendar.events.len(), 1);
 }

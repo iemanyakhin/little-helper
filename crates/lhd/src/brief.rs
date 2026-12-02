@@ -283,10 +283,14 @@ pub fn render(d: &BriefData) -> String {
         .collect();
     if !d.calendar.connected {
         cal.push("Календарь не подключён.".into());
+    } else if d.calendar.stale && cal.is_empty() {
+        // a failed read is not an empty day
+        cal.push(
+            "Календарь сейчас не удалось прочитать, сохранённых событий на этот день нет.".into(),
+        );
     } else if cal.is_empty() {
         cal.push("Событий нет.".into());
-    }
-    if d.calendar.connected && d.calendar.stale {
+    } else if d.calendar.stale {
         cal.push("Часть календарей сейчас недоступна: показаны сохранённые события.".into());
     }
     section(&mut out, "Календарь:", cal);

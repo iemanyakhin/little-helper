@@ -111,9 +111,13 @@ impl EventStore for EventKit {
         calendar_ids: &[String],
     ) -> Result<Vec<EkEvent>, EventStoreError> {
         let store = self.require_full()?;
-        let chosen: Vec<Retained<EKCalendar>> = Self::event_calendars(&store)
-            .iter()
-            .filter(|c| calendar_ids.is_empty() || calendar_ids.contains(&calendar(c).id))
+        let all: Vec<Retained<EKCalendar>> = Self::event_calendars(&store).iter().collect();
+        let ids: Vec<String> = all.iter().map(|c| calendar(c).id).collect();
+        // None of the wanted calendars visible is an error, not an empty day (see
+        // `pick_calendars`).
+        let chosen: Vec<Retained<EKCalendar>> = super::pick_calendars(&ids, calendar_ids)?
+            .into_iter()
+            .map(|i| all[i].clone())
             .collect();
         if chosen.is_empty() {
             return Ok(Vec::new());

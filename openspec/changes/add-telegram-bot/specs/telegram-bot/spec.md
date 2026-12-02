@@ -55,12 +55,17 @@ A text message (or a caption) from the owner SHALL be stored in the Inbox withou
 - **THEN** the item is stored and the reply has «заметка» and `lh module enable productivity`
 
 ### Requirement: Bot commands
-`/help` SHALL list the commands; `/inbox` SHALL list up to 20 open Inbox items oldest first and say how many more there are; `/brief` SHALL send today's newest brief, building one when there is none (with the module off, a hint instead). Unknown commands SHALL get the help.
+`/help` SHALL list the commands; `/inbox` SHALL list up to 20 open Inbox items oldest first and say how many more there are; `/brief` SHALL build a new brief for today and send it, so it reflects the calendar and the lists at the moment of asking rather than at the morning brief (with the module off, a hint instead). Unknown commands SHALL get the help.
 
 #### Scenario: Inbox and brief commands
 - **GIVEN** the owner captured two items and the module is on
 - **WHEN** the owner sends `/inbox`, then `/brief`, then `/help`
 - **THEN** the first reply lists both texts, the second starts with «Сводка на», the third names `/inbox` and `/brief`
+
+#### Scenario: Brief command builds a new brief
+- **GIVEN** a brief for today is already stored
+- **WHEN** the owner sends `/brief`
+- **THEN** a new brief with trigger `telegram` is stored and is today's newest
 
 ### Requirement: Brief delivery to Telegram
 When `nudges.channels` has `telegram`, a brief SHALL be sent to the owner with `sendMessage` as MarkdownV2 with all special characters escaped, split at line breaks into messages of at most 4096 characters; it SHALL be recorded as failed with a reason when Telegram is off, has no token or no owner, or the API refuses.
