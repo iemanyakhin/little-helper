@@ -192,6 +192,14 @@ impl Daemon {
         self.send(reqwest::Method::PATCH, path, body).await
     }
 
+    pub async fn put<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, Error> {
+        self.send(reqwest::Method::PUT, path, body).await
+    }
+
     pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         let r = self
             .req(&self.http, reqwest::Method::DELETE, path)
