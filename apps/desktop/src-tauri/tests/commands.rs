@@ -11,7 +11,7 @@ use lh_client::service::Ctx;
 use lh_desktop::core::{Core, FactUpdate, ServiceFactory};
 use lh_platform::autostart::{ServiceManager, State};
 use lh_platform::paths::{self, Os, Paths};
-use lh_proto::{Decision, EventKind, ThreadEvent};
+use lh_proto::{AcceptRequest, Decision, EventKind, ThreadEvent};
 use lhd::testing::TestDaemon;
 
 fn lh_paths(home: &Path) -> Paths {
@@ -692,4 +692,286 @@ async fn shortcut_setting() {
     s.quick_shortcut = Some("CmdOrCtrl+Shift+K".into());
     e.core.save_desktop_settings(&s).unwrap();
     assert_eq!(e.core.shortcut(), "CmdOrCtrl+Shift+K");
+}
+
+/// redesign-desktop-shell "Toggle the productivity module": the Settings page turns a module
+/// and one of its parts on and off through `set_module`; other keys are out of its reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn toggle_the_productivity_module() {
+    let e = Env::running().await;
+    let m = e.core.list_modules().await.unwrap();
+    let p = m.modules.iter().find(|m| m.id == "productivity").unwrap();
+    assert!(!p.enabled);
+    let v = e.core.set_module("productivity", None, true).await.unwrap();
+    assert_eq!(v.values["modules"]["productivity"]["enabled"], true);
+    let m = e.core.list_modules().await.unwrap();
+    assert!(
+        m.modules
+            .iter()
+            .find(|m| m.id == "productivity")
+            .unwrap()
+            .enabled
+    );
+    let part = p.parts[0].id.clone();
+    let v = e
+        .core
+        .set_module("productivity", Some(part.clone()), false)
+        .await
+        .unwrap();
+    assert_eq!(v.values["modules"]["productivity"][&part], false);
+    // names are checked: no path tricks, unknown parts rejected by the daemon
+    let err = e
+        .core
+        .set_module("productivity", Some("../tools".into()), true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+    let err = e
+        .core
+        .set_module("productivity", Some("enabeld".into()), true)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request", "{err:?}");
+}
+
+/// ui-modes "Switching writes the setting" (command side): `set_ui_mode` patches only
+/// `ui.mode` and rejects other values.
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_writes_the_setting() {
+    let e = Env::running().await;
+    let v = e.core.set_ui_mode("extended").await.unwrap();
+    assert_eq!(v.values["ui"]["mode"], "extended");
+    assert_eq!(
+        e.core.get_settings().await.unwrap().values["ui"]["mode"],
+        "extended"
+    );
+    let err = e.core.set_ui_mode("expert").await.unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+}
+
+/// ui-modes "Revoke allow-for-thread" and the Extended screens' commands against lhd:
+/// activity, usage, permissions, revoke, MCP log, memory search and reindex, Inbox, tasks.
+#[tokio::test(flavor = "multi_thread")]
+async fn extended_screen_commands() {
+    let e = Env::running().await;
+    let sent = e.core.send_message(None, "write:one", None).await.unwrap();
+    let id = sent.thread.id;
+    let sink = Sink::default();
+    sink.attach(&e.core, "main", &id, 0).await;
+    sink.wait(|k| matches!(k, EventKind::ApprovalRequested { .. }))
+        .await;
+    e.core
+        .resolve_approval(&id, "call-1", Decision::AllowThread)
+        .await
+        .unwrap();
+    sink.wait(is_end).await;
+    e.core.unfollow("main");
+
+    let a = e.core.activity(10).await.unwrap();
+    assert_eq!(a.turns.len(), 1);
+    assert_eq!(a.turns[0].thread_id, id);
+    assert_eq!(a.turns[0].approvals, 1);
+    let u = e.core.usage(7).await.unwrap();
+    assert_eq!(u.total.turns, 1);
+    let p = e.core.permissions().await.unwrap();
+    assert_eq!(p.grants.len(), 1);
+    assert_eq!(p.grants[0].tool, "note_write");
+    e.core.revoke_grant(&id, "note_write").await.unwrap();
+    assert!(e.core.permissions().await.unwrap().grants.is_empty());
+    let err = e.core.revoke_grant(&id, "../x").await.unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+
+    assert!(e.core.mcp_log(50).await.unwrap().is_empty());
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let _: lh_proto::MemoryFact = d
+        .post(
+            "/v1/memory/facts",
+            &serde_json::json!({"text": "Собаку зовут Шарик", "kind": "person"}),
+        )
+        .await
+        .unwrap();
+    let hits = e
+        .core
+        .memory_search("Шарик собака", 10, false)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(hits[0].score > 0.0);
+    assert_eq!(e.core.memory_reindex().await.unwrap().facts, 1);
+    // the search from the app is not an MCP request
+    assert!(e.core.mcp_log(50).await.unwrap().is_empty());
+
+    let _: lh_proto::InboxItem = d
+        .post(
+            "/v1/inbox",
+            &serde_json::json!({"text": "Позвонить в банк"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(e.core.inbox_list("inbox").await.unwrap().len(), 1);
+    assert!(e.core.inbox_suggestions().await.unwrap().is_empty());
+    // accept and part reject go to the daemon (no card yet: not found, nothing changed)
+    let inbox_id = e.core.inbox_list("inbox").await.unwrap()[0].id.clone();
+    let req = AcceptRequest {
+        parts: vec![lh_proto::PartEdit {
+            part: 2,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(e.core.inbox_accept(&inbox_id, &req).await.is_err());
+    assert!(e.core.inbox_reject(&inbox_id, Some(2)).await.is_err());
+    assert_eq!(e.core.inbox_list("inbox").await.unwrap().len(), 1);
+    assert!(e.core.inbox_reject("../x", Some(1)).await.is_err());
+    // task_complete reaches the daemon (the productivity module is off by default)
+    assert_eq!(
+        e.core.task_complete("no-such-task").await.unwrap_err().code,
+        "module_disabled"
+    );
+    assert!(e.core.tasks_list("next").await.unwrap().is_empty());
+    let now = e.core.tasks_now(Some(3), None).await.unwrap();
+    assert!(now.actions.is_empty());
+    assert_eq!(now.filters.limit, 3);
+    assert_eq!(
+        e.core.tasks_list("bogus").await.unwrap_err().code,
+        "invalid_request"
+    );
+}
+
+/// Goals screens (desktop-goals): create, list with progress, check-in, reflection without a
+/// model summary; refused while the module is off.
+#[tokio::test(flavor = "multi_thread")]
+async fn goal_commands() {
+    let e = Env::running().await;
+    let off = e
+        .core
+        .goal_create(&lh_proto::goals::NewGoal {
+            title: "Бег".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(off.code, "module_disabled");
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let g = e
+        .core
+        .goal_create(&lh_proto::goals::NewGoal {
+            title: "Пробежать полумарафон".into(),
+            framework: Some("woop".into()),
+            key_results: vec![lh_proto::goals::NewKeyResult {
+                title: "Длинная пробежка".into(),
+                target: Some(20.0),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let id = g.goal.id.clone();
+    let o = e
+        .core
+        .goal_checkin(
+            &id,
+            &lh_proto::goals::NewCheckIn {
+                value: Some(5.0),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(o.detail.progress.percent, Some(25));
+    let l = e.core.goals_list("active").await.unwrap();
+    assert_eq!(l.goals.len(), 1);
+    assert_eq!(l.goals[0].framework_title, "WOOP®");
+    let r = e
+        .core
+        .goal_reflect(
+            &id,
+            &lh_proto::goals::NewReflection {
+                answers: vec![lh_proto::goals::QuestionAnswer {
+                    question: "Что сделано?".into(),
+                    answer: "Две пробежки".into(),
+                }],
+                summarize: Some(false),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.detail.reflections.len(), 1);
+    assert!(e.core.goal_get("../x").await.is_err());
+}
+
+/// Today screen's calendar and brief commands (read-only): nothing connected is reported as
+/// such (not as an empty day), no brief yet is `None`, and a built brief comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn today_calendar_and_brief_commands() {
+    let e = Env::running().await;
+    let c = e.core.calendar_today().await.unwrap();
+    assert!(!c.connected);
+    assert!(c.events.is_none());
+    assert!(e.core.brief_today().await.unwrap().is_none());
+
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let made: lh_proto::brief::Brief = d.post("/v1/briefs", &serde_json::json!({})).await.unwrap();
+    let b = e.core.brief_today().await.unwrap().expect("today's brief");
+    assert_eq!(b.id, made.id);
+    assert!(!b.text.trim().is_empty());
+    assert!(!b.data.calendar.connected);
+}
+
+/// composer-context from the app: commands list, project link, capture, a memory proposal,
+/// the `@` picker, and a message with a context reference resolved by the daemon.
+#[tokio::test(flavor = "multi_thread")]
+async fn composer_commands_reach_the_daemon() {
+    let e = Env::running().await;
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let c = e.core.composer_commands().await.unwrap();
+    assert!(c.commands.iter().any(|c| c.name == "project"));
+    let item = e.core.inbox_capture("купить молоко").await.unwrap();
+    assert_eq!(item.text, "купить молоко");
+    assert!(e.core.inbox_capture("  ").await.is_err());
+    let th = e.core.create_thread("план").await.unwrap();
+    assert!(e.core.projects_list().await.unwrap().is_empty());
+    assert_eq!(
+        e.core
+            .set_thread_project(&th.id, Some("nope".into()))
+            .await
+            .unwrap_err()
+            .code,
+        "invalid_request"
+    );
+    let t = e.core.set_thread_project(&th.id, None).await.unwrap();
+    assert_eq!(t.project_id, None);
+    let cand = e
+        .core
+        .memory_propose(&th.id, "Я пью кофе без сахара")
+        .await
+        .unwrap();
+    assert_eq!(cand.text, "Я пью кофе без сахара");
+    let found = e
+        .core
+        .composer_context("", None, Some(th.id.clone()))
+        .await
+        .unwrap();
+    assert!(
+        found
+            .groups
+            .iter()
+            .all(|g| g.id != "threads" || g.items.iter().all(|i| i.id != th.id))
+    );
+    // a missing reference fails the send (the app never sends content)
+    let err = e
+        .core
+        .send_message_with(
+            Some(th.id.clone()),
+            "x",
+            Some("fake/m".into()),
+            None,
+            vec![lh_proto::ContextRef::new("task", "nope")],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request");
 }

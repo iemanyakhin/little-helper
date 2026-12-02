@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// Generates src/styles/tokens.css from docs/design/tokens/tokens.json (W3C DTCG),
+// the single source of truth for design tokens (spec: design-system, "Tokens as
+// the source of truth"). Every non-primitive token becomes a `--lh-*` variable;
+// theme roles and shadows are emitted once per theme. Also computes the WCAG
+// contrast of the role pairs (spec: "Contrast and accessibility baseline").
+//
+//   node scripts/tokens.mjs          # write tokens.css, print the contrast table
+//   node scripts/tokens.mjs --check  # exit 1 if tokens.css is stale or a pair fails
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+export const SOURCE = join(here, '..', '..', '..', '..', 'docs', 'design', 'tokens', 'tokens.json')
+export const OUTPUT = join(here, '..', 'src', 'styles', 'tokens.css')
+
+export const loadTokens = (path = SOURCE) => JSON.parse(readFileSync(path, 'utf8'))
+
+// ---------- traversal and alias resolution ----------
+function lookup(tokens, path) {
+  let node = tokens
+  for (const part of path.split('.')) {
+    node = node?.[part]
+    if (node === undefined) throw new Error(`unknown token reference {${path}}`)
+  }
+  return node
+}
+function resolve(tokens, value, seen = new Set()) {
+  if (typeof value === 'string' && /^\{[^}]+\}$/.test(value)) {
+    const ref = value.slice(1, -1)
+    if (seen.has(ref)) throw new Error(`alias cycle at {${ref}}`)
+    seen.add(ref)
+    return resolve(tokens, lookup(tokens, ref).$value, seen)
+  }
+  return value
+}
+/** Yields [pathParts, token, inheritedType] for every token (object with $value). */
+function* walk(node, path = [], type) {
+  if (node && typeof node === 'object' && !Array.isArray(node)) {
+    const t = node.$type ?? type
+    if ('$value' in node) {
+      yield [path, node, t]
+      return
+    }
+    for (const [k, v] of Object.entries(node)) if (!k.startsWith('$')) yield* walk(v, [...path, k], t)
+  }
+}
+
+// ---------- value formatting ----------
+const round = (n, d = 4) => +n.toFixed(d)
+function color(v) {
+  const { colorSpace, components, alpha } = v
+  const a = alpha !== undefined && alpha < 1 ? ` / ${alpha}` : ''
+  if (colorSpace === 'oklch') return `oklch(${round(components[0] * 100, 2)}% ${components[1]} ${components[2]}${a})`
+  if (colorSpace === 'srgb') return `rgb(${components.map((c) => Math.round(c * 255)).join(' ')}${a})`
+  throw new Error(`unsupported colorSpace ${colorSpace}`)
+}
+const dim = (v) => `${v.value}${v.unit}`
+const family = (v) => v.map((f) => (/\s/.test(f) && !f.includes('-') ? `"${f}"` : f)).join(', ')
+const shadow = (v) =>
+  (Array.isArray(v) ? v : [v])
+    .map((s) => `${dim(s.offsetX)} ${dim(s.offsetY)} ${dim(s.blur)} ${dim(s.spread)} ${color(s.color)}`)
+    .join(', ')
+function format(tokens, type, raw) {
+  const v = resolve(tokens, raw)
+  switch (type) {
+    case 'color':
+      return color(v)
+    case 'dimension':
+    case 'duration':
+      return dim(v)
+    case 'fontFamily':
+      return family(v)
+    case 'fontWeight':
+    case 'number':
+      return String(v)
+    case 'cubicBezier':
+      return `cubic-bezier(${v.join(', ')})`
+    case 'shadow':
+      return shadow(v)
+    default:
+      throw new Error(`unsupported $type ${type}`)
+  }
+}
+
+// ---------- CSS ----------
+/** Variables per scope: `root` (theme-independent), `light`, `dark`. */
+export function variables(tokens) {
+  const out = { root: [], light: [], dark: [] }
+  for (const [path, token, type] of walk(tokens)) {
+    const [group, ...rest] = path
+    if (group === 'primitive') continue // primitives stay internal; components use roles
+    if (group === 'theme' || group === 'shadow') {
+      const [theme, ...name] = rest
+      const prefix = group === 'shadow' ? ['shadow'] : []
+      out[theme].push([`--lh-${[...prefix, ...name].join('-')}`, format(tokens, type, token.$value)])
+    } else if (group === 'typography') {
+      const v = token.$value
+      const n = rest.join('-')
+      out.root.push(
+        [`--lh-text-${n}-size`, dim(v.fontSize)],
+        [`--lh-text-${n}-line`, String(v.lineHeight)],
+        [`--lh-text-${n}-weight`, String(resolve(tokens, v.fontWeight))],
+        [`--lh-text-${n}-tracking`, dim(v.letterSpacing)],
+      )
+    } else {
+      let name = rest
+      if (group === 'font') name = rest[0] === 'family' ? rest.slice(1) : rest
+      if (group === 'motion') name = [rest[0] === 'duration' ? 'duration' : 'ease', ...rest.slice(1)]
+      const prefix = group === 'motion' ? [] : [group]
+      out.root.push([`--lh-${[...prefix, ...name].join('-')}`, format(tokens, type, token.$value)])
+    }
+  }
+  return out
+}
+
+export function generate(tokens) {
+  const v = variables(tokens)
+  const block = (list, indent = '  ') => list.map(([k, val]) => `${indent}${k}: ${val};`).join('\n')
+  return `/* Generated by apps/desktop/ui/scripts/tokens.mjs from docs/design/tokens/tokens.json — do not edit by hand. */
+:root {
+${block(v.root)}
+}
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+${block(v.light)}
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+${block(v.dark)}
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+${block(v.dark, '    ')}
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --lh-duration-fast: 0ms;
+    --lh-duration-base: 0ms;
+    --lh-duration-slow: 0ms;
+  }
+}
+`
+}
+
+// ---------- contrast (WCAG 2.x; OKLCH -> linear sRGB via OKLab) ----------
+function oklchToLinearSrgb([L, C, H]) {
+  const a = C * Math.cos((H * Math.PI) / 180)
+  const b = C * Math.sin((H * Math.PI) / 180)
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((c) => Math.min(1, Math.max(0, c)))
+}
+const luminance = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+export function ratio(fg, bg) {
+  const [a, b] = [luminance(fg), luminance(bg)].sort((x, y) => y - x)
+  return (a + 0.05) / (b + 0.05)
+}
+
+const TEXT_ROLES = [
+  'text.primary',
+  'text.secondary',
+  'accent.text',
+  'status.success.fg',
+  'status.warning.fg',
+  'status.danger.fg',
+  'privacy.local',
+  'privacy.cloud',
+]
+const BACKGROUNDS = ['bg.app', 'bg.sidebar', 'bg.surface', 'bg.raised']
+
+/** [theme, fg, bg, min] pairs that must meet WCAG minimums. */
+export function contrastPairs() {
+  const pairs = []
+  for (const theme of ['light', 'dark']) {
+    for (const fg of TEXT_ROLES) for (const bg of BACKGROUNDS) pairs.push([theme, fg, bg, 4.5])
+    for (const s of ['success', 'warning', 'danger', 'info']) pairs.push([theme, `status.${s}.fg`, `status.${s}.bg`, 4.5])
+    pairs.push([theme, 'attention.fg', 'attention.bg', 4.5])
+    pairs.push([theme, 'text.primary', 'attention.bg', 4.5])
+    pairs.push([theme, 'accent.text', 'bg.selected', 4.5])
+    pairs.push([theme, 'text.primary', 'bg.selected', 4.5])
+    pairs.push([theme, 'text.secondary', 'bg.inset', 4.5])
+    pairs.push([theme, 'text.on-accent', 'accent.solid', 4.5])
+    pairs.push([theme, 'text.on-accent', 'accent.solid-hover', 4.5])
+    pairs.push([theme, 'focus.ring', 'bg.app', 3]) // non-text UI component (WCAG 1.4.11)
+  }
+  return pairs
+}
+
+export function contrast(tokens) {
+  const rgb = (theme, p) =>
+    oklchToLinearSrgb(resolve(tokens, lookup(tokens, `theme.${theme}.${p}`).$value).components)
+  return contrastPairs().map(([theme, fg, bg, min]) => {
+    const value = ratio(rgb(theme, fg), rgb(theme, bg))
+    return { theme, fg, bg, min, value, ok: value >= min }
+  })
+}
+
+/** True when `cssText` is not what the generator makes from `tokens`. */
+export const isStale = (tokens, cssText) => cssText !== generate(tokens)
+
+// ---------- CLI ----------
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const tokens = loadTokens()
+  const css = generate(tokens)
+  const rows = contrast(tokens)
+  const failed = rows.filter((r) => !r.ok)
+  const line = (r) =>
+    `${r.ok ? 'ok  ' : 'FAIL'} ${r.theme.padEnd(5)} ${r.fg.padEnd(19)} on ${r.bg.padEnd(20)} ${r.value.toFixed(2).padStart(5)} (min ${r.min})`
+  if (process.argv.includes('--check')) {
+    let stale
+    try {
+      stale = isStale(tokens, readFileSync(OUTPUT, 'utf8'))
+    } catch {
+      stale = true
+    }
+    if (stale) console.error('src/styles/tokens.css is stale: run `npm run tokens`')
+    failed.forEach((r) => console.error(line(r)))
+    process.exit(stale || failed.length ? 1 : 0)
+  }
+  writeFileSync(OUTPUT, css)
+  console.log(rows.map(line).join('\n'))
+  console.log(`\nwrote ${OUTPUT}; contrast pairs: ${rows.length}, failed: ${failed.length}`)
+  process.exit(failed.length ? 1 : 0)
+}

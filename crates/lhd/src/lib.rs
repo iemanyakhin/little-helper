@@ -17,6 +17,8 @@ pub mod goals_api;
 pub mod hints;
 pub mod inbox;
 pub mod inbox_api;
+pub mod insights;
+pub mod insights_api;
 pub mod lists;
 pub mod logfile;
 pub mod memory;
@@ -450,6 +452,7 @@ impl Daemon {
             .merge(models::routes())
             .merge(settings_api::routes())
             .merge(memory_api::routes())
+            .merge(insights_api::routes())
             .with_state(self.threads.clone())
             .merge(backup_api::routes().with_state(self.backup.clone()))
             .merge(calendar_api::routes().with_state(self.calendar.clone()))

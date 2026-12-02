@@ -3,21 +3,26 @@
 //! stays in Rust ([`core`]).
 
 pub mod core;
+mod goals_cmd;
 
 use std::str::FromStr;
 use std::sync::Mutex;
 
 use lh_client::StreamItem;
 use lh_proto::{
-    CandidateRejected, Decision, FactErased, MemoryCandidate, MemoryFact, ModelList, SettingsView,
-    Thread, ThreadEvent,
+    AcceptRequest, ActivityList, CandidateRejected, ClarifyCard, ClarifyOutcome, Decision,
+    FactErased, FactHit, GrantRevoked, InboxItem, McpAccess, MemoryCandidate, MemoryFact,
+    ModelList, ModuleList, NowAnswer, PermissionsView, Reindexed, Rejected, SettingsView, TaskItem,
+    Thread, ThreadEvent, UsageReport,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use crate::core::{CmdError, Core, DaemonStatus, FactDetail, FactUpdate, Result, Sent};
+use crate::core::{
+    CmdError, Core, DaemonStatus, FactDetail, FactUpdate, Result, Sent, TodayCalendar,
+};
 
 /// Label of the quick ask window.
 pub const QUICK: &str = "quick";
@@ -68,8 +73,17 @@ async fn send_message(
     thread_id: Option<String>,
     text: String,
     model: Option<String>,
+    tool_hint: Option<String>,
+    context_refs: Option<Vec<lh_proto::ContextRef>>,
 ) -> Result<Sent> {
-    core.send_message(thread_id, &text, model).await
+    core.send_message_with(
+        thread_id,
+        &text,
+        model,
+        tool_hint,
+        context_refs.unwrap_or_default(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -105,6 +119,21 @@ async fn get_settings(core: State<'_, Core>) -> Result<SettingsView> {
 #[tauri::command]
 async fn set_default_model(core: State<'_, Core>, model: String) -> Result<SettingsView> {
     core.set_default_model(&model).await
+}
+
+#[tauri::command]
+async fn list_modules(core: State<'_, Core>) -> Result<ModuleList> {
+    core.list_modules().await
+}
+
+#[tauri::command]
+async fn set_module(
+    core: State<'_, Core>,
+    id: String,
+    part: Option<String>,
+    enabled: bool,
+) -> Result<SettingsView> {
+    core.set_module(&id, part, enabled).await
 }
 
 /// Stream a thread to the calling window through `on_event` (replaces that window's
@@ -169,6 +198,165 @@ async fn memory_accept(
 #[tauri::command]
 async fn memory_reject(core: State<'_, Core>, id: String) -> Result<CandidateRejected> {
     core.memory_reject(&id).await
+}
+
+#[tauri::command]
+async fn set_ui_mode(core: State<'_, Core>, mode: String) -> Result<SettingsView> {
+    core.set_ui_mode(&mode).await
+}
+
+#[tauri::command]
+async fn usage(core: State<'_, Core>, days: u32) -> Result<UsageReport> {
+    core.usage(days).await
+}
+
+#[tauri::command]
+async fn activity(core: State<'_, Core>, limit: usize) -> Result<ActivityList> {
+    core.activity(limit).await
+}
+
+#[tauri::command]
+async fn permissions(core: State<'_, Core>) -> Result<PermissionsView> {
+    core.permissions().await
+}
+
+#[tauri::command]
+async fn revoke_grant(
+    core: State<'_, Core>,
+    thread_id: String,
+    tool: String,
+) -> Result<GrantRevoked> {
+    core.revoke_grant(&thread_id, &tool).await
+}
+
+#[tauri::command]
+async fn mcp_log(core: State<'_, Core>, limit: usize) -> Result<Vec<McpAccess>> {
+    core.mcp_log(limit).await
+}
+
+#[tauri::command]
+async fn memory_search(
+    core: State<'_, Core>,
+    q: String,
+    limit: usize,
+    history: bool,
+) -> Result<Vec<FactHit>> {
+    core.memory_search(&q, limit, history).await
+}
+
+#[tauri::command]
+async fn memory_reindex(core: State<'_, Core>) -> Result<Reindexed> {
+    core.memory_reindex().await
+}
+
+#[tauri::command]
+async fn inbox_list(core: State<'_, Core>, status: String) -> Result<Vec<InboxItem>> {
+    core.inbox_list(&status).await
+}
+
+#[tauri::command]
+async fn inbox_suggestions(core: State<'_, Core>) -> Result<Vec<ClarifyCard>> {
+    core.inbox_suggestions().await
+}
+
+#[tauri::command]
+async fn inbox_clarify(core: State<'_, Core>, id: String) -> Result<ClarifyCard> {
+    core.inbox_clarify(&id).await
+}
+
+#[tauri::command]
+async fn inbox_accept(
+    core: State<'_, Core>,
+    id: String,
+    request: Option<AcceptRequest>,
+) -> Result<ClarifyOutcome> {
+    core.inbox_accept(&id, &request.unwrap_or_default()).await
+}
+
+#[tauri::command]
+async fn inbox_reject(core: State<'_, Core>, id: String, part: Option<usize>) -> Result<Rejected> {
+    core.inbox_reject(&id, part).await
+}
+
+#[tauri::command]
+async fn tasks_list(core: State<'_, Core>, status: String) -> Result<Vec<TaskItem>> {
+    core.tasks_list(&status).await
+}
+
+#[tauri::command]
+async fn tasks_now(
+    core: State<'_, Core>,
+    limit: Option<usize>,
+    contexts: Option<Vec<String>>,
+) -> Result<NowAnswer> {
+    core.tasks_now(limit, contexts).await
+}
+
+#[tauri::command]
+async fn composer_commands(core: State<'_, Core>) -> Result<lh_proto::ComposerCommands> {
+    core.composer_commands().await
+}
+
+#[tauri::command]
+async fn composer_context(
+    core: State<'_, Core>,
+    q: String,
+    model: Option<String>,
+    thread_id: Option<String>,
+) -> Result<lh_proto::ContextSearch> {
+    core.composer_context(&q, model, thread_id).await
+}
+
+#[tauri::command]
+async fn set_thread_project(
+    core: State<'_, Core>,
+    thread_id: String,
+    project_id: Option<String>,
+) -> Result<Thread> {
+    core.set_thread_project(&thread_id, project_id).await
+}
+
+#[tauri::command]
+async fn set_thread_model(
+    core: State<'_, Core>,
+    thread_id: String,
+    model: Option<String>,
+) -> Result<Thread> {
+    core.set_thread_model(&thread_id, model).await
+}
+
+#[tauri::command]
+async fn projects_list(core: State<'_, Core>) -> Result<Vec<lh_proto::Project>> {
+    core.projects_list().await
+}
+
+#[tauri::command]
+async fn inbox_capture(core: State<'_, Core>, text: String) -> Result<InboxItem> {
+    core.inbox_capture(&text).await
+}
+
+#[tauri::command]
+async fn memory_propose(
+    core: State<'_, Core>,
+    thread_id: String,
+    text: String,
+) -> Result<MemoryCandidate> {
+    core.memory_propose(&thread_id, &text).await
+}
+
+#[tauri::command]
+async fn task_complete(core: State<'_, Core>, id: String) -> Result<lh_proto::Completed> {
+    core.task_complete(&id).await
+}
+
+#[tauri::command]
+async fn calendar_today(core: State<'_, Core>) -> Result<TodayCalendar> {
+    core.calendar_today().await
+}
+
+#[tauri::command]
+async fn brief_today(core: State<'_, Core>) -> Result<Option<lh_proto::brief::Brief>> {
+    core.brief_today().await
 }
 
 #[tauri::command]
@@ -364,6 +552,41 @@ pub fn run() {
             memory_candidates,
             memory_accept,
             memory_reject,
+            list_modules,
+            set_module,
+            set_ui_mode,
+            usage,
+            activity,
+            permissions,
+            revoke_grant,
+            mcp_log,
+            memory_search,
+            memory_reindex,
+            inbox_list,
+            inbox_suggestions,
+            inbox_clarify,
+            inbox_accept,
+            inbox_reject,
+            tasks_list,
+            goals_cmd::goals_list,
+            goals_cmd::goal_get,
+            goals_cmd::goal_create,
+            goals_cmd::goal_checkin,
+            goals_cmd::goal_analyze,
+            goals_cmd::goal_accept,
+            goals_cmd::goal_reject,
+            goals_cmd::goal_reflect,
+            tasks_now,
+            task_complete,
+            calendar_today,
+            brief_today,
+            composer_commands,
+            composer_context,
+            set_thread_project,
+            set_thread_model,
+            projects_list,
+            inbox_capture,
+            memory_propose,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

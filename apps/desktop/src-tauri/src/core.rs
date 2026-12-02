@@ -9,10 +9,14 @@ use std::time::Duration;
 use futures::StreamExt;
 use lh_client::service::{self, Ctx};
 use lh_client::{Daemon, StreamItem};
+use lh_proto::brief::Brief;
+use lh_proto::calendar::CalendarEvents;
 use lh_proto::{
-    AcceptCandidate, CandidateList, CandidateRejected, Decision, EditFact, EraseFact, FactErased,
-    FactList, MemoryCandidate, MemoryFact, ModelList, SetPinned, SetPrivate, SettingsView, Thread,
-    ThreadEvent,
+    AcceptCandidate, AcceptRequest, ActivityList, CandidateList, CandidateRejected, ClarifyCard,
+    ClarifyOutcome, Decision, EditFact, EraseFact, FactErased, FactHit, FactHits, FactList,
+    GrantRevoked, InboxItem, McpAccess, McpLog, MemoryCandidate, MemoryFact, ModelList, ModuleList,
+    NowAnswer, PermissionsView, Reindexed, Rejected, SetPinned, SetPrivate, SettingsView, TaskItem,
+    Thread, ThreadEvent, UsageReport,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +56,8 @@ impl From<lh_client::Error> for CmdError {
 }
 
 pub type Result<T> = std::result::Result<T, CmdError>;
+
+mod goals;
 
 /// `health` result: which screen the app shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -105,6 +111,19 @@ fn path_segment(id: &str) -> Result<&str> {
             format!("invalid id `{id}`"),
         ))
     }
+}
+
+/// Percent-encode a query value (everything but unreserved characters).
+pub fn query_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// `<config>/desktop.json`.
@@ -234,6 +253,20 @@ impl Core {
         text: &str,
         model: Option<String>,
     ) -> Result<Sent> {
+        self.send_message_with(thread_id, text, model, None, vec![])
+            .await
+    }
+
+    /// [`Core::send_message`] with a tool hint and context references (spec:
+    /// composer-context); the daemon resolves the references, the app never sends content.
+    pub async fn send_message_with(
+        &self,
+        thread_id: Option<String>,
+        text: &str,
+        model: Option<String>,
+        tool_hint: Option<String>,
+        context_refs: Vec<lh_proto::ContextRef>,
+    ) -> Result<Sent> {
         let text = text.trim();
         if text.is_empty() {
             return Err(CmdError::new("invalid_request", "empty message"));
@@ -244,7 +277,17 @@ impl Core {
             None => d.create_thread(Some(title_of(text))).await?,
         };
         let model = model.filter(|m| !m.trim().is_empty());
-        let posted = d.post_message(&thread.id, text, model).await?;
+        let posted = d
+            .post_message_full(
+                &thread.id,
+                &lh_proto::PostMessage {
+                    text: text.to_string(),
+                    model,
+                    tool_hint: tool_hint.filter(|t| !t.trim().is_empty()),
+                    context_refs,
+                },
+            )
+            .await?;
         Ok(Sent {
             thread,
             seq: posted.seq,
@@ -288,6 +331,30 @@ impl Core {
 
     pub async fn set_default_model(&self, model: &str) -> Result<SettingsView> {
         Ok(self.daemon().set_default_model(model).await?)
+    }
+
+    /// Modules with their parts and what is active now (`GET /v1/modules`).
+    pub async fn list_modules(&self) -> Result<ModuleList> {
+        Ok(self.daemon().modules().await?)
+    }
+
+    /// Turn a module (or one of its parts) on or off: `PATCH /v1/settings` with
+    /// `modules.<id>.enabled` (or `modules.<id>.<part>`). The webview gets no general settings
+    /// write: keys such as `tools.fs.roots` stay out of its reach (redesign-desktop-shell
+    /// design §3); the daemon validates module and part names.
+    pub async fn set_module(
+        &self,
+        id: &str,
+        part: Option<String>,
+        enabled: bool,
+    ) -> Result<SettingsView> {
+        let id = path_segment(id)?;
+        let key = match part.as_deref() {
+            Some(p) => path_segment(p)?.to_string(),
+            None => "enabled".to_string(),
+        };
+        let patch = serde_json::json!({ "modules": { id: { key: enabled } } });
+        Ok(self.daemon().patch_settings(&patch).await?)
     }
 
     // ---- memory (add-memory-ui; proxies `/v1/memory/*`) ----
@@ -416,6 +483,255 @@ impl Core {
             .await?)
     }
 
+    // ---- add-ui-modes: mode, Extended screens, productivity screens ----
+
+    /// Simple or Extended mode: `PATCH /v1/settings` with `ui.mode` only.
+    pub async fn set_ui_mode(&self, mode: &str) -> Result<SettingsView> {
+        if mode != "simple" && mode != "extended" {
+            return Err(CmdError::new(
+                "invalid_request",
+                format!("unknown mode `{mode}`; expected simple or extended"),
+            ));
+        }
+        let patch = serde_json::json!({ "ui": { "mode": mode } });
+        Ok(self.daemon().patch_settings(&patch).await?)
+    }
+
+    /// Tokens and cost per model and day (`GET /v1/usage`).
+    pub async fn usage(&self, days: u32) -> Result<UsageReport> {
+        Ok(self.daemon().get(&format!("/v1/usage?days={days}")).await?)
+    }
+
+    /// Recent turns of all threads (`GET /v1/activity`).
+    pub async fn activity(&self, limit: usize) -> Result<ActivityList> {
+        Ok(self
+            .daemon()
+            .get(&format!("/v1/activity?limit={limit}"))
+            .await?)
+    }
+
+    /// Tools and thread-wide approvals (`GET /v1/permissions`).
+    pub async fn permissions(&self) -> Result<PermissionsView> {
+        Ok(self.daemon().get("/v1/permissions").await?)
+    }
+
+    /// Revoke `allow_thread` for a tool in a thread.
+    pub async fn revoke_grant(&self, thread_id: &str, tool: &str) -> Result<GrantRevoked> {
+        let id = path_segment(thread_id)?;
+        let tool = path_segment(tool)?;
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/threads/{id}/grants/{tool}/revoke"),
+                &serde_json::json!({}),
+            )
+            .await?)
+    }
+
+    /// Requests of external clients to the memory (`GET /v1/mcp/log`), newest first.
+    pub async fn mcp_log(&self, limit: usize) -> Result<Vec<McpAccess>> {
+        Ok(self
+            .daemon()
+            .get::<McpLog>(&format!("/v1/mcp/log?limit={limit}"))
+            .await?
+            .entries)
+    }
+
+    /// Memory search with fused scores, as the agent sees it (an internal caller: not logged
+    /// as an MCP request).
+    pub async fn memory_search(
+        &self,
+        q: &str,
+        limit: usize,
+        history: bool,
+    ) -> Result<Vec<FactHit>> {
+        let path = format!(
+            "/v1/memory/search?q={}&limit={limit}&history={history}",
+            query_escape(q.trim())
+        );
+        Ok(self.daemon().get::<FactHits>(&path).await?.facts)
+    }
+
+    /// Rebuild the memory search index; returns the number of indexed facts.
+    pub async fn memory_reindex(&self) -> Result<Reindexed> {
+        Ok(self
+            .daemon()
+            .post("/v1/memory/reindex", &serde_json::json!({}))
+            .await?)
+    }
+
+    /// Inbox items with a status (`inbox`, `processed`, `trashed`, `all`).
+    pub async fn inbox_list(&self, status: &str) -> Result<Vec<InboxItem>> {
+        Ok(self.daemon().inbox(path_segment(status)?).await?.items)
+    }
+
+    /// Inbox items with a fresh clarify suggestion.
+    pub async fn inbox_suggestions(&self) -> Result<Vec<ClarifyCard>> {
+        Ok(self.daemon().cards().await?.cards)
+    }
+
+    /// Ask the model for a suggestion for one item.
+    pub async fn inbox_clarify(&self, id: &str) -> Result<ClarifyCard> {
+        Ok(self.daemon().clarify(path_segment(id)?).await?)
+    }
+
+    /// Accept an item's suggestion as it is.
+    /// Accept a card: every part, with the edits of `req` (`parts: [{part: N, edit}]` edits
+    /// one part of a split card; spec: tasks-clarify, "Split suggestions").
+    pub async fn inbox_accept(&self, id: &str, req: &AcceptRequest) -> Result<ClarifyOutcome> {
+        Ok(self.daemon().accept_card(path_segment(id)?, req).await?)
+    }
+
+    /// Reject a card, or only part `part` (1-based) of a split card.
+    pub async fn inbox_reject(&self, id: &str, part: Option<usize>) -> Result<Rejected> {
+        let id = path_segment(id)?;
+        Ok(match part {
+            Some(n) => self.daemon().reject_part(id, n).await?,
+            None => self.daemon().reject_card(id).await?,
+        })
+    }
+
+    /// Task items with a status (`next`, `waiting`, `someday`, …, `all`).
+    pub async fn tasks_list(&self, status: &str) -> Result<Vec<TaskItem>> {
+        Ok(self.daemon().tasks(path_segment(status)?).await?.items)
+    }
+
+    /// "What now": next actions ranked by the daemon (`GET /v1/now`, spec: tasks-lists),
+    /// optionally only for these GTD contexts (`/now @телефон` in the composer).
+    pub async fn tasks_now(
+        &self,
+        limit: Option<usize>,
+        contexts: Option<Vec<String>>,
+    ) -> Result<NowAnswer> {
+        let contexts = contexts.unwrap_or_default();
+        Ok(self.daemon().what_now(&contexts, None, None, limit).await?)
+    }
+
+    /// Built-in composer commands and the tools the agent can call now (spec:
+    /// composer-context, "Command menu").
+    pub async fn composer_commands(&self) -> Result<lh_proto::ComposerCommands> {
+        Ok(self.daemon().composer_commands().await?)
+    }
+
+    /// Candidates for the `@` picker (spec: composer-context, "Context picker search").
+    pub async fn composer_context(
+        &self,
+        q: &str,
+        model: Option<String>,
+        thread_id: Option<String>,
+    ) -> Result<lh_proto::ContextSearch> {
+        let model = model.filter(|m| !m.trim().is_empty());
+        Ok(self
+            .daemon()
+            .composer_context(q, model.as_deref(), thread_id.as_deref())
+            .await?)
+    }
+
+    /// Link a thread to a task project (`None` unlinks; spec: composer-context, "Thread
+    /// project").
+    pub async fn set_thread_project(
+        &self,
+        thread_id: &str,
+        project_id: Option<String>,
+    ) -> Result<Thread> {
+        let patch = lh_proto::ThreadPatch {
+            project_id: Some(project_id.filter(|p| !p.trim().is_empty())),
+            model: None,
+        };
+        Ok(self
+            .daemon()
+            .patch_thread(path_segment(thread_id)?, &patch)
+            .await?)
+    }
+
+    /// Set the thread's model (`/model`; `None` clears it).
+    pub async fn set_thread_model(&self, thread_id: &str, model: Option<String>) -> Result<Thread> {
+        let patch = lh_proto::ThreadPatch {
+            project_id: None,
+            model: Some(model.filter(|m| !m.trim().is_empty())),
+        };
+        Ok(self
+            .daemon()
+            .patch_thread(path_segment(thread_id)?, &patch)
+            .await?)
+    }
+
+    /// Active task projects (the composer's project picker).
+    pub async fn projects_list(&self) -> Result<Vec<lh_proto::Project>> {
+        Ok(self.daemon().projects("active").await?.projects)
+    }
+
+    /// `/capture <text>`: put the text into the Inbox from the app.
+    pub async fn inbox_capture(&self, text: &str) -> Result<InboxItem> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CmdError::new("invalid_request", "empty text"));
+        }
+        Ok(self
+            .daemon()
+            .capture(&lh_proto::NewInboxItem {
+                text: text.to_string(),
+                source: Some(lh_proto::InboxSource {
+                    channel: "app".into(),
+                    reference: None,
+                }),
+                attachments: vec![],
+            })
+            .await?)
+    }
+
+    /// `/remember <fact>`: a review candidate from this thread (never a stored fact).
+    pub async fn memory_propose(&self, thread_id: &str, text: &str) -> Result<MemoryCandidate> {
+        let d = self.daemon();
+        let id = path_segment(thread_id)?;
+        let seq = d.events(id, 0).await?.last().map_or(0, |e| e.seq);
+        Ok(d.post(
+            "/v1/memory/candidates",
+            &lh_proto::ProposeCandidate {
+                text: text.trim().to_string(),
+                kind: None,
+                entities: vec![],
+                source: lh_proto::FactSource::Thread {
+                    thread_id: id.to_string(),
+                    seq,
+                },
+            },
+        )
+        .await?)
+    }
+
+    /// Mark a next action done (`POST /v1/tasks/{id}/complete`, spec: tasks-lists).
+    pub async fn task_complete(&self, id: &str) -> Result<lh_proto::Completed> {
+        Ok(self.daemon().complete_task(path_segment(id)?).await?)
+    }
+
+    /// Today's calendar for the Today screen (read-only; spec: calendar-read, "Calendar API"):
+    /// whether an account is connected and, if so, today's events in the daemon's zone with
+    /// `stale`/`issues` as the daemon reports them. A failed read is an error, never an empty day.
+    pub async fn calendar_today(&self) -> Result<TodayCalendar> {
+        let d = self.daemon();
+        if d.calendar_accounts().await?.accounts.is_empty() {
+            return Ok(TodayCalendar {
+                connected: false,
+                events: None,
+            });
+        }
+        Ok(TodayCalendar {
+            connected: true,
+            events: Some(d.calendar_events_days(None, 1).await?),
+        })
+    }
+
+    /// Today's latest brief (`GET /v1/briefs/today`, spec: daily-brief); `None` before the
+    /// first brief of the day.
+    pub async fn brief_today(&self) -> Result<Option<Brief>> {
+        match self.daemon().brief_today().await {
+            Ok(b) => Ok(Some(b)),
+            Err(lh_client::Error::Api(a)) if a.error.code == "not_found" => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Follow `thread_id` after `after` and hand every item to `sink` until it returns false
     /// or the follow under the same `key` (a window) is replaced or stopped. Returns once the
     /// daemon has subscribed this follow, so nothing sent afterwards is missed.
@@ -479,6 +795,13 @@ impl Core {
     }
 }
 
+/// `calendar_today`: `events` is absent when no calendar account is connected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TodayCalendar {
+    pub connected: bool,
+    pub events: Option<CalendarEvents>,
+}
+
 /// Where the app looks for `lhd` (design §4): next to the app executable (also where a bundled
 /// sidecar lands), then `target/debug/lhd` of this checkout in debug builds.
 pub fn lhd_candidates(exe: Option<PathBuf>) -> Vec<PathBuf> {
@@ -517,6 +840,15 @@ pub fn title_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_values_escaped() {
+        assert_eq!(
+            query_escape("Шарик & co"),
+            "%D0%A8%D0%B0%D1%80%D0%B8%D0%BA%20%26%20co"
+        );
+        assert_eq!(query_escape("a-b_c.d~"), "a-b_c.d~");
+    }
 
     #[test]
     fn titles() {

@@ -1,0 +1,146 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './styles/tokens.css';
+@import './styles/screens.css';
+
+/* Dark variant = explicit dark theme, or the OS is dark and the light theme was not forced. */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme='light']), :root:not([data-theme='light']) *) {
+      @slot;
+    }
+  }
+}
+
+/* Tailwind utilities mapped onto the generated role variables (tokens.css). Components use
+   these (bg-surface, text-fg-2, border-line, …), never raw colours. */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-app: var(--lh-bg-app);
+  --color-sidebar: var(--lh-bg-sidebar);
+  --color-surface: var(--lh-bg-surface);
+  --color-raised: var(--lh-bg-raised);
+  --color-inset: var(--lh-bg-inset);
+  --color-hover: var(--lh-bg-hover);
+  --color-active: var(--lh-bg-active);
+  --color-selected: var(--lh-bg-selected);
+  --color-line: var(--lh-border-subtle);
+  --color-control: var(--lh-border-control);
+  --color-strong: var(--lh-border-strong);
+  --color-fg: var(--lh-text-primary);
+  --color-fg-2: var(--lh-text-secondary);
+  --color-fg-3: var(--lh-text-tertiary);
+  --color-on-accent: var(--lh-text-on-accent);
+  --color-accent: var(--lh-accent-solid);
+  --color-accent-hover: var(--lh-accent-solid-hover);
+  --color-accent-text: var(--lh-accent-text);
+  --color-accent-subtle: var(--lh-accent-subtle);
+  --color-accent-subtle-border: var(--lh-accent-subtle-border);
+  --color-ring: var(--lh-focus-ring);
+  --color-success-bg: var(--lh-status-success-bg);
+  --color-success-border: var(--lh-status-success-border);
+  --color-success-solid: var(--lh-status-success-solid);
+  --color-success-fg: var(--lh-status-success-fg);
+  --color-warning-bg: var(--lh-status-warning-bg);
+  --color-warning-border: var(--lh-status-warning-border);
+  --color-warning-solid: var(--lh-status-warning-solid);
+  --color-warning-fg: var(--lh-status-warning-fg);
+  --color-danger-bg: var(--lh-status-danger-bg);
+  --color-danger-border: var(--lh-status-danger-border);
+  --color-danger-solid: var(--lh-status-danger-solid);
+  --color-danger-fg: var(--lh-status-danger-fg);
+  --color-info-bg: var(--lh-status-info-bg);
+  --color-info-border: var(--lh-status-info-border);
+  --color-info-solid: var(--lh-status-info-solid);
+  --color-info-fg: var(--lh-status-info-fg);
+  --color-attention-bg: var(--lh-attention-bg);
+  --color-attention-border: var(--lh-attention-border);
+  --color-attention-fg: var(--lh-attention-fg);
+  --color-local: var(--lh-privacy-local);
+  --color-cloud: var(--lh-privacy-cloud);
+  --color-scrim: var(--lh-overlay-scrim);
+
+  --font-sans: var(--lh-font-sans);
+  --font-mono: var(--lh-font-mono);
+
+  --text-*: initial;
+  --text-caption: var(--lh-text-caption-size);
+  --text-caption--line-height: var(--lh-text-caption-line);
+  --text-caption--letter-spacing: var(--lh-text-caption-tracking);
+  --text-small: var(--lh-text-small-size);
+  --text-small--line-height: var(--lh-text-small-line);
+  --text-body: var(--lh-text-body-size);
+  --text-body--line-height: var(--lh-text-body-line);
+  --text-body-lg: var(--lh-text-body-lg-size);
+  --text-body-lg--line-height: var(--lh-text-body-lg-line);
+  --text-title-sm: var(--lh-text-title-sm-size);
+  --text-title-sm--line-height: var(--lh-text-title-sm-line);
+  --text-title: var(--lh-text-title-size);
+  --text-title--line-height: var(--lh-text-title-line);
+  --text-title--letter-spacing: var(--lh-text-title-tracking);
+  --text-display: var(--lh-text-display-size);
+  --text-display--line-height: var(--lh-text-display-line);
+  --text-display--letter-spacing: var(--lh-text-display-tracking);
+
+  --radius-*: initial;
+  --radius-xs: var(--lh-radius-xs);
+  --radius-sm: var(--lh-radius-sm);
+  --radius-md: var(--lh-radius-md);
+  --radius-lg: var(--lh-radius-lg);
+  --radius-full: var(--lh-radius-full);
+
+  --shadow-*: initial;
+  --shadow-1: var(--lh-shadow-1);
+  --shadow-2: var(--lh-shadow-2);
+  --shadow-3: var(--lh-shadow-3);
+
+  --ease-enter: var(--lh-ease-enter);
+  --ease-exit: var(--lh-ease-exit);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--lh-border-subtle);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--lh-bg-app);
+    color: var(--lh-text-primary);
+    font-family: var(--lh-font-sans);
+    font-size: var(--lh-text-body-size);
+    line-height: var(--lh-text-body-line);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* One visible focus ring everywhere (WCAG 2.4.7, 1.4.11: ring ≥ 3:1 is checked on tokens). */
+  :focus-visible {
+    outline: var(--lh-size-focus-ring) solid var(--lh-focus-ring);
+    outline-offset: var(--lh-size-focus-offset);
+  }
+  a {
+    color: var(--lh-accent-text);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
