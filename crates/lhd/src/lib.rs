@@ -24,6 +24,8 @@ pub mod insights;
 pub mod insights_api;
 pub mod lists;
 pub mod logfile;
+pub mod mcp_client;
+pub mod mcp_client_api;
 pub mod memory;
 pub mod memory_api;
 pub mod models;
@@ -171,6 +173,7 @@ pub struct Daemon {
     workspaces: Arc<workspaces::Workspaces>,
     files: Arc<files::Files>,
     skills: Arc<skills::Skills>,
+    mcp: Arc<mcp_client::McpClients>,
 }
 
 impl Daemon {
@@ -300,12 +303,6 @@ impl Daemon {
                 home: lh_platform::paths::home(),
             },
         ));
-        let skills = Arc::new(skills::Skills::new(
-            o.data_dir.join("skills"),
-            lh_platform::paths::home(),
-            o.clock.clone(),
-            workspaces.clone(),
-        ));
         let files = Arc::new(files::Files::new(
             settings.clone(),
             workspaces.clone(),
@@ -317,6 +314,18 @@ impl Daemon {
             },
             o.clock.clone(),
         ));
+        let skills = Arc::new(skills::Skills::new(
+            o.data_dir.join("skills"),
+            lh_platform::paths::home(),
+            o.clock.clone(),
+            workspaces.clone(),
+        ));
+        let mcp = mcp_client::McpClients::new(
+            o.config_dir.clone(),
+            lh_platform::paths::home(),
+            o.telegram.secrets.clone(),
+            workspaces.clone(),
+        );
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -346,6 +355,7 @@ impl Daemon {
                         .with(Arc::new(tools::reminders::ReminderAdd(reminders.clone())))
                         .with(Arc::new(tools::projects::ProjectList(workspaces.clone())))
                         .with(Arc::new(tools::projects::ProjectCreate(workspaces.clone())))
+                        .with(Arc::new(tools::skills::SkillRead(skills.clone())))
                         .with(Arc::new(files::tools::FilesSearch(files.clone())))
                         .with(Arc::new(files::tools::OfficeRead {
                             env: o.fs_env.clone(),
@@ -360,7 +370,6 @@ impl Daemon {
                             &o.data_dir,
                             &o.cache_dir,
                         )))
-                        .with(Arc::new(tools::skills::SkillRead(skills.clone())))
                         .with_in(
                             calendar::MODULE,
                             None,
@@ -436,6 +445,7 @@ impl Daemon {
                 shared
             }
         };
+        tools.set_source(mcp.clone());
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
         telegram.set_threads(&threads);
         threads.set_skills(skills.clone());
@@ -472,8 +482,9 @@ impl Daemon {
             }
         }
         Ok(Daemon {
-            files,
+            mcp,
             skills,
+            files,
             workspaces,
             reminders,
             reviews,
@@ -625,6 +636,10 @@ impl Daemon {
             .add(
                 &[f::SKILLS],
                 skills_api::routes().with_state(self.skills.clone()),
+            )
+            .add(
+                &[f::MCP_CLIENT],
+                mcp_client_api::routes().with_state(self.mcp.clone()),
             )
             .add(
                 &[f::COMPOSER],

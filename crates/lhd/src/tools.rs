@@ -150,9 +150,26 @@ struct Entry {
     scope: Option<(String, Option<String>)>,
 }
 
+/// Tools that come and go while the daemon runs (MCP servers; change add-mcp-client). Names
+/// must not collide with built-in tools (MCP tools are `mcp__<server>__<tool>`).
+pub trait ToolSource: Send + Sync {
+    /// A tool by name, whichever thread it is offered in (calls check where they run).
+    fn get(&self, name: &str) -> Option<Arc<dyn Tool>>;
+    /// Tools offered to a thread in `workspace` (`None`: a thread without a project).
+    fn offered(&self, workspace: Option<&str>) -> Vec<Arc<dyn Tool>>;
+    /// Every tool, for the permissions view.
+    fn all(&self) -> Vec<Arc<dyn Tool>>;
+    /// Get ready before a model call in `workspace` (connect servers); never fails.
+    fn prepare<'a>(&'a self, _workspace: Option<&'a str>) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+}
+
 /// The daemon's tools, by name.
 pub struct Registry {
     tools: BTreeMap<String, Entry>,
+    /// Dynamic tools (set once by the daemon).
+    source: std::sync::OnceLock<Arc<dyn ToolSource>>,
 }
 
 /// The outcome of one call as stored in the journal.
@@ -172,6 +189,7 @@ impl Registry {
     pub fn empty() -> Registry {
         Registry {
             tools: BTreeMap::new(),
+            source: std::sync::OnceLock::new(),
         }
     }
 
@@ -225,8 +243,31 @@ impl Registry {
         self
     }
 
-    pub fn get(&self, name: &str) -> Option<&Arc<dyn Tool>> {
-        self.tools.get(name).map(|e| &e.tool)
+    /// Add the dynamic tools (once; later calls are ignored).
+    pub fn set_source(&self, source: Arc<dyn ToolSource>) {
+        let _ = self.source.set(source);
+    }
+
+    /// A built-in or dynamic tool.
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        match self.tools.get(name) {
+            Some(e) => Some(e.tool.clone()),
+            None => self.source.get().and_then(|s| s.get(name)),
+        }
+    }
+
+    /// Let the dynamic tools get ready for a model call in `workspace`.
+    pub async fn prepare_dynamic(&self, workspace: Option<&str>) {
+        if let Some(s) = self.source.get() {
+            s.prepare(workspace).await;
+        }
+    }
+
+    fn dynamic(&self, workspace: Option<&str>) -> Vec<Arc<dyn Tool>> {
+        self.source
+            .get()
+            .map(|s| s.offered(workspace))
+            .unwrap_or_default()
     }
 
     /// `(name, module, part)` of every module tool.
@@ -265,7 +306,8 @@ impl Registry {
     /// Every tool with its risk, approval rule, module scope and whether it is offered now,
     /// sorted by name (spec: daemon-insights, "Permissions view").
     pub fn permissions(&self, active: &Active) -> Vec<lh_proto::ToolPermission> {
-        self.tools
+        let mut v: Vec<lh_proto::ToolPermission> = self
+            .tools
             .iter()
             .map(|(name, e)| lh_proto::ToolPermission {
                 name: name.clone(),
@@ -275,7 +317,19 @@ impl Registry {
                 part: e.scope.as_ref().and_then(|s| s.1.clone()),
                 active: self.active_in(e, active),
             })
-            .collect()
+            .collect();
+        if let Some(s) = self.source.get() {
+            v.extend(s.all().into_iter().map(|t| lh_proto::ToolPermission {
+                name: t.name().to_string(),
+                risk: t.risk(),
+                always_ask: t.always_ask(),
+                module: None,
+                part: None,
+                active: true,
+            }));
+            v.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        v
     }
 
     /// Specs of every tool, sorted by name.
@@ -290,6 +344,17 @@ impl Registry {
             .filter(|e| self.active_in(e, active))
             .map(|e| e.tool.spec())
             .collect()
+    }
+
+    /// [`Registry::specs_for`] plus the dynamic tools offered in `workspace`, sorted by name.
+    pub fn specs_in(&self, active: &Active, workspace: Option<&str>) -> Vec<ToolSpec> {
+        let mut v = self.specs_for(active);
+        let dynamic = self.dynamic(workspace);
+        if !dynamic.is_empty() {
+            v.extend(dynamic.iter().map(|t| t.spec()));
+            v.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        v
     }
 
     /// Check arguments: `Err` with a message for the model when the tool is unknown or the
@@ -312,6 +377,24 @@ impl Registry {
                     "tool `{name}` belongs to the module `{m}`, which is turned off; it can be turned on in settings"
                 ),
             });
+        }
+        if !self.tools.contains_key(name)
+            && let Some(t) = self.source.get().and_then(|s| s.get(name))
+        {
+            // dynamic schemas come from outside: one that does not compile is left to the server
+            let Ok(v) = jsonschema::validator_for(&t.parameters()) else {
+                return Ok(());
+            };
+            let errors: Vec<String> = v.iter_errors(args).map(|e| e.to_string()).collect();
+            return if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "invalid arguments for `{name}`: {}; arguments must match the schema {}",
+                    errors.join("; "),
+                    t.parameters()
+                ))
+            };
         }
         let Some(e) = self.tools.get(name) else {
             let names: Vec<&str> = self
@@ -373,7 +456,8 @@ impl Registry {
     /// `(name, description, risk, module)` of the tools offered while `active` modules are on,
     /// sorted by name (spec: composer-context, "Command menu").
     pub fn infos_for(&self, active: &Active) -> Vec<(String, String, Risk, Option<String>)> {
-        self.tools
+        let mut v: Vec<(String, String, Risk, Option<String>)> = self
+            .tools
             .iter()
             .filter(|(_, e)| self.active_in(e, active))
             .map(|(n, e)| {
@@ -384,14 +468,28 @@ impl Registry {
                     e.scope.as_ref().map(|(m, _)| m.clone()),
                 )
             })
-            .collect()
+            .collect();
+        let dynamic = self.dynamic(None);
+        if !dynamic.is_empty() {
+            v.extend(dynamic.iter().map(|t| {
+                (
+                    t.name().to_string(),
+                    t.description().to_string(),
+                    t.risk(),
+                    None,
+                )
+            }));
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        v
     }
 
     /// Whether `name` is a tool offered while `active` modules are on.
     pub fn offered(&self, name: &str, active: &Active) -> bool {
-        self.tools
-            .get(name)
-            .is_some_and(|e| self.active_in(e, active))
+        match self.tools.get(name) {
+            Some(e) => self.active_in(e, active),
+            None => self.source.get().is_some_and(|s| s.get(name).is_some()),
+        }
     }
 
     /// Validate and run one call. Never fails: problems become error outcomes.
@@ -411,7 +509,10 @@ impl Registry {
         let untrusted = self.get(name).is_some_and(|t| t.untrusted_output());
         let res = match self.check_in(name, &args, active) {
             Err(e) => Err(e),
-            Ok(()) => self.tools[name].tool.call(args, ctx).await,
+            Ok(()) => match self.get(name) {
+                Some(t) => t.call(args, ctx).await,
+                None => Err(format!("unknown tool `{name}`")),
+            },
         };
         let (text, is_error) = match res {
             Ok(t) => (t, false),

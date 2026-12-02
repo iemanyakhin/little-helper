@@ -43,6 +43,7 @@ async fn health_lists_features() {
         (f::WORKSPACES, "/v1/workspaces"),
         (f::FILES, "/v1/index"),
         (f::SKILLS, "/v1/skills"),
+        (f::MCP_CLIENT, "/v1/mcp/servers"),
         (f::COMPOSER, "/v1/composer/commands"),
         (f::SECRETS, "/v1/secrets"),
         (f::SECRET_VAULT, "/v1/secret-store"),

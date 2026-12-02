@@ -24,6 +24,7 @@ pub const FEATURES: &[&str] = &[
     WORKSPACES,
     FILES,
     SKILLS,
+    MCP_CLIENT,
     COMPOSER,
     SECRETS,
     SECRET_VAULT,
@@ -47,6 +48,8 @@ pub const WORKSPACES: &str = "workspaces";
 pub const FILES: &str = "files";
 /// Skills (`/v1/skills`; change add-skills-registry).
 pub const SKILLS: &str = "skills";
+/// MCP servers the agent uses (`/v1/mcp/servers`; change add-mcp-client).
+pub const MCP_CLIENT: &str = "mcp_client";
 pub const COMPOSER: &str = "composer";
 pub const SECRETS: &str = "secrets";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).

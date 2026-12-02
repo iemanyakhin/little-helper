@@ -13,5 +13,5 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`; Rust checks; `openspec validate --all --strict`
-- [ ] 3.2 Preview app rebuilt and copied to `~/Applications/LittleHelperPreview/lh-desktop`
+- [x] 3.1 `npm run lint`, `npm test` (190), `npm run build`, `npm run test:e2e` (37 incl. search in both themes); Rust checks; `openspec validate --all --strict`
+- [x] 3.2 Preview app rebuilt from 160b3a5 (clean worktree, `cargo build -p lh-desktop`) and copied to `~/Applications/LittleHelperPreview/lh-desktop`; `scripts/build-dev.sh` run
