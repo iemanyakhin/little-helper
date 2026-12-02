@@ -94,6 +94,8 @@ pub enum ThreadsError {
     NotFound(String),
     /// No pending approval with this call id.
     ApprovalNotFound(String),
+    /// No thread-wide approval in force for this tool.
+    GrantNotFound(String),
     InvalidRequest(String),
     /// Refused by a privacy rule (a private fact for a cloud model).
     Forbidden(String),
@@ -115,6 +117,12 @@ impl std::fmt::Display for ThreadsError {
             ThreadsError::NotFound(id) => write!(f, "thread {id} not found"),
             ThreadsError::ApprovalNotFound(id) => {
                 write!(f, "no pending approval for call {id} in this thread")
+            }
+            ThreadsError::GrantNotFound(tool) => {
+                write!(
+                    f,
+                    "`{tool}` is not allowed for the whole thread in this thread"
+                )
             }
             ThreadsError::InvalidRequest(m)
             | ThreadsError::Forbidden(m)
@@ -444,6 +452,28 @@ impl Threads {
             .ok_or_else(|| ThreadsError::ApprovalNotFound(call_id.to_string()))?;
         tx.send(decision)
             .map_err(|_| ThreadsError::ApprovalNotFound(call_id.to_string()))
+    }
+
+    /// Revoke `allow_thread` for `tool` in a thread: journal `grant_revoked`, so its next
+    /// call asks again (spec: agent-loop, "Revoking a thread-wide approval").
+    pub async fn revoke_grant(
+        self: &Arc<Self>,
+        thread_id: &str,
+        tool: &str,
+    ) -> Result<ThreadEvent> {
+        let events = self.events_after(thread_id, 0).await?;
+        if !thread_grants(&events).contains(tool) {
+            return Err(ThreadsError::GrantNotFound(tool.to_string()));
+        }
+        let runner = self.runner(thread_id);
+        self.append(
+            &runner,
+            thread_id,
+            EventKind::GrantRevoked {
+                tool: tool.to_string(),
+            },
+        )
+        .await
     }
 
     async fn set_status(&self, thread_id: &str, s: ThreadStatus) -> Result<()> {
@@ -1114,19 +1144,31 @@ impl Turn<'_> {
     }
 }
 
-/// Tools allowed for the whole thread, rebuilt from the journal (design §5).
+/// Tools allowed for the whole thread, rebuilt from the journal in order (design §5): an
+/// `allow_thread` grants, a later `grant_revoked` takes it back.
 pub fn thread_grants(events: &[ThreadEvent]) -> HashSet<&str> {
-    events
-        .iter()
-        .filter_map(|e| match &e.kind {
+    grants_in_force(events).into_iter().map(|e| e.0).collect()
+}
+
+/// The grants in force with the event that granted each: `(tool, seq, ts)`, in grant order.
+pub fn grants_in_force(events: &[ThreadEvent]) -> Vec<(&str, u64, &str)> {
+    let mut out: Vec<(&str, u64, &str)> = Vec::new();
+    for e in events {
+        match &e.kind {
             EventKind::ApprovalResolved {
                 tool,
                 decision: Decision::AllowThread,
                 ..
-            } => Some(tool.as_str()),
-            _ => None,
-        })
-        .collect()
+            } => {
+                if !out.iter().any(|g| g.0 == tool.as_str()) {
+                    out.push((tool, e.seq, &e.ts));
+                }
+            }
+            EventKind::GrantRevoked { tool } => out.retain(|g| g.0 != tool.as_str()),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Result given to the model for a call whose turn ended before it produced one.
@@ -1312,7 +1354,8 @@ pub fn history(events: &[ThreadEvent], local: bool) -> Vec<Message> {
             EventKind::ApprovalRequested { .. }
             | EventKind::ApprovalResolved { .. }
             | EventKind::MemoryContext { .. }
-            | EventKind::TemporalFix { .. } => {}
+            | EventKind::TemporalFix { .. }
+            | EventKind::GrantRevoked { .. } => {}
         }
     }
     b.flush();

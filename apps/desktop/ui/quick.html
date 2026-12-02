@@ -1,19 +1,13 @@
 <!doctype html>
 <html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <title>Little Helper</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body class="quick">
-  <input id="q" class="quick-input" autocomplete="off" autofocus>
-  <div id="answer" class="quick-answer"></div>
-  <div class="quick-foot">
-    <span id="status" class="muted"></span>
-    <span class="spacer"></span>
-    <button id="choose" class="primary" hidden></button>
-    <button id="open" class="link" hidden></button>
-  </div>
-  <script type="module" src="quick.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Little Helper</title>
+    <!-- Applies the saved theme before the first paint (external: the CSP forbids inline scripts). -->
+    <script src="./theme-init.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/quick/main.tsx"></script>
+  </body>
 </html>

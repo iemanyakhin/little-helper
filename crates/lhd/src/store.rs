@@ -16,6 +16,7 @@ pub mod brief;
 pub mod calendar;
 pub mod goals;
 mod inbox;
+pub mod insights;
 pub mod review;
 pub mod tasks;
 pub mod telegram;

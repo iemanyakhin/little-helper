@@ -1,0 +1,1145 @@
+// A fake of the app's Rust side (`window.__TAURI__`: the commands of src-tauri/src/lib.rs and
+// a thread daemon behind them) for Vitest and Playwright. It keeps the daemon's rules that
+// the screens rely on: journal seqs, replay after `after` on follow, approvals that wait,
+// Stop, memory versioning (an edit closes the old version), replacing candidates, settings
+// merge for modules. The model is scripted by the message text (see `script`).
+//
+// The function is self-contained (no imports, no outer references) so Playwright can pass it
+// to `page.addInitScript(installFakeTauri, options)`.
+
+export interface FakeOptions {
+  /** Is the daemon running at start (false shows the service screen). */
+  running?: boolean
+  defaultModel?: string | null
+  /** Milliseconds between scripted steps of a turn. */
+  delay?: number
+  facts?: { id?: string; text: string; kind?: string; source?: unknown; pinned?: boolean; private?: boolean }[]
+  candidates?: {
+    id: string
+    text: string
+    kind?: string
+    source?: unknown
+    replaces?: string | null
+    replaces_text?: string | null
+    private?: boolean
+  }[]
+  /** Threads with their journals, oldest first. */
+  threads?: { id: string; title: string; project_id?: string; events: { type: string; [k: string]: unknown }[] }[]
+  /** `ui.mode` in the daemon settings (absent: the key is not reported). */
+  uiMode?: 'simple' | 'extended'
+  /** `usage` result (default: an empty report). */
+  usage?: Record<string, unknown>
+  /** `mcp_log` entries, newest first. */
+  mcpLog?: { time: string; client: string; tool: string; query: string; results: number }[]
+  /** Inbox items (`status: inbox`) and suggestions by item id. */
+  inbox?: { id: string; text: string; channel?: string; created_at?: string }[]
+  suggestions?: Record<string, Record<string, unknown>>
+  /** Task items (`status` defaults to `next`). */
+  tasks?: { id: string; title: string; status?: string; contexts?: string[]; [k: string]: unknown }[]
+  /** Active projects without a next action (`tasks_now` → `stalled_projects`). */
+  stalledProjects?: { id: string; outcome: string }[]
+  /** Is the "Productivity and goals" module on at start (default off, as in the daemon). */
+  productivity?: boolean
+  /**
+   * Goals as `GET /v1/goals/{id}` returns them (missing fields filled in); check-ins recompute
+   * key result and goal percents linearly as the daemon does. `proposal` is what
+   * `goal_analyze` proposes.
+   */
+  goals?: Record<string, unknown>[]
+  proposal?: Record<string, unknown>
+  /** Part `goals` of the module (default on). */
+  goalsPart?: boolean
+  /**
+   * `calendar_today`: absent means no account connected; `error` fails the read (a command
+   * error with that code). Events are as `GET /v1/calendar/events` returns them; `uid`,
+   * `calendar` and the other ids are filled in.
+   */
+  calendar?: {
+    error?: string
+    stale?: boolean
+    issues?: { account_id: string; code: string; message: string }[]
+    events?: { title: string; start: string; end: string; all_day?: boolean; location?: string; status?: string }[]
+  }
+  /** Active task projects (composer project picker, `@` picker). */
+  projects?: { id: string; outcome: string }[]
+  /** `brief_today` (absent: no brief yet). */
+  brief?: { text: string; created_at: string; trigger?: string; source?: string; model?: string }
+}
+
+export interface FakeHandle {
+  calls: [string, unknown][]
+  emit(name: string, payload: unknown): void
+  facts: Map<string, Record<string, unknown>>
+  candidates: Map<string, Record<string, unknown>>
+  settings: { default_model: string | null; values: Record<string, unknown> }
+  threads: Map<
+    string,
+    {
+      id: string
+      title: string
+      created_at: string
+      updated_at: string
+      status: string
+      project_id?: string | null
+      project?: string | null
+      model?: string | null
+    }
+  >
+  events: Map<string, Record<string, unknown>[]>
+  running: boolean
+  inbox: Map<string, Record<string, unknown>>
+  suggestions: Map<string, Record<string, unknown>>
+  tasks: Map<string, Record<string, unknown>>
+}
+
+export function installFakeTauri(opts: FakeOptions = {}) {
+  const w = window as unknown as Record<string, unknown>
+  const delay = opts.delay ?? 5
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  let clock = Date.parse('2026-11-01T10:00:00Z')
+  const now = () => new Date((clock += 60_000)).toISOString()
+  let n = 0
+  const id = (p: string) => `${p}${++n}`
+  const err = (code: string, message: string) => ({ code, message })
+
+  const calls: [string, unknown][] = []
+  const listeners = new Map<string, Set<(e: { payload: unknown }) => void>>()
+  const threads: FakeHandle['threads'] = new Map()
+  const events: FakeHandle['events'] = new Map()
+  const facts: FakeHandle['facts'] = new Map()
+  const candidates: FakeHandle['candidates'] = new Map()
+  const settings: FakeHandle['settings'] = {
+    default_model: opts.defaultModel === undefined ? 'fake/echo' : opts.defaultModel,
+    values: {
+      modules: { productivity: { enabled: opts.productivity ?? false, goals: opts.goalsPart ?? true, weekly_review: true } },
+    },
+  }
+  if (opts.uiMode) settings.values.ui = { mode: opts.uiMode }
+  const inbox: FakeHandle['inbox'] = new Map()
+  const suggestions: FakeHandle['suggestions'] = new Map()
+  const tasks: FakeHandle['tasks'] = new Map()
+  // ---- goals (progress as the daemon computes it: linear, clamped, mean of key results) ----
+  type Rec = Record<string, unknown> & { [k: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
+  const goals = new Map<string, Rec>()
+  const recompute = (d: Rec) => {
+    const fr: number[] = []
+    for (const k of d.key_results as Rec[]) {
+      let f: number | undefined
+      if (k.kind === 'milestone') f = k.done ? 1 : 0
+      else if (typeof k.target === 'number') {
+        const st = k.start ?? 0
+        const cur = k.current ?? st
+        f = k.target === st ? (cur >= k.target ? 1 : 0) : Math.min(1, Math.max(0, (cur - st) / (k.target - st)))
+      }
+      k.fraction = f
+      k.percent = f === undefined ? undefined : Math.round(f * 100)
+      if (f !== undefined) fr.push(f)
+    }
+    const p = d.progress as Rec
+    p.percent = fr.length ? Math.round((fr.reduce((a, b) => a + b, 0) / fr.length) * 100) : p.percent
+    if (typeof p.expected_percent === 'number' && typeof p.percent === 'number')
+      p.schedule = p.percent < p.expected_percent - 5 ? 'behind' : 'on_track'
+    p.needs_next_action = !d.next_action
+    return d
+  }
+  const goalDetail = (x: Rec): Rec => {
+    const gid = (x.id as string) ?? (x.goal as Rec | undefined)?.id ?? id('goal-')
+    const goal: Rec = {
+      id: gid,
+      title: x.title ?? '',
+      level: 'year',
+      area: 'personal',
+      framework: 'project_planning',
+      status: 'active',
+      start_date: '2026-12-01',
+      project_ids: [],
+      if_then: [],
+      created_at: '2026-12-01T09:00:00Z',
+      updated_at: '2026-12-01T09:00:00Z',
+      ...((x.goal as Rec) ?? {}),
+    }
+    const d: Rec = {
+      framework_title: x.framework_title ?? 'Планирование проекта',
+      key_results: ((x.key_results as Rec[]) ?? []).map((k, i) => ({
+        id: `kr-${gid}-${i}`,
+        goal_id: gid,
+        kind: 'metric',
+        done: false,
+        history: [],
+        position: i,
+        ...k,
+      })),
+      next_action: x.next_action,
+      projects: [],
+      checkins: [],
+      analyses: (x.analyses as Rec[]) ?? [],
+      reflections: (x.reflections as Rec[]) ?? [],
+      reflection_questions: (x.reflection_questions as string[]) ?? ['Что сделано с прошлой рефлексии?', 'Что мешало?'],
+      goal,
+      progress: {
+        source: 'key_results',
+        schedule: 'no_target',
+        stalled: false,
+        last_movement: '2026-12-01',
+        days_without_movement: 0,
+        needs_next_action: !x.next_action,
+        actions_done: 0,
+        actions_total: 0,
+        review_rrule: 'FREQ=WEEKLY;BYDAY=FR',
+        next_reflection: '2026-12-04',
+        reflection_due: false,
+        ...((x.progress as Rec) ?? {}),
+      },
+    }
+    return recompute(d)
+  }
+  for (const x of opts.goals ?? []) {
+    const d = goalDetail(x as Rec)
+    goals.set(d.goal.id, d)
+  }
+  const goalOf = (gid: unknown) => {
+    const d = goals.get(String(gid))
+    if (!d) throw { code: 'not_found', message: `goal ${String(gid)} not found` }
+    return d
+  }
+  const goalsGate = () => {
+    const pr = (settings.values.modules as Rec).productivity as Rec
+    if (!pr.enabled || pr.goals === false) throw { code: 'module_disabled', message: 'goals are off' }
+  }
+  for (const i of opts.inbox ?? [])
+    inbox.set(i.id, {
+      id: i.id,
+      text: i.text,
+      status: 'inbox',
+      source: { channel: i.channel ?? 'app' },
+      created_at: i.created_at ?? '2026-11-01T09:00:00Z',
+      updated_at: i.created_at ?? '2026-11-01T09:00:00Z',
+      attachments: [],
+    })
+  for (const [k, v] of Object.entries(opts.suggestions ?? {}))
+    suggestions.set(k, { inbox_id: k, kind: 'action', model: 'fake/echo', created_at: '2026-11-01T09:00:00Z', ...v })
+  for (const x of opts.tasks ?? [])
+    tasks.set(x.id, { status: 'next', contexts: [], created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', ...x })
+  let shortcut = { shortcut: 'Alt+Shift+Space', registered: true, error: null as string | null }
+  let follower: { threadId: string; ch: { onmessage: (i: unknown) => void } } | null = null
+  const turns = new Map<string, { stop: boolean; allowThread: Set<string>; thread: string }>()
+  const waiting = new Map<string, (d: string) => void>()
+
+  // ---- facts with versions (as lhd: an edit supersedes; history = the chain) ----
+  const fact = (text: string, extra: Record<string, unknown> = {}) => {
+    const f: Record<string, unknown> = {
+      id: id('f'),
+      text,
+      kind: 'fact',
+      entities: [],
+      scope: 'personal',
+      valid_from: now(),
+      valid_to: null,
+      source: { type: 'manual' },
+      private: false,
+      pinned: false,
+      supersedes: null,
+      superseded_by: null,
+      ...extra,
+    }
+    facts.set(f.id as string, f)
+    return f
+  }
+  const supersede = (old: Record<string, unknown>, text: string, extra: Record<string, unknown> = {}) => {
+    const f = fact(text, { kind: old.kind, pinned: old.pinned, private: old.private, supersedes: old.id, ...extra })
+    old.valid_to = f.valid_from
+    old.superseded_by = f.id
+    return f
+  }
+  const history = (fid: string) => {
+    let f = facts.get(fid)!
+    while (f.supersedes) f = facts.get(f.supersedes as string)!
+    const out = [f]
+    while (f.superseded_by) out.push((f = facts.get(f.superseded_by as string)!))
+    return out
+  }
+  for (const f of opts.facts ?? []) {
+    const { id: fid, ...rest } = f
+    const made = fact(f.text, rest)
+    if (fid) {
+      facts.delete(made.id as string)
+      made.id = fid
+      facts.set(fid, made)
+    }
+  }
+  for (const c of opts.candidates ?? [])
+    candidates.set(c.id, { kind: 'fact', private: false, entities: [], source: { type: 'manual' }, created_at: now(), ...c })
+
+  // ---- threads and journal ----
+  const push = (threadId: string, ev: Record<string, unknown>) => {
+    const list = events.get(threadId)!
+    const e = { seq: list.length + 1, ts: now(), ...ev }
+    list.push(e)
+    const th = threads.get(threadId)!
+    th.updated_at = e.ts
+    // thread status as the daemon reports it in list_threads
+    if (ev.type === 'approval_requested') th.status = 'waiting_approval'
+    else if (ev.type === 'approval_resolved' || ev.type === 'turn_started') th.status = 'running'
+    else if (['turn_finished', 'turn_failed', 'turn_stopped'].includes(ev.type as string)) th.status = 'idle'
+    deliver(threadId, { event: e })
+    return e
+  }
+  const deliver = (threadId: string, item: unknown) => {
+    const f = follower
+    if (f && f.threadId === threadId) setTimeout(() => f.ch.onmessage(item), 0)
+  }
+  const createThread = (title: string) => {
+    const t = { id: id('th'), title, status: 'idle', created_at: now(), updated_at: '' }
+    t.updated_at = t.created_at
+    threads.set(t.id, t)
+    events.set(t.id, [])
+    return t
+  }
+  for (const t of opts.threads ?? []) {
+    const th = createThread(t.title)
+    threads.delete(th.id)
+    events.delete(th.id)
+    th.id = t.id
+    if (t.project_id) {
+      const p = (opts.projects ?? []).find((x) => x.id === t.project_id)
+      Object.assign(th, { project_id: t.project_id, project: p?.outcome ?? null })
+    }
+    threads.set(t.id, th)
+    events.set(t.id, [])
+    for (const e of t.events) push(t.id, e)
+  }
+
+  // ---- the scripted model ----
+  async function stream(threadId: string, turnId: string, text: string, step = delay) {
+    const parts = text.match(/.{1,6}/gsu) ?? [text]
+    let sent = ''
+    for (const p of parts) {
+      if (turns.get(turnId)!.stop) return { stopped: true, sent }
+      await sleep(step)
+      sent += p
+      deliver(threadId, { delta: { turn_id: turnId, text: p } })
+    }
+    return { stopped: false, sent }
+  }
+
+  async function toolWithApproval(
+    threadId: string,
+    turnId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    risk: string,
+    details: string | null,
+  ) {
+    const callId = id('call')
+    push(threadId, { type: 'tool_call', turn_id: turnId, call_id: callId, tool, args })
+    let decision = 'allow'
+    if (!turns.get(turnId)!.allowThread.has(tool)) {
+      await sleep(delay)
+      push(threadId, {
+        type: 'approval_requested',
+        turn_id: turnId,
+        call_id: callId,
+        tool,
+        args,
+        risk,
+        ...(details ? { details } : {}),
+      })
+      decision = await new Promise<string>((r) => waiting.set(callId, r))
+      push(threadId, { type: 'approval_resolved', turn_id: turnId, call_id: callId, tool, decision })
+    }
+    if (turns.get(turnId)!.stop) return 'stopped'
+    await sleep(delay)
+    const denied = decision === 'deny'
+    push(threadId, {
+      type: 'tool_result',
+      turn_id: turnId,
+      call_id: callId,
+      tool,
+      content: denied ? 'the user denied this call' : 'ok',
+      is_error: denied,
+      duration_ms: 12,
+    })
+    return decision
+  }
+
+  async function runTurn(threadId: string, text: string, model: string | null) {
+    const turnId = id('turn')
+    const prev = [...turns.values()].find((x) => x.allowThread.size && x.thread === threadId)
+    const turn = { stop: false, allowThread: new Set<string>(prev?.allowThread ?? []), thread: threadId }
+    turns.set(turnId, turn)
+    threads.get(threadId)!.status = 'running'
+    await sleep(delay)
+    push(threadId, { type: 'turn_started', turn_id: turnId, model: model ?? settings.default_model, user_seq: 1 })
+    let answer = `Ответ: ${text}`
+    let step = delay
+    const lower = text.toLowerCase()
+    try {
+      if (lower.includes('ошибк')) {
+        await sleep(delay)
+        push(threadId, { type: 'turn_failed', turn_id: turnId, class: 'auth', message: 'no key for fake' })
+        return
+      }
+      if (lower.includes('шарик') || lower.includes('памят')) {
+        const ids = [...facts.values()].filter((f) => !f.valid_to).map((f) => f.id as string).slice(0, 2)
+        push(threadId, { type: 'memory_context', turn_id: turnId, fact_ids: ids })
+        answer = 'Шарик любит морковку.'
+      }
+      if (lower.includes('файл')) {
+        const d = await toolWithApproval(
+          threadId,
+          turnId,
+          'fs_write',
+          { path: 'notes/plan.md', content: 'план' },
+          'write',
+          '--- a/notes/plan.md\n+++ b/notes/plan.md\n@@ -1 +1 @@\n-старый план\n+план\n',
+        )
+        if (d === 'stopped') throw new Error('stopped')
+        answer = d === 'deny' ? 'Не стал менять файл.' : 'Готово: файл записан.'
+        if (d === 'allow_thread') turn.allowThread.add('fs_write')
+      }
+      if (lower.includes('запомни')) {
+        const d = await toolWithApproval(threadId, turnId, 'memory_remember', { text: 'Не пьёт кофе', kind: 'preference' }, 'write', null)
+        answer = d === 'deny' ? 'Не запомнил.' : 'Запомнил.'
+      }
+      if (lower.includes('медленно')) {
+        answer = 'Это длинный ответ, который пишется медленно, чтобы его можно было остановить. '.repeat(4)
+        step = Math.max(delay, 40)
+      }
+      const r = await stream(threadId, turnId, answer, step)
+      if (r.stopped || turn.stop) {
+        if (r.sent) push(threadId, { type: 'assistant_message', turn_id: turnId, text: r.sent, partial: true })
+        push(threadId, { type: 'turn_stopped', turn_id: turnId })
+        return
+      }
+      push(threadId, { type: 'assistant_message', turn_id: turnId, text: answer, partial: false })
+      push(threadId, { type: 'turn_finished', turn_id: turnId, stop_reason: 'end_turn', usage: {} })
+      if (lower.includes('запомни')) {
+        candidates.set('cand-new', {
+          id: 'cand-new',
+          text: 'Любит чай',
+          kind: 'preference',
+          private: false,
+          entities: [],
+          source: { type: 'thread', thread_id: threadId, seq: 1 },
+          created_at: now(),
+        })
+      }
+    } catch {
+      push(threadId, { type: 'turn_stopped', turn_id: turnId })
+    } finally {
+      threads.get(threadId)!.status = 'idle'
+      turns.get(turnId)!.stop = true
+    }
+  }
+
+  const modules = () => {
+    const p = (settings.values.modules as Record<string, Record<string, boolean>>).productivity
+    const part = (k: string) => p.enabled && p[k] !== false
+    return {
+      modules: [
+        {
+          id: 'productivity',
+          title: 'Продуктивность и цели',
+          description: 'Входящие, следующие действия, цели и еженедельный обзор.',
+          enabled: p.enabled,
+          parts: [
+            { id: 'goals', title: 'Цели', enabled: p.goals !== false },
+            { id: 'weekly_review', title: 'Еженедельный обзор', enabled: p.weekly_review !== false },
+          ],
+          screens: [
+            { id: 'inbox', title: 'Входящие', active: p.enabled },
+            { id: 'goals', title: 'Цели', part: 'goals', active: part('goals') },
+          ],
+          tools: [{ id: 'inbox_add', active: p.enabled }],
+          jobs: [{ id: 'weekly_review', part: 'weekly_review', active: part('weekly_review') }],
+        },
+      ],
+    }
+  }
+
+  // ---- add-ui-modes: activity, permissions and search folded from the fake's state ----
+  const TOOLS = [
+    { name: 'fs_write', risk: 'write', always_ask: false, active: true },
+    { name: 'inbox_add', risk: 'write', always_ask: false, module: 'productivity', active: false },
+    { name: 'memory_remember', risk: 'write', always_ask: false, active: true },
+    { name: 'memory_search', risk: 'read', always_ask: false, active: true },
+    { name: 'settings_change', risk: 'write', always_ask: true, active: true },
+    { name: 'time_now', risk: 'read', always_ask: false, active: true },
+  ]
+  const grantsOf = (threadId: string) => {
+    const out: { tool: string; seq: number; ts: string }[] = []
+    for (const e of events.get(threadId) ?? []) {
+      if (e.type === 'approval_resolved' && e.decision === 'allow_thread' && !out.some((g) => g.tool === e.tool))
+        out.push({ tool: e.tool as string, seq: e.seq as number, ts: e.ts as string })
+      if (e.type === 'grant_revoked') out.splice(0, out.length, ...out.filter((g) => g.tool !== e.tool))
+    }
+    return out
+  }
+  const activity = () => {
+    const out: Record<string, unknown>[] = []
+    for (const [tid, list] of events) {
+      const title = threads.get(tid)?.title ?? null
+      for (const e of list) {
+        if (e.type !== 'turn_started') continue
+        const mine = list.filter((x) => x.turn_id === e.turn_id)
+        const end = mine.find((x) => ['turn_finished', 'turn_failed', 'turn_stopped'].includes(x.type as string))
+        const usage = (end?.usage ?? {}) as { input_tokens?: number; output_tokens?: number }
+        out.push({
+          thread_id: tid,
+          thread_title: title,
+          turn_id: e.turn_id,
+          model: e.model,
+          started_at: e.ts,
+          finished_at: end?.ts ?? null,
+          status: !end ? 'running' : end.type === 'turn_finished' ? 'finished' : end.type === 'turn_failed' ? 'failed' : 'stopped',
+          ...(end?.type === 'turn_failed' ? { error_class: end.class, error: end.message } : {}),
+          tool_calls: mine.filter((x) => x.type === 'tool_call').length,
+          approvals: mine.filter((x) => x.type === 'approval_requested').length,
+          input_tokens: usage.input_tokens ?? null,
+          output_tokens: usage.output_tokens ?? null,
+          cost_usd: null,
+        })
+      }
+    }
+    return out.sort((a, b) => ((a.started_at as string) < (b.started_at as string) ? 1 : -1))
+  }
+
+  const need = () => {
+    if (!handle.running) throw err('not_running', 'the daemon is not running')
+  }
+  const view = () => ({ default_model: settings.default_model, values: settings.values })
+
+  async function call(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
+    switch (cmd) {
+      case 'health':
+        return handle.running
+          ? { running: true, address: 'http://127.0.0.1:38470', version: '0.3.0', error: null }
+          : { running: false, address: 'http://127.0.0.1:38470', version: null, error: 'connection refused' }
+      case 'install_service':
+        await sleep(delay)
+        handle.running = true
+        return call('health')
+      case 'hide_quick':
+      case 'open_in_main':
+      case 'choose_model':
+        return null
+      case 'get_shortcut':
+        return shortcut
+      case 'set_shortcut': {
+        const s = String(a.shortcut ?? '').trim()
+        if (!s.includes('+')) shortcut = { ...shortcut, error: `cannot register ${s}: invalid` }
+        else shortcut = { shortcut: s, registered: true, error: null }
+        return shortcut
+      }
+    }
+    need()
+    switch (cmd) {
+      case 'list_threads':
+        return [...threads.values()].sort((x, y) => (x.updated_at < y.updated_at ? 1 : -1)).map((t) => ({ ...t }))
+      case 'get_events': {
+        const list = events.get(a.threadId as string)
+        if (!list) throw err('not_found', 'no such thread')
+        return list.filter((e) => (e.seq as number) > (a.after as number))
+      }
+      case 'create_thread':
+        if (!String(a.text ?? '').trim()) throw err('invalid_request', 'empty message')
+        return { ...createThread(String(a.text).split('\n')[0].slice(0, 60)) }
+      case 'send_message': {
+        const text = String(a.text ?? '').trim()
+        if (!text) throw err('invalid_request', 'empty message')
+        const th = a.threadId ? threads.get(a.threadId as string) : createThread(text.slice(0, 60))
+        if (!th) throw err('not_found', 'no such thread')
+        if (!a.model && !settings.default_model) throw err('no_model', 'no default model')
+        const refs = (a.contextRefs as { kind: string; id: string }[] | undefined) ?? []
+        for (const r of refs) {
+          const f = r.kind === 'fact' ? facts.get(r.id) : undefined
+          if (r.kind === 'fact' && !f) throw err('invalid_request', `context \`${r.kind}:${r.id}\` not found`)
+          const model = (a.model as string) || (th as { model?: string | null }).model || settings.default_model || ''
+          if (f?.private && !/^(local|ollama)\//.test(model)) throw err('forbidden', `fact \`${r.id}\` is private`)
+        }
+        const e = push(th.id, {
+          type: 'user_message',
+          text,
+          ...(a.toolHint ? { tool_hint: a.toolHint } : {}),
+          ...(refs.length ? { context_refs: refs } : {}),
+        })
+        void runTurn(th.id, text, (a.model as string) || (th as { model?: string | null }).model || null)
+        return { thread: { ...th }, seq: e.seq }
+      }
+      case 'stop': {
+        let stopped = false
+        for (const t of turns.values()) {
+          if (t.thread === a.threadId && !t.stop) {
+            t.stop = true
+            stopped = true
+          }
+        }
+        for (const [callId, r] of waiting) {
+          waiting.delete(callId)
+          r('deny')
+        }
+        return stopped
+      }
+      case 'resolve_approval': {
+        const r = waiting.get(a.callId as string)
+        if (!r) throw err('not_found', 'no pending approval')
+        waiting.delete(a.callId as string)
+        r(a.decision as string)
+        return a.decision
+      }
+      case 'list_models':
+        return {
+          providers: [
+            { id: 'fake', protocol: 'fake', models: ['echo', 'smart'], key: 'not_needed' },
+            { id: 'openai', protocol: 'openai-responses', models: ['gpt-5'], key: 'missing' },
+          ],
+        }
+      case 'get_settings':
+        return view()
+      case 'set_default_model':
+        settings.default_model = String(a.model)
+        return view()
+      case 'follow': {
+        const list = events.get(a.threadId as string)
+        if (!list) throw err('not_found', 'no such thread')
+        const ch = a.onEvent as { onmessage: (i: unknown) => void }
+        follower = { threadId: a.threadId as string, ch }
+        const replay = list.filter((e) => (e.seq as number) > (a.after as number))
+        setTimeout(() => replay.forEach((e) => ch.onmessage({ event: e })), 0)
+        return null
+      }
+      case 'unfollow':
+        follower = null
+        return null
+      case 'memory_list':
+        return [...facts.values()].filter((f) => !f.valid_to).reverse()
+      case 'memory_get': {
+        const f = facts.get(a.id as string)
+        if (!f) throw err('not_found', 'no such fact')
+        return { fact: f, history: history(f.id as string) }
+      }
+      case 'memory_update': {
+        const u = a.update as Record<string, unknown>
+        let f = facts.get(a.id as string)
+        if (!f) throw err('not_found', 'no such fact')
+        if (u.text !== undefined || u.kind !== undefined)
+          f = supersede(f, (u.text as string) ?? (f.text as string), { kind: u.kind ?? f.kind })
+        if (u.pinned !== undefined) f.pinned = u.pinned
+        if (u.private !== undefined) f.private = u.private
+        return f
+      }
+      case 'memory_forget': {
+        const f = facts.get(a.id as string)
+        if (!f) throw err('not_found', 'no such fact')
+        f.valid_to = now()
+        return f
+      }
+      case 'memory_erase':
+        for (const v of history(a.id as string)) facts.delete(v.id as string)
+        return { erased: a.id }
+      case 'memory_candidates':
+        return [...candidates.values()]
+      case 'memory_accept': {
+        const c = candidates.get(a.id as string)
+        if (!c) throw err('not_found', 'no such candidate')
+        candidates.delete(a.id as string)
+        const text = (a.text as string) ?? (c.text as string)
+        const old = c.replaces ? facts.get(c.replaces as string) : null
+        return old && !old.valid_to
+          ? supersede(old, text, { source: c.source })
+          : fact(text, { source: c.source, kind: c.kind })
+      }
+      case 'memory_reject':
+        candidates.delete(a.id as string)
+        return { rejected: a.id }
+      case 'list_modules':
+        return modules()
+      case 'set_module': {
+        const p = (settings.values.modules as Record<string, Record<string, boolean>>)[a.id as string]
+        const key = (a.part as string | null) ?? 'enabled'
+        if (!p || !(key in p)) throw err('invalid_request', `unknown key modules.${a.id}.${key}`)
+        p[key] = a.enabled as boolean
+        return view()
+      }
+      case 'set_ui_mode':
+        if (a.mode !== 'simple' && a.mode !== 'extended') throw err('invalid_request', `unknown mode ${a.mode}`)
+        settings.values.ui = { mode: a.mode }
+        return view()
+      case 'usage': {
+        // the report of the last `days` days (per_day is filtered and summed like the daemon does)
+        const u = opts.usage as { per_day?: { cost_usd: number | null; turns: number; input_tokens: number; output_tokens: number }[] } | undefined
+        if (u?.per_day && (a.days as number) < u.per_day.length) {
+          const per_day = u.per_day.slice(-(a.days as number))
+          const sum = (k: 'turns' | 'input_tokens' | 'output_tokens') => per_day.reduce((n, d) => n + d[k], 0)
+          const cost = per_day.some((d) => d.cost_usd !== null) ? per_day.reduce((n, d) => n + (d.cost_usd ?? 0), 0) : null
+          return { ...u, days: a.days, per_day, total: { turns: sum('turns'), input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens'), cost_usd: cost } }
+        }
+        return (
+          opts.usage ?? {
+            days: a.days,
+            from: '2026-10-03',
+            to: '2026-11-01',
+            models: [],
+            per_day: [],
+            total: { turns: 0, input_tokens: 0, output_tokens: 0, cost_usd: null },
+            unpriced: [],
+          }
+        )
+      }
+      case 'activity':
+        return { turns: activity().slice(0, a.limit as number) }
+      case 'permissions': {
+        const grants = [...threads.values()].flatMap((th) =>
+          grantsOf(th.id).map((g) => ({ thread_id: th.id, thread_title: th.title, tool: g.tool, granted_at: g.ts, seq: g.seq })),
+        )
+        return { tools: TOOLS, grants }
+      }
+      case 'revoke_grant': {
+        const tid = a.threadId as string
+        if (!grantsOf(tid).some((g) => g.tool === a.tool)) throw err('not_found', `${a.tool} is not allowed for the thread`)
+        const e = push(tid, { type: 'grant_revoked', tool: a.tool })
+        return { thread_id: tid, tool: a.tool, seq: e.seq }
+      }
+      case 'mcp_log':
+        return (opts.mcpLog ?? []).slice(0, a.limit as number)
+      case 'memory_search': {
+        const words = String(a.q ?? '')
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w.slice(0, 5))
+        return [...facts.values()]
+          .filter((f) => a.history || !f.valid_to)
+          .map((f) => {
+            const text = String(f.text).toLowerCase()
+            const hits = words.filter((w) => text.includes(w)).length
+            return { ...f, current: !f.valid_to, score: hits ? hits / 60 : 0 }
+          })
+          .filter((f) => f.score > 0)
+          .sort((x, y) => y.score - x.score)
+          .slice(0, a.limit as number)
+      }
+      case 'memory_reindex':
+        return { facts: facts.size }
+      case 'inbox_list':
+        return [...inbox.values()].filter((i) => a.status === 'all' || i.status === a.status)
+      case 'inbox_suggestions':
+        return [...suggestions.entries()]
+          .filter(([k]) => inbox.get(k)?.status === 'inbox')
+          .map(([k, s]) => ({ item: inbox.get(k), suggestion: s }))
+      case 'inbox_clarify': {
+        const item = inbox.get(a.id as string)
+        if (!item) throw err('not_found', 'no such item')
+        await sleep(delay)
+        const s = { inbox_id: item.id, kind: 'action', next_action: item.text, model: 'fake/echo', created_at: now(), reason: 'Одно действие' }
+        suggestions.set(item.id as string, s)
+        return { item, suggestion: s }
+      }
+      case 'inbox_accept': {
+        // the daemon's rules (add-clarify-split): every part becomes an item in one step;
+        // `request.edit` edits part 1, `request.parts[{part: N, edit}]` part N
+        const item = inbox.get(a.id as string)
+        const s = suggestions.get(a.id as string)
+        if (!item || !s) throw err('not_found', 'no suggestion')
+        const req = (a.request ?? {}) as { edit?: Record<string, unknown>; parts?: { part: number; edit?: Record<string, unknown> }[] }
+        const parts = ((s.parts as Record<string, unknown>[] | undefined)?.length ? s.parts : [s]) as Record<string, unknown>[]
+        for (const pe of req.parts ?? [])
+          if (pe.part < 1 || pe.part > parts.length) throw err('invalid_request', `no part ${pe.part}`)
+        const made = parts
+          .map((p0, i) => {
+            const edit = { ...(i === 0 ? req.edit : {}), ...req.parts?.find((x) => x.part === i + 1)?.edit }
+            const p = { ...p0, ...edit } as Record<string, unknown>
+            if (p.kind === 'trash') return null
+            const due = typeof edit.due === 'string' ? { text: edit.due, display: edit.due } : p.due
+            const task = {
+              id: id('task'),
+              title: (p.next_action as string) ?? item.text,
+              status: p.kind === 'waiting' ? 'waiting' : p.kind === 'someday' ? 'someday' : 'next',
+              contexts: p.context ? [p.context] : [],
+              ...(due ? { due } : {}),
+              inbox_id: item.id,
+              created_at: now(),
+              updated_at: now(),
+            }
+            tasks.set(task.id, task)
+            return task
+          })
+          .filter((x) => x !== null)
+        item.status = 'processed'
+        suggestions.delete(a.id as string)
+        return { inbox: item, item: made[0], ...(made.length > 1 ? { items: made } : {}) }
+      }
+      case 'inbox_reject': {
+        const s = suggestions.get(a.id as string)
+        if (!s) throw err('not_found', 'no suggestion')
+        const parts = s.parts as Record<string, unknown>[] | undefined
+        const n = a.part as number | undefined
+        if (n === undefined || n === null || !parts?.length) {
+          suggestions.delete(a.id as string)
+          return { id: a.id }
+        }
+        if (n < 1 || n > parts.length) throw err('invalid_request', `no part ${n}`)
+        const rest = parts.filter((_, i) => i !== n - 1)
+        // the flat fields are part 1; a single part left is a plain card again
+        const { parts: _drop, ...flat } = s
+        void _drop
+        suggestions.set(a.id as string, { ...flat, ...rest[0], ...(rest.length > 1 ? { parts: rest } : {}) })
+        return { id: a.id, part: n }
+      }
+      case 'task_complete': {
+        const x = tasks.get(a.id as string)
+        if (!x) throw err('not_found', 'no such task')
+        x.status = 'done'
+        return { item: x, project_stalled: false }
+      }
+      case 'tasks_list':
+        if (!['all', 'next', 'waiting', 'someday', 'reference', 'done', 'trashed'].includes(a.status as string))
+          throw err('invalid_request', `unknown status ${a.status}`)
+        return [...tasks.values()].filter((x) => a.status === 'all' || x.status === a.status)
+      case 'tasks_now': {
+        // a simplified daemon ranking: overdue, due today, dated, undated; then by age
+        const d0 = new Date()
+        const p2 = (k: number) => String(k).padStart(2, '0')
+        const today = `${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}`
+        const day = (x: Record<string, unknown>) => ((x.due as { value?: string } | undefined)?.value ?? '').slice(0, 10)
+        const rank = (x: Record<string, unknown>) => (!day(x) ? 3 : day(x) < today ? 0 : day(x) === today ? 1 : 2)
+        const why = (x: Record<string, unknown>) =>
+          !day(x) ? [] : day(x) < today ? [`overdue since ${day(x)}`] : day(x) === today ? ['due today'] : [`due ${day(x)}`]
+        const want = (a.contexts as string[] | undefined) ?? []
+        const open = [...tasks.values()]
+          .filter((x) => x.status === 'next')
+          .filter((x) => !want.length || ((x.contexts as string[]) ?? []).some((c) => want.includes(c)))
+          .sort((a, b) => rank(a) - rank(b) || day(a).localeCompare(day(b)) || String(a.created_at).localeCompare(String(b.created_at)))
+        const limit = (a.limit as number | null) ?? 5
+        return {
+          now: new Date().toISOString(),
+          filters: { limit },
+          actions: open.slice(0, limit).map((item) => ({ item, reasons: why(item) })),
+          total: open.length,
+          stalled_projects: (opts.stalledProjects ?? []).map((p) => ({
+            ...p,
+            status: 'active',
+            created_at: '2026-11-01T09:00:00Z',
+            updated_at: '2026-11-01T09:00:00Z',
+          })),
+        }
+      }
+      case 'composer_commands': {
+        const prod = Boolean((settings.values.modules as { productivity: { enabled: boolean } }).productivity.enabled)
+        const all = [
+          { name: 'capture', args: '<текст>', description: 'Записать во Входящие' },
+          { name: 'brief', description: 'Сводка на сегодня', module: 'productivity' },
+          { name: 'now', args: '[@контекст]', description: 'Что делать сейчас', module: 'productivity' },
+          { name: 'remember', args: '<факт>', description: 'Предложить факт для памяти (на проверку)' },
+          { name: 'model', args: '<provider/model>', description: 'Сменить модель этого разговора' },
+          { name: 'project', args: '<название | ->', description: 'Привязать разговор к проекту (- отвязать)', module: 'productivity' },
+        ]
+        const tools = [
+          { name: 'fs_read', description: 'Read a text file under the allowed folders.', risk: 'read' },
+          { name: 'memory_search', description: 'Search remembered facts.', risk: 'read' },
+          { name: 'note_write', description: 'Write a note (asks first).', risk: 'write' },
+          { name: 'task_add', description: 'Add one task directly to a list.', risk: 'write', module: 'productivity' },
+          { name: 'tasks_now', description: 'Answer what should I do now.', risk: 'read', module: 'productivity' },
+        ]
+        return { commands: all.filter((c) => prod || !c.module), tools: tools.filter((x) => prod || !x.module) }
+      }
+      case 'composer_context': {
+        const prod = Boolean((settings.values.modules as { productivity: { enabled: boolean } }).productivity.enabled)
+        const q = String(a.q ?? '').toLowerCase()
+        const hit = (s: unknown) => !q || String(s).toLowerCase().includes(q)
+        const model = (a.model as string) || settings.default_model || ''
+        const local = /^(local|ollama)\//.test(model)
+        const groups: { id: string; title: string; items: Record<string, unknown>[] }[] = []
+        if (prod) {
+          groups.push({
+            id: 'tasks',
+            title: 'Задачи',
+            items: [...tasks.values()]
+              .filter((x) => x.status === 'next' && hit(x.title))
+              .slice(0, 8)
+              .map((x) => ({ kind: 'task', id: x.id, title: x.title, subtitle: ((x.contexts as string[]) ?? []).join(', ') || undefined })),
+          })
+          groups.push({
+            id: 'projects',
+            title: 'Проекты',
+            items: (opts.projects ?? []).filter((p) => hit(p.outcome)).map((p) => ({ kind: 'project', id: p.id, title: p.outcome })),
+          })
+          const ctxs = [...new Set([...tasks.values()].flatMap((x) => (x.contexts as string[]) ?? []))]
+          const cq = q.replace(/^@/, '')
+          groups.push({
+            id: 'contexts',
+            title: 'Контексты',
+            items: ctxs
+              .filter((c) => !cq || c.toLowerCase().replace(/^@/, '').includes(cq))
+              .map((c) => ({ kind: 'gtd_context', id: c, title: c, subtitle: 'фильтр для /now' })),
+          })
+        }
+        groups.push({
+          id: 'facts',
+          title: 'Память',
+          items: [...facts.values()]
+            .filter((f) => !f.valid_to && hit(f.text))
+            .slice(0, 8)
+            .map((f) => ({
+              kind: 'fact',
+              id: f.id,
+              title: f.text,
+              subtitle: f.kind,
+              ...(f.private ? { private: true } : {}),
+              ...(f.private && !local ? { disabled: true, reason: 'Личный факт: отправляется только локальной модели' } : {}),
+            })),
+        })
+        groups.push({
+          id: 'threads',
+          title: 'Разговоры',
+          items: [...threads.values()]
+            .filter((t) => t.id !== a.threadId && hit(t.title))
+            .slice(0, 8)
+            .map((t) => ({ kind: 'thread', id: t.id, title: t.title })),
+        })
+        return { groups: groups.filter((g) => g.items.length) }
+      }
+      case 'set_thread_project': {
+        const th = threads.get(a.threadId as string)
+        if (!th) throw err('not_found', 'no such thread')
+        const p = a.projectId ? (opts.projects ?? []).find((x) => x.id === a.projectId) : null
+        if (a.projectId && !p) throw err('invalid_request', `project ${a.projectId} not found`)
+        th.project_id = p?.id ?? null
+        th.project = p?.outcome ?? null
+        return { ...th }
+      }
+      case 'set_thread_model': {
+        const th = threads.get(a.threadId as string)
+        if (!th) throw err('not_found', 'no such thread')
+        th.model = (a.model as string) || null
+        return { ...th }
+      }
+      case 'projects_list':
+        return (opts.projects ?? []).map((p) => ({ ...p, status: 'active', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' }))
+      case 'inbox_capture': {
+        const text = String(a.text ?? '').trim()
+        if (!text) throw err('invalid_request', 'empty text')
+        const it = { id: id('in'), text, status: 'inbox', source: { channel: 'app' }, created_at: now(), updated_at: now(), attachments: [] }
+        inbox.set(it.id, it)
+        return it
+      }
+      case 'memory_propose': {
+        const c = { id: id('c'), text: String(a.text), kind: 'fact', entities: [], private: false, source: { type: 'thread', thread_id: a.threadId, seq: 0 }, created_at: now() }
+        candidates.set(c.id, c)
+        return c
+      }
+      case 'goals_list': {
+        const st = (a.status as string) ?? 'active'
+        const list = [...goals.values()].filter((d) => st === 'all' || d.goal.status === st)
+        return {
+          goals: list.map((d) => ({
+            goal: d.goal,
+            framework_title: d.framework_title,
+            progress: d.progress,
+            key_results: d.key_results,
+            next_action: d.next_action,
+          })),
+        }
+      }
+      case 'goal_get':
+        return goalOf(a.id)
+      case 'goal_create': {
+        goalsGate()
+        const ng = a.goal as Rec
+        const names: Record<string, string> = {
+          project_planning: 'Планирование проекта',
+          smart: 'SMART',
+          okr: 'OKR',
+          woop: 'WOOP®',
+          twelve_week: '12-недельный год',
+        }
+        const d = goalDetail({
+          title: ng.title,
+          goal: { title: ng.title, framework: ng.framework ?? 'project_planning' },
+          framework_title: names[(ng.framework as string) ?? 'project_planning'],
+          key_results: ((ng.key_results as Rec[]) ?? []).map((k) => ({ start: 0, current: 0, ...k })),
+        })
+        goals.set(d.goal.id, d)
+        return d
+      }
+      case 'goal_checkin': {
+        goalsGate()
+        const d = goalOf(a.id)
+        const c = a.checkin as Rec
+        const krs = d.key_results as Rec[]
+        const k = krs.find((x) => x.id === c.kr || x.title === c.kr) ?? (krs.length === 1 ? krs[0] : undefined)
+        if (!k) throw err('invalid_request', 'name the key result')
+        if (k.kind === 'metric') {
+          if (typeof c.value !== 'number') throw err('invalid_request', 'a value is needed')
+          k.current = c.value
+          k.history = [...(k.history as number[]), c.value].slice(-5)
+        } else k.done = c.done ?? true
+        const ci = { id: id('ci-'), kr_id: k.id, value: c.value, done: c.done, date: '2026-12-02', created_at: now() }
+        d.checkins = [ci, ...(d.checkins as Rec[])]
+        recompute(d)
+        return { checkin: ci, detail: d }
+      }
+      case 'goal_analyze': {
+        goalsGate()
+        const d = goalOf(a.id)
+        await sleep(delay)
+        const an = {
+          id: id('an-'),
+          goal_id: d.goal.id,
+          status: 'pending',
+          model: 'fake/echo',
+          created_at: now(),
+          warnings: [],
+          proposal: {
+            alternatives: [],
+            key_results: [],
+            obstacles: [],
+            if_then: [],
+            checks: [],
+            questions: [],
+            ...(opts.proposal ?? {}),
+          },
+        }
+        d.analyses = [an, ...(d.analyses as Rec[])]
+        return an
+      }
+      case 'goal_accept':
+      case 'goal_reject': {
+        goalsGate()
+        const d = goalOf(a.id)
+        const an = (d.analyses as Rec[]).find((x) => (a.analysis ? x.id === a.analysis : x.status === 'pending'))
+        if (!an || an.status !== 'pending') throw err('conflict', 'no pending analysis')
+        an.status = cmd === 'goal_accept' ? 'accepted' : 'rejected'
+        if (cmd === 'goal_accept') {
+          const pr = an.proposal as Rec
+          if ((a.accept as Rec | null)?.use_refined_title && pr.refined_title) d.goal.title = pr.refined_title
+          d.goal.if_then = [...(d.goal.if_then as Rec[]), ...((pr.if_then as Rec[]) ?? [])]
+          const base = (d.key_results as Rec[]).length
+          for (const [i, k] of ((pr.key_results as Rec[]) ?? []).entries())
+            (d.key_results as Rec[]).push({
+              id: `kr-${d.goal.id}-${base + i}`,
+              goal_id: d.goal.id,
+              done: false,
+              history: [],
+              position: base + i,
+              ...k,
+              current: k.start ?? 0,
+            })
+          const na = pr.next_action as Rec | undefined
+          if (na) {
+            const tid = id('t')
+            const item = {
+              id: tid,
+              title: na.title,
+              status: 'next',
+              contexts: na.context ? [na.context] : [],
+              estimate_min: na.estimate_min,
+              due: na.due,
+              created_at: now(),
+              updated_at: now(),
+            }
+            tasks.set(tid, item)
+            d.next_action = item
+          }
+          recompute(d)
+        }
+        return d
+      }
+      case 'goal_reflect': {
+        goalsGate()
+        const d = goalOf(a.id)
+        const r = a.reflection as Rec
+        const answers = r.answers as Rec[]
+        const ref = {
+          id: id('rf-'),
+          date: '2026-12-04',
+          kind: d.progress.reflection_due ? 'scheduled' : 'on_demand',
+          answers,
+          summary: answers.length ? `Итог: ${answers[0].answer}` : undefined,
+          created_at: now(),
+        }
+        d.reflections = [ref, ...(d.reflections as Rec[])]
+        d.progress.reflection_due = false
+        d.progress.next_reflection = '2026-12-11'
+        return { reflection: ref, detail: d }
+      }
+      case 'calendar_today': {
+        const c = opts.calendar
+        if (!c) return { connected: false, events: null }
+        if (c.error) throw err(c.error, `fake calendar read failed: ${c.error}`)
+        const d0 = new Date()
+        const p2 = (k: number) => String(k).padStart(2, '0')
+        const today = `${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}`
+        return {
+          connected: true,
+          events: {
+            zone: 'Europe/Moscow',
+            from: today,
+            to: today,
+            stale: c.stale ?? false,
+            ...(c.issues ? { issues: c.issues } : {}),
+            events: (c.events ?? []).map((e, i) => ({
+              calendar_id: 'cal-1',
+              account_id: 'acc-1',
+              calendar: 'Личный',
+              uid: `ev-${i}`,
+              instance: e.start,
+              all_day: false,
+              status: 'confirmed',
+              busy: true,
+              recurring: false,
+              ...e,
+            })),
+          },
+        }
+      }
+      case 'brief_today':
+        return opts.brief
+          ? { id: 'br-1', date: opts.brief.created_at.slice(0, 10), trigger: 'scheduled', tone: 'neutral', source: 'model', ...opts.brief }
+          : null
+      default:
+        throw err('failed', `fake: unknown command ${cmd}`)
+    }
+  }
+
+  const handle: FakeHandle = {
+    calls,
+    facts,
+    candidates,
+    settings,
+    threads,
+    events,
+    inbox,
+    suggestions,
+    tasks,
+    running: opts.running ?? true,
+    emit(name, payload) {
+      for (const cb of listeners.get(name) ?? []) cb({ payload })
+    },
+  }
+
+  class Channel {
+    onmessage: (i: unknown) => void = () => {}
+  }
+
+  w.__LH_FAKE__ = handle
+  w.__TAURI__ = {
+    core: {
+      Channel,
+      invoke(cmd: string, a?: Record<string, unknown>) {
+        calls.push([cmd, a ?? {}])
+        // results are copies, as over IPC
+        return call(cmd, a ?? {}).then((r) => (r === undefined ? null : JSON.parse(JSON.stringify(r))))
+      },
+    },
+    event: {
+      listen(name: string, cb: (e: { payload: unknown }) => void) {
+        const set = listeners.get(name) ?? new Set()
+        set.add(cb)
+        listeners.set(name, set)
+        return Promise.resolve(() => set.delete(cb))
+      },
+    },
+  }
+  return handle
+}

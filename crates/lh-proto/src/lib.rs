@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod composer;
 pub mod goals;
 pub mod inbox;
+pub mod insights;
 pub mod lists;
 pub mod review;
 pub mod secrets;
@@ -16,6 +17,7 @@ pub mod telegram;
 
 pub use composer::*;
 pub use inbox::*;
+pub use insights::*;
 pub use lists::*;
 pub use tasks::*;
 
@@ -334,6 +336,11 @@ pub enum EventKind {
         original: String,
         fixed: String,
     },
+    /// The user revoked `allow_thread` for `tool` in this thread (spec: agent-loop,
+    /// "Revoking a thread-wide approval"): its next call asks again.
+    GrantRevoked {
+        tool: String,
+    },
 }
 
 impl EventKind {
@@ -364,13 +371,14 @@ impl EventKind {
             EventKind::SteerApplied { .. } => "steer_applied",
             EventKind::MemoryContext { .. } => "memory_context",
             EventKind::TemporalFix { .. } => "temporal_fix",
+            EventKind::GrantRevoked { .. } => "grant_revoked",
         }
     }
 
     /// The turn this event belongs to (none for `user_message`).
     pub fn turn_id(&self) -> Option<&str> {
         match self {
-            EventKind::UserMessage { .. } => None,
+            EventKind::UserMessage { .. } | EventKind::GrantRevoked { .. } => None,
             EventKind::TurnStarted { turn_id, .. }
             | EventKind::AssistantMessage { turn_id, .. }
             | EventKind::TurnFinished { turn_id, .. }

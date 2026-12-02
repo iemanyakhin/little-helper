@@ -692,6 +692,9 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
             EventKind::TemporalFix {
                 original, fixed, ..
             } => out.push_str(&format!("[temporal_fix: «{original}» → «{fixed}»]\n")),
+            EventKind::GrantRevoked { tool } => {
+                out.push_str(&format!("[allow for this thread revoked: {tool}]\n"))
+            }
         }
     }
     out
