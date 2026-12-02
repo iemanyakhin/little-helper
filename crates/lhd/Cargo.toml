@@ -22,9 +22,11 @@ lh-memory.workspace = true
 lh-time.workspace = true
 lh-calendar.workspace = true
 lh-projects.workspace = true
+lh-skills.workspace = true
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+thiserror.workspace = true
 lh-office.workspace = true
 lh-index.workspace = true
-lh-skills.workspace = true
 lh-memory-relate = { workspace = true, optional = true }
 anyhow.workspace = true
 axum.workspace = true
@@ -53,6 +55,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-server"] }
 lh-models = { workspace = true, features = ["mock"] }
 lh-office = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true

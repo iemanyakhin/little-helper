@@ -15,6 +15,7 @@ mod index;
 mod lang;
 mod localtime;
 mod mcp;
+mod mcp_servers;
 mod memory;
 mod models;
 mod project;
@@ -150,7 +151,8 @@ enum Command {
         #[command(subcommand)]
         command: MemoryCommand,
     },
-    /// Share your memory with other agents (Claude Code, Codex, Cursor) over MCP.
+    /// MCP: share your memory with other agents (serve, log, install) and connect MCP servers
+    /// whose tools the assistant uses (add, list, rm, tools).
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
@@ -460,6 +462,30 @@ enum McpCommand {
         /// Add it to the client's user configuration (a backup of the old file is kept).
         #[arg(long)]
         write: bool,
+    },
+    /// Add an MCP server whose tools the assistant may use (stdio after `--`, or --url).
+    Add(Box<mcp_servers::AddArgs>),
+    /// MCP servers the assistant uses and their state.
+    List {
+        /// Include this project's servers (.lh/mcp.yaml).
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an MCP server.
+    Rm {
+        name: String,
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Connect to a server and list its tools with their risk class.
+    Tools {
+        name: String,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -817,6 +843,16 @@ async fn main() -> ExitCode {
             McpCommand::Serve => mcp::serve(&cli.daemon).await,
             McpCommand::Log { limit, json } => mcp::log(&cli.daemon, limit, json).await,
             McpCommand::Install { client, write } => mcp::install(&cli.daemon, client, write),
+            McpCommand::Add(a) => mcp_servers::add(&cli.daemon, *a).await,
+            McpCommand::List { project, json } => {
+                mcp_servers::list(&cli.daemon, project, json).await
+            }
+            McpCommand::Rm { name, project } => mcp_servers::rm(&cli.daemon, name, project).await,
+            McpCommand::Tools {
+                name,
+                project,
+                json,
+            } => mcp_servers::tools(&cli.daemon, name, project, json).await,
         },
         Command::Settings { command } => match command {
             SettingsCommand::Get { key, json } => {
@@ -911,7 +947,6 @@ async fn main() -> ExitCode {
         }
         Command::Projects { all, json } => tasks::projects(&cli.daemon, all, json).await,
         Command::Project { command } => project::run(&cli.daemon, command).await,
-        Command::Skills { command } => skills::run(&cli.daemon, command).await,
         Command::New {
             name,
             template,
@@ -922,6 +957,7 @@ async fn main() -> ExitCode {
         } => project::new(&cli.daemon, name, template, location, vars, yes, json).await,
         Command::Template { command } => project::template(&cli.daemon, command).await,
         Command::Index { command } => index::run(&cli.daemon, command).await,
+        Command::Skills { command } => skills::run(&cli.daemon, command).await,
         Command::Search {
             query,
             project,

@@ -967,12 +967,19 @@ impl Turn<'_> {
             });
         let messages = history(&events, self.local);
         let system = self.system_with_memory(&messages).await?;
+        self.threads
+            .tools
+            .prepare_dynamic(self.workspace.as_ref().map(|w| w.id.as_str()))
+            .await;
         let req = ChatRequest {
             model: model.to_string(),
             system: Some(system),
             messages,
             // module state is read at every model call (spec: module-registry)
-            tools: self.threads.tools.specs_for(&self.threads.active_modules()),
+            tools: self.threads.tools.specs_in(
+                &self.threads.active_modules(),
+                self.workspace.as_ref().map(|w| w.id.as_str()),
+            ),
             ..ChatRequest::default()
         };
         let mut stream = self.threads.models.stream(req);

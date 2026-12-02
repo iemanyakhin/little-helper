@@ -22,9 +22,9 @@ lh-memory-relate = { path = "crates/lh-memory-relate" }
 lh-time = { path = "crates/lh-time" }
 lh-calendar = { path = "crates/lh-calendar" }
 lh-projects = { path = "crates/lh-projects" }
+lh-skills = { path = "crates/lh-skills" }
 lh-office = { path = "crates/lh-office" }
 lh-index = { path = "crates/lh-index" }
-lh-skills = { path = "crates/lh-skills" }
 
 anyhow = "1"
 thiserror = "2"
