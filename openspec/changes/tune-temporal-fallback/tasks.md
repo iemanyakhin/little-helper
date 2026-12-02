@@ -20,3 +20,5 @@
 ## 3. Verification
 
 - [x] 3.1 fmt, clippy, tests, `openspec validate --all --strict`
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 2.4 re-run `lh eval temporal -m chatgpt/gpt-6-luna --pipeline-only` (expect ≥ 8/12, no 400).

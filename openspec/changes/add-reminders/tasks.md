@@ -37,3 +37,5 @@
   4. Close the lid over a reminder's time (before 21:00), open it → the reminder arrives within a minute, marked late («было на …»).
   5. Set a reminder for 21:30 by `--at`, another for 20:50 and sleep the Mac until 21:10 → the 21:30 one comes at 21:30, the 20:50 one at 09:00 next morning.
   6. Goals part on, a goal without movement for 7+ days, `lh settings set nudges.stalled_frequency daily` → the next day at 12:00 one goal reminder in the set tone.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 6.2 all steps (explicit reminder, from chat, due time of a task, sleep over the time, quiet hours, goal reminder); system notifications, reminder list and settings in the app.

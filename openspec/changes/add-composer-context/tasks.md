@@ -31,3 +31,5 @@
 ## 6. Live check
 
 - [ ] 6.1 `lh chat --ref fact:<non-private id>` on chatgpt/gpt-6-luna (one call). 2026-12-02 11:10 MSK, service restarted on 20cf450: the post and server-side resolution worked on the real data (thread 01a235cf-98f4-711f-8993-bfa18cca1bf1: `user_message.context` holds the labelled block «Факт из памяти (preference): Не пьёт кофе, пьёт чай»), but the turn failed `auth`: lhd's read of the ChatGPT token timed out (30 s) waiting for a macOS Keychain approval. Not retried. Pending: the user answers the Keychain dialog («Always Allow»), then repeat the call.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 6.1 a model turn with `lh chat --ref fact:<id>` (failed on the Keychain wait); `/` and `@` menus and the project chip in the app.

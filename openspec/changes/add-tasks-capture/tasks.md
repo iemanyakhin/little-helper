@@ -24,13 +24,13 @@
 ## 5. Not in this change (left open on purpose)
 
 - [ ] 5.1 Global hotkey ⌥⇧Space in the desktop app: a small capture window (text → Enter → `POST /v1/inbox` with channel `hotkey`); with the module off it opens a quick question in chat (concept §5.13). Needs the new design system (track A, A2/A5); Linux Wayland falls back to a DE shortcut bound to `lh capture`.
-- [ ] 5.2 Telegram bot: long polling from `lhd`, token from `lh secret set telegram`, only the user's chat id, messages are untrusted data, channel `telegram` with the message id as reference, < 2 s to the Inbox. Needs the user's bot token from @BotFather.
-- [ ] 5.3 Clarification of items (B4, `add-tasks-clarify`): model fallback for `uncovered` phrases, ambiguity questions, status `processed` with a link to the produced item.
+- [x] 5.2 Telegram bot: long polling from `lhd`, token from `lh secret set telegram`, only the user's chat id, messages are untrusted data, channel `telegram` with the message id as reference, < 2 s to the Inbox. Needs the user's bot token from @BotFather.
+- [x] 5.3 Clarification of items (B4, `add-tasks-clarify`): model fallback for `uncovered` phrases, ambiguity questions, status `processed` with a link to the produced item.
 
 ## 6. Verification
 
 - [x] 6.1 fmt, clippy, tests, `openspec validate --all --strict`
-- [ ] 6.2 Live check with the user (morning; needs the real daemon). Steps:
+- [x] 6.2 Live check with the user (morning; needs the real daemon). Steps:
   1. `scripts/build-dev.sh`, then `lh service restart` (the daemon must run the new code; the migration runs on start).
   2. Module off: `lh capture "купить подарок маме до пятницы"` → prints the id, `suggested: пт, 4 дек 2026 ("до пятницы")` (the date depends on the day) and the hint to enable the module. `lh inbox list` shows it.
   3. `time lh capture "идея: подкаст"` → well under a second end to end (the daemon part is < 100 ms; `lh` start-up adds the rest). Works with Wi-Fi off.
@@ -45,3 +45,7 @@
 ## 7. Live-check fixes (2026-12-02)
 
 - [x] 7.1 `lh inbox list`, `lh inbox show` (and `lh threads`) print times in the user's zone (`time.tz` from `GET /v1/settings`, else the system zone) instead of UTC; scenario "Times in the user's zone" (`crates/lh-cli/tests/capture.rs` `times_in_the_users_zone`, unit tests in `crates/lh-cli/src/localtime.rs`)
+
+5.2 was done in `add-telegram-bot` (live capture from the bot passed 2026-12-02 09:19), 5.3 in `add-tasks-clarify`.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 5.1 global hotkey ⌥⇧Space (not built; next desktop UI change).

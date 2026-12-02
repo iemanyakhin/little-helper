@@ -31,3 +31,5 @@
   3. `lh review accept <n>` on a «Сделано» → `lh actions` no longer shows it; `lh review accept <n> --title "…"` on a project → `lh projects` shows the action.
   4. `lh review finish` → «Обзор завершён: принято N…»; `lh review list` shows it `done`.
   5. `lh settings set modules.productivity.review_time "<now + 3 min>"` with today's weekday in `review_day`, Telegram paired and `telegram` in `nudges.channels` → within ~3 minutes Telegram gets «Пора еженедельного обзора.» and `curl …/v1/scheduler/jobs` shows `weekly_review` `ran` and the next run a week later.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 5.2 all steps (review on real data, accepting proposals, finish, scheduled run with Telegram); the Review screen, notification and day/time settings in the app.

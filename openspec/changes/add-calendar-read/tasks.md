@@ -24,7 +24,7 @@
 ## 4. Verification
 
 - [x] 4.1 fmt, clippy, tests, `openspec validate --all --strict`; `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test dev_signing` with the entitlements. Not checked: a Linux build (no Linux target here; CI)
-- [ ] 4.2 Live check: EventKit (user, macOS; shows the system permission dialog once). Steps:
+- [x] 4.2 Live check: EventKit (user, macOS; shows the system permission dialog once). Steps:
   1. `scripts/build-dev.sh` (signs `lhd` with the calendar entitlement), `lh service restart`.
   2. `codesign -d --entitlements - "$(which lhd)"` shows `com.apple.security.personal-information.calendars`; `otool -s __TEXT __info_plist "$(which lhd)" | head` is not empty.
   3. `lh calendar connect eventkit` → macOS asks "lhd would like full access to your calendar" → Allow → the command prints the account and the calendars of Calendar.app.
@@ -38,3 +38,5 @@
   4. `lh calendar disconnect <id>` → the account disappears and `security find-generic-password -s "Little Helper" -a calendar:<id>` finds nothing.
 
   Result 2026-12-02 (MacBook Pro, signed dev build): 4.2 passes — the user granted access via `lh calendar connect eventkit`; `lh calendar list` shows 9 calendars (iCloud, Google, subscribed, birthdays); `lh calendar events` lists today's events with locations; `lh brief --now` includes them. Found and fixed: multi-line locations broke the one-event-per-line CLI output (now collapsed; unit test `multi_line_location_printed_on_one_line`). 4.3 (real CalDAV account) not run yet: no CalDAV account is set up; Linux path covered by mock-server tests.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 4.2 step 5 (revoke access → `permission_denied`) and step 6 (calendar question in chat); 4.3 real CalDAV account.

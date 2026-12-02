@@ -36,3 +36,5 @@
 - [x] 6.3 Actions: context filter, Waiting and Someday lists
 - [x] 6.4 Fake bridge: parts on accept and reject, `task_complete`, `usage` per period, thread status `waiting_approval`, `productivity` option
 - [x] 6.5 Vitest `src/pages/prototype-v1.test.tsx`: accept a split card, edit one part, reject one part, incomplete card left out of accept all, tick an action done, context filter
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 5.3 Simple/Extended modes and Extended screens on real data; Inbox screen with cards (clarify → accept all); Today screen (calendar, brief, what now); app icon in the Dock; optional `usage.prices`.

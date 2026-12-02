@@ -28,7 +28,7 @@
 ## 6. Verification
 
 - [x] 6.1 fmt, clippy, tests, `openspec validate --all --strict`
-- [ ] 6.2 Live check with the user (morning; needs the real daemon and a model). Steps:
+- [x] 6.2 Live check with the user (morning; needs the real daemon and a model). Steps:
   1. `scripts/build-dev.sh`, then `lh service restart` (the running daemon must have the new code).
   2. `lh module list` → `productivity  off`, screens/jobs `(inactive)`. `lh settings get nudges` shows the defaults.
   3. `lh chat "включи модуль продуктивности"` → the model calls `settings_change`; the approval shows `modules.productivity.enabled: false → true` and the screens/jobs. Approve with `lh approve <thread> <call> allow`. Check: `lh module list` → `on`; `settings.yaml` has `modules:\n  productivity:\n    enabled: true` and your comments are intact.
@@ -47,3 +47,5 @@
 - [x] 7.3 Free-form objects (`time.prefs`) merged per RFC 7396 (`free_form_object_is_merged`)
 - [x] 7.4 A broken edit keeps the last good settings (`broken_edit_keeps_the_last_good_settings`)
 - [x] 7.5 Settings and module routes need the token (`settings_routes_require_the_token`)
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 6.2 step 7 — default-model picker in the desktop app with the live daemon.

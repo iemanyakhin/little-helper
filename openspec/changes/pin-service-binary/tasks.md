@@ -29,3 +29,5 @@
   5. `cargo build -p lhd` (ad-hoc), then `lh service restart` → no Keychain dialog (the pinned copy did not change); `lh service status` / `lh doctor` show the newer build with the `lh service update` hint.
   6. `lh service update` with that ad-hoc build → refused, mentions `scripts/build-dev.sh` and `--allow-unsigned`; the copy is unchanged.
   7. `lh service update` right after a successful update → "already this build; not replaced", no restart.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 4.2 all steps (switch the service to the pinned copy, Keychain «Always Allow», repeated update, ad-hoc build refused).

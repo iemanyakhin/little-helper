@@ -25,3 +25,5 @@
 - [x] 4.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [x] 4.2 `scripts/build-dev.sh` built the binaries; the service was NOT restarted (the user is away and a new binary triggers Keychain dialogs). The service runs a pinned copy of `lhd`, so the new texts arrive when the user switches it to this build and restarts (`target/debug/lh service update`, which may ask once per Keychain item).
 - [ ] 4.3 Live check (with the user, after `lh service update`): Settings → Modules shows «Продуктивность и цели»; an approval card in chat («добавь задачу …») is Russian; `lh settings set ui.language en` switches cards, `lh module list` and bot replies to English; set it back to `ru`.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 4.3 Russian module texts and approval cards with the live service; switching `ui.language` to `en` and back.

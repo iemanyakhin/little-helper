@@ -30,7 +30,7 @@
 ## 6. Checks
 
 - [x] 6.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 6.2 Live check (with the user, real data dir, `scripts/build-dev.sh`; Keychain must already allow the dev identity):
+- [x] 6.2 Live check (with the user, real data dir, `scripts/build-dev.sh`; Keychain must already allow the dev identity):
   1. `lh module enable productivity`; clarify a few Inbox items (`lh inbox clarify`) or have B4 items already.
   2. `lh actions` → groups by context; `lh actions --context @телефон --time 15m --energy low` → the ranked list with reasons fits what you would pick.
   3. `lh projects` → projects with counts; a project without a next action is marked.

@@ -35,3 +35,5 @@
 - [x] 6.1 Smoke test (`e2e/smoke.spec.ts`): `UI under the app CSP`, `gallery passes an accessibility check` (light, dark)
 - [x] 6.2 `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`; `cargo fmt --check`, `cargo clippy -p lh-desktop --all-targets -D warnings`, `cargo test -p lh-desktop`; `openspec validate --all --strict`
 - [ ] 6.3 Manual: open the app (`cargo run -p lh-desktop` after `npm run build`), check the shell, ⌘K, legacy chat, quick ask → «Открыть в окне» (needs the user: the app reads the Keychain)
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 6.3 manual check of the app shell, ⌘K, legacy chat, quick ask → «Открыть в окне» against prototypes v1.

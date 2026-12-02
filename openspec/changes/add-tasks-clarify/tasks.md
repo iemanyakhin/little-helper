@@ -29,13 +29,13 @@
 
 ## 6. Not in this change
 
-- [ ] 6.1 Inbox screen with cards in the desktop app (track A design system)
+- [x] 6.1 Inbox screen with cards in the desktop app (track A design system)
 - [ ] 6.2 Lists, "what now" filters, project review (B5); reference items into memory/documents; the agent doing two-minute actions itself; an eval set for clarify quality
 
 ## 7. Verification
 
 - [x] 7.1 fmt, clippy, tests, `openspec validate --all --strict`
-- [ ] 7.2 Live check with the user (morning; needs the real daemon and a real model; uses the Keychain, so only the user runs it). Steps:
+- [x] 7.2 Live check with the user (morning; needs the real daemon and a real model; uses the Keychain, so only the user runs it). Steps:
   1. `scripts/build-dev.sh`, then `lh service restart` (migration 5 runs on start; check `lh doctor` is green).
   2. `lh module enable productivity`. Capture a few items of different kinds: `lh capture "позвонить Олегу насчёт договора до пятницы"`, `lh capture "ремонт на кухне"`, `lh capture "Олег пришлёт счёт в понедельник"`, `lh capture "выучить испанский когда-нибудь"`, `lh capture "код домофона 4512"`, `lh capture "ответить Ане да"`.
   3. `lh inbox clarify --json` → one card per item, no errors; check kinds (action / project / waiting / someday / reference / action with two-minute), next actions start with a verb, due dates match the phrases (e.g. «до пятницы» → this Friday) and nothing was accepted (`lh inbox list` still shows all).
@@ -52,3 +52,7 @@
 
 - [x] 8.1 `remember_rule` on an ambiguity without a rule (a bare hour «в 7») accepts the item with the chosen candidate and returns `warnings: ["no rule was saved: …"]` in `ClarifyOutcome` instead of 400; `lh inbox accept` (and the interactive `lh inbox clarify`) print it to stderr; scenarios "Remember on an ambiguity without a rule" (`crates/lhd/tests/clarify.rs`, `crates/lh-cli/tests/clarify.rs`). A failure to store the rule in memory is a warning too.
 - [x] 8.2 With the productivity module off the system prompt names it and how to enable it (Settings → Modules or «включи модуль продуктивности», applied with `settings_change`), so «разбери входящие» gets a suggestion instead of a file search; no tools added. Requirement "Off modules named in the prompt" in `add-module-registry-and-settings` (module-registry delta); test `off_module_named_in_the_prompt` (`crates/lhd/tests/settings.rs`)
+
+6.1 was built in `add-ui-modes` (Inbox screen); its live check is open there. The lists/«what now» part of 6.2 was done in `add-tasks-lists`. 7.2 step 6: `--remember-rule` on a rule-less ambiguity fixed in 5907198.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 6.2 rest — reference items into memory/documents, the agent doing two-minute actions itself, an eval set for clarify quality; the test item `01a23579…` left in the user's Inbox (accept or remove).

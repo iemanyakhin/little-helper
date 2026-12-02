@@ -23,3 +23,5 @@
   - `openai/gpt-5-mini`: HTTP 400 "Reasoning is mandatory for this endpoint and cannot be disabled." With 1.5, `lh eval temporal --model openrouter/openai/gpt-5-mini` on one model case passes (retry without the field).
 - [x] 3.2 fmt, clippy, tests, `openspec validate --all --strict`
 - [ ] 3.3 Live temporal fallback with the default ChatGPT model and reasoning off (needs Keychain access without a dialog)
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 3.3 live temporal fallback on chatgpt/gpt-6-luna with reasoning off (needs Keychain access without a dialog).

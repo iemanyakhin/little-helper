@@ -24,3 +24,5 @@
   5. «? напиши подробный план на неделю, по шагам, с примерами кода» → a long answer split into several messages, code blocks formatted.
   6. `/stop` during a long answer → «Ответ остановлен.»
   7. `grep -c "какой сегодня день" ~/Library/Logs/Little\ Helper/lhd*.log` → 0.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 3.2 all steps («?» question streamed, `/chat on|off`, approval buttons, day thread in the app, long answer split, `/stop`, no texts in logs).

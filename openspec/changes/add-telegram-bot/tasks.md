@@ -30,3 +30,5 @@
   5. `/inbox` → the item; `/brief` → today's brief (module on); `/help`.
   6. `lh settings set nudges.channels "[app, telegram]"`, `lh brief --now` → the brief arrives in Telegram; `lh telegram test` → a test message.
   7. `grep -c "купить подарок" ~/Library/Logs/Little\ Helper/lhd*.log` → 0 for every file; `grep telegram ~/Library/Logs/Little\ Helper/lhd.log` shows only "polling started", "paired", "foreign chat ignored" lines without texts or the token.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 4.2 steps 1, 2, 3 and the `lh telegram test` part of 6 passed with the user on 2026-12-02 (bot status, pairing, capture from the bot); open: step 1 again after `lh service update`, 4 (foreign account ignored), 5 (`/inbox`, `/brief`, `/help`), 6 (scheduled brief arrives in Telegram with the calendar), 7 (no texts or token in logs); bot avatar via @BotFather.

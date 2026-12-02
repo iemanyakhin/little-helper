@@ -39,3 +39,5 @@
   4. `lh goals delete <id>` (and `lh done`/delete the created task) unless the user keeps the goal.
 
 Note: the code of this change landed in 502f31a (committed together with add-generation-limits by another agent from a shared index); later commits carry the follow-ups.
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 6.2 goal analysis on chatgpt/gpt-6-luna (add → analyze → accept → show, then clean up); the Goals screen in the app.

@@ -20,10 +20,14 @@
 
 ## 4. Checks
 
-- [ ] 4.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 4.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 4.2 `scripts/build-dev.sh && target/debug/lh service restart`
 - [ ] 4.3 Live check (with the user; real data dir and Keychain; the service must run a dev-signed `lhd`: `codesign -dv target/debug/lhd` shows `Identifier=dev.littlehelper.lhd`):
   1. `lh secret list` → `telegram stored` (and the provider accounts) without any dialog for `lh`; the daemon may show one Keychain dialog per item for a newly built `lhd` — «Always Allow».
   2. Re-store the bot token through the daemon: `lh secret set telegram` (paste the token). Expect no dialog for `lh`; the item's partition list now holds the running `lhd`.
   3. `lh service restart` twice (no rebuild in between) → `lh telegram status` shows the bot and `Polling: running`, no dialog.
   4. Expected and not a bug: after the next `scripts/build-dev.sh` + restart, the new `lhd` build asks once per item again (design.md §3). Avoiding that needs a follow-up (pinned service binary, one item) or a Team ID.
+
+4.1 passes on main at 7e1c8a9 (fmt, clippy -D warnings, 955 tests; openspec validate --strict).
+
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 4.2 (now `scripts/build-dev.sh && lh service update`, see `pin-service-binary`) and 4.3 live check of secret writes through the daemon.

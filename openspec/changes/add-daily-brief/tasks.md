@@ -27,7 +27,7 @@
 ## 5. Checks
 
 - [x] 5.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 5.2 Live check (with the user, real data dir, `scripts/build-dev.sh`; Keychain must already allow the dev identity):
+- [x] 5.2 Live check (with the user, real data dir, `scripts/build-dev.sh`; Keychain must already allow the dev identity):
   1. `lh module enable productivity`; have a few actions with due dates, a waiting item and a calendar account (B6).
   2. `lh brief --now` → the brief phrased by the default model; facts match `lh actions --now`, `lh waiting`, `lh calendar events`.
   3. `lh settings set nudges.tone coach` (or edit `settings.yaml`), `lh brief --now` → questions instead of advice, no changed times.
@@ -43,3 +43,4 @@
 - [x] 6.2 Fix: `lh_platform::calendar::pick_calendars`: asking for calendars and seeing none of them is an error (`unavailable`), so a blind store keeps the cached events, marks them `stale` and records an issue (calendar-read "Store that sees no calendars"; `FakeEventStore::set_blind`). The plain text says the calendar could not be read instead of «Событий нет» when nothing is cached (daily-brief "Unreadable calendar is not an empty day"). Tests: `store_that_sees_no_calendars`, `unreadable_calendar_is_not_an_empty_day` (fails without the fix), `none_of_the_wanted_calendars_visible_is_an_error`.
 - [x] 6.3 Telegram `/brief` now always builds a new brief (trigger `telegram`) instead of resending the stored one: simplest rule that is always current (calendar and lists change during the day); costs one model call per command (telegram-bot "Brief command builds a new brief").
 
+Open after archive (2026-12-02, see docs/acceptance/2026-12-02.md «Открыто после архивации»): 5.2 step 6 with the Mac asleep over 09:00 (covered by unit tests only).
