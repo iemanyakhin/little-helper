@@ -57,14 +57,20 @@ fn free_port() -> u16 {
 fn sigterm_shuts_down_gracefully() {
     let home = tempfile::tempdir().unwrap();
     let port = free_port();
+    let log = home.path().join("lhd.log");
     let mut d = Daemon::spawn(
         std::process::Command::new(assert_cmd::cargo::cargo_bin("lhd"))
             .args(["--listen", &format!("127.0.0.1:{port}")])
+            .arg("--log-file")
+            .arg(&log)
             .env("LH_HOME", home.path())
             .env("LH_SECRET_STORE", "memory"),
     );
+    // Wait for this daemon's own "listening" line (logged after the signal handlers are
+    // installed), not for any listener on the port: a port from `free_port` can be taken by
+    // another test's daemon, and connecting to it would send SIGTERM to ours mid-startup.
     wait_for(&mut d, "lhd listening", || {
-        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+        std::fs::read_to_string(&log).is_ok_and(|t| t.contains("lhd listening"))
     });
     let ok = std::process::Command::new("kill")
         .args(["-TERM", &d.0.id().to_string()])
