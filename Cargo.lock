@@ -3549,6 +3549,7 @@ dependencies = [
 name = "lh-office"
 version = "0.0.1"
 dependencies = [
+ "blake3",
  "calamine",
  "encoding_rs",
  "jiff 1.0.3",
@@ -3558,9 +3559,11 @@ dependencies = [
  "pdf-extract",
  "quick-xml",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "uuid",
  "zip",
 ]
 
@@ -3640,6 +3643,7 @@ dependencies = [
  "assert_cmd",
  "axum",
  "base64 0.23.1",
+ "blake3",
  "clap",
  "futures",
  "globset",

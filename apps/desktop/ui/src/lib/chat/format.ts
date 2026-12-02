@@ -1,6 +1,6 @@
 // Small text helpers, ported from `public/legacy/format.js` (pure; tests in format.test.ts).
 
-import type { DiffLine } from '@/lib/types'
+import type { DiffLine, OfficeChange, OfficeDiff } from '@/lib/types'
 import type { ModelList } from '@/lib/api'
 import { isOutdated } from '@/lib/compat'
 import { t } from '@/strings'
@@ -88,6 +88,34 @@ export function defaultModelChoice(list: ModelList | null | undefined) {
   const all = modelOptions(list).map((o) => ({ ...o, usable: USABLE_KEYS.includes(o.key) }))
   const options = [...all.filter((o) => o.usable), ...all.filter((o) => !o.usable)]
   return { options, selected: options.find((o) => o.usable)?.value ?? null }
+}
+
+/** Header of an office edit diff in `approval_requested.details` (lh_office::edit::DIFF_HEADER). */
+export const OFFICE_DIFF_HEADER = 'office diff:'
+
+/**
+ * The office edit diff (`office diff: <path> · N change(s)`, then `where<TAB>before<TAB>after`
+ * lines, `… M more`, `preview before|after: <png>`), or null for other details.
+ */
+export function parseOfficeDiff(details: string | null | undefined): OfficeDiff | null {
+  if (!details?.startsWith(OFFICE_DIFF_HEADER)) return null
+  const [head, ...rest] = details.replace(/\n$/, '').split('\n')
+  const m = /^office diff: (.*) · (\d+) change\(s\)$/.exec(head)
+  if (!m) return null
+  const changes: OfficeChange[] = []
+  let before: string | undefined
+  let after: string | undefined
+  for (const l of rest) {
+    if (l.startsWith('preview before: ')) before = l.slice('preview before: '.length)
+    else if (l.startsWith('preview after: ')) after = l.slice('preview after: '.length)
+    else if (l.includes('\t')) {
+      const [where, b = '', a = ''] = l.split('\t')
+      changes.push({ where, before: b, after: a.replace(/^\+(\d+) empty row\(s\)$/, 'вставлено строк: $1') })
+    }
+  }
+  const out: OfficeDiff = { path: m[1], total: Number(m[2]), changes }
+  if (before && after) out.previews = { before, after }
+  return out
 }
 
 /**

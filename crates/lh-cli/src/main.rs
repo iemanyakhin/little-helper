@@ -19,6 +19,7 @@ mod mcp;
 mod mcp_servers;
 mod memory;
 mod models;
+mod office;
 mod project;
 mod remind;
 mod review;
@@ -245,6 +246,12 @@ enum Command {
     Index {
         #[command(subcommand)]
         command: index::IndexCommand,
+    },
+    /// Edit XLSX/DOCX/PPTX files by typed operations (diff, apply with confirmation, undo,
+    /// history); the previous version is kept.
+    Office {
+        #[command(subcommand)]
+        command: office::OfficeCommand,
     },
     /// Search indexed documents: hits with locators (`Бюджет.xlsx, Лист1!B12`).
     Search {
@@ -967,6 +974,7 @@ async fn main() -> ExitCode {
         } => project::new(&cli.daemon, name, template, location, vars, yes, json).await,
         Command::Template { command } => project::template(&cli.daemon, command).await,
         Command::Index { command } => index::run(&cli.daemon, command).await,
+        Command::Office { command } => office::run(command),
         Command::Skills { command } => skills::run(&cli.daemon, command).await,
         Command::Route { command } => route::run(&cli.daemon, command).await,
         Command::Code(a) => code::run(&cli.daemon, *a).await,

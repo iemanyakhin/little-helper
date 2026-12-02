@@ -175,6 +175,13 @@
   .approval-body h3 { margin: 0 0 2px; font-size: 15px; line-height: 22px; font-weight: 600; }
   .approval .rev { display: flex; gap: 4px; align-items: center; margin: 8px 0 12px; color: var(--lh-text-secondary); }
   .approval.done { border-color: var(--lh-border-subtle); }
+  .office-diff { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: var(--lh-text-small-size); line-height: var(--lh-text-small-line); }
+  .office-diff th, .office-diff td { text-align: left; vertical-align: top; padding: 4px 12px; border-bottom: 1px solid var(--lh-border-subtle); overflow-wrap: anywhere; }
+  .office-diff th { color: var(--lh-text-secondary); font-weight: 500; }
+  .office-diff td.where { white-space: nowrap; color: var(--lh-text-secondary); font-family: var(--lh-font-mono); font-size: 12px; }
+  .office-diff td.add { background: var(--lh-status-success-bg); color: var(--lh-status-success-fg); }
+  .office-diff td.del { background: var(--lh-status-danger-bg); color: var(--lh-status-danger-fg); text-decoration: line-through; }
+  .office-diff td.muted { color: var(--lh-text-tertiary); }
   .approval.done .approval-head { background: var(--lh-bg-hover); color: var(--lh-text-secondary); }
   .composer-wrap { padding: 0 24px 16px; }
   .composer { max-width: var(--lh-size-chat-max); margin: 0 auto; border: 1px solid var(--lh-border-control); border-radius: var(--lh-radius-md); background: var(--lh-bg-surface); box-shadow: var(--lh-shadow-1); }

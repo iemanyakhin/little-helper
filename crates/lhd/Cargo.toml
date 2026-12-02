@@ -26,6 +26,7 @@ lh-skills.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 thiserror.workspace = true
 lh-office.workspace = true
+blake3 = { version = "1.8", default-features = false, features = ["std"] }
 lh-index.workspace = true
 lh-memory-relate = { workspace = true, optional = true }
 anyhow.workspace = true

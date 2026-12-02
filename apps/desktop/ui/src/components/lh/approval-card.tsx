@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import type { Approval, Decision } from '@/lib/types'
 import { t } from '@/strings'
 import { DiffBlock } from './diff-block'
+import { OfficeDiffTable } from './office-diff'
 
 const DONE: Record<Exclude<Approval['status'], 'pending'>, string> = {
   allowed: t.approvalAllowed,
@@ -86,13 +87,14 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
             <DiffBlock path={a.path} lines={a.diff} />
           </div>
         )}
+        {a.office && <OfficeDiffTable diff={a.office} />}
         {!a.diff && a.details && (
           <pre className="code mt-2 whitespace-pre-wrap">
             <span className="sr-only">{t.approvalCommand}: </span>
             {a.details}
           </pre>
         )}
-        {a.reversible !== undefined && <div className="rev">{a.reversible ? `↺ ${t.approvalReversible}` : t.approvalIrreversible}</div>}
+        {a.reversible !== undefined && <div className="rev">{a.reversible ? `↺ ${a.office ? t.officeReversible : t.approvalReversible}` : t.approvalIrreversible}</div>}
         <Extended>
           {(a.args || a.rule) && (
             <pre className="code mt-3" data-testid="approval-extended">

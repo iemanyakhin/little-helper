@@ -7,6 +7,7 @@
 //! progress to SSE subscribers. Searches and the `files_search` tool go through
 //! [`Files::search`].
 
+pub mod office_edit;
 pub mod tools;
 
 use std::collections::BTreeMap;
