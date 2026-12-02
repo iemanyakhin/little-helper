@@ -84,6 +84,19 @@
     "allow-telegram-status",
     "allow-telegram-pair",
     "allow-backup-status",
-    "allow-backup-now"
+    "allow-backup-now",
+    "allow-workspaces-list",
+    "allow-workspace-get",
+    "allow-workspace-create",
+    "allow-workspace-adopt",
+    "allow-workspace-rename",
+    "allow-workspace-remove",
+    "allow-workspace-post-create",
+    "allow-workspace-link-outcome",
+    "allow-workspace-unlink-outcome",
+    "allow-templates-list",
+    "allow-template-get",
+    "allow-set-thread-workspace",
+    "allow-workspace-open"
   ]
 }

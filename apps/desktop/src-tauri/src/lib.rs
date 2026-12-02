@@ -5,6 +5,7 @@
 pub mod core;
 mod goals_cmd;
 mod productivity_cmd;
+mod workspaces_cmd;
 
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -608,6 +609,19 @@ pub fn run() {
             productivity_cmd::telegram_pair,
             productivity_cmd::backup_status,
             productivity_cmd::backup_now,
+            workspaces_cmd::workspaces_list,
+            workspaces_cmd::workspace_get,
+            workspaces_cmd::workspace_create,
+            workspaces_cmd::workspace_adopt,
+            workspaces_cmd::workspace_rename,
+            workspaces_cmd::workspace_remove,
+            workspaces_cmd::workspace_post_create,
+            workspaces_cmd::workspace_link_outcome,
+            workspaces_cmd::workspace_unlink_outcome,
+            workspaces_cmd::templates_list,
+            workspaces_cmd::template_get,
+            workspaces_cmd::set_thread_workspace,
+            workspaces_cmd::workspace_open,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

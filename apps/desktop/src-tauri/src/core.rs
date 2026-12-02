@@ -59,6 +59,7 @@ pub type Result<T> = std::result::Result<T, CmdError>;
 
 mod goals;
 pub mod productivity;
+mod workspaces;
 
 /// `health` result: which screen the app shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -637,7 +638,7 @@ impl Core {
     ) -> Result<Thread> {
         let patch = lh_proto::ThreadPatch {
             project_id: Some(project_id.filter(|p| !p.trim().is_empty())),
-            model: None,
+            ..Default::default()
         };
         Ok(self
             .daemon()
@@ -648,8 +649,8 @@ impl Core {
     /// Set the thread's model (`/model`; `None` clears it).
     pub async fn set_thread_model(&self, thread_id: &str, model: Option<String>) -> Result<Thread> {
         let patch = lh_proto::ThreadPatch {
-            project_id: None,
             model: Some(model.filter(|m| !m.trim().is_empty())),
+            ..Default::default()
         };
         Ok(self
             .daemon()

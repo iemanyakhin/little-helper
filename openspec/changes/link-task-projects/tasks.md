@@ -8,4 +8,4 @@
 - [x] 2.1 Project block in the system prompt (name, folder, scope, AGENTS.md ≤ 1500 bytes, outcome lines); test `prompt_line_includes_the_workspace_project`
 - [x] 2.2 Composer context search: «Проекты» group first, outcomes as «Результаты»
 - [x] 2.3 CLI `lh project link|unlink`, `lh project show` lists outcomes, actions, goals
-- [ ] 2.4 Desktop thread picker: workspace projects first with their outcomes, then unlinked outcomes
+- [x] 2.4 Desktop thread picker: workspace projects first with their outcomes, then unlinked outcomes

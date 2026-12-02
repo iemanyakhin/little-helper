@@ -1095,3 +1095,147 @@ async fn review_reminder_and_settings_commands() {
         .unwrap();
     task.abort();
 }
+
+/// desktop-projects and workspace-links on the app side: templates, create into an explicit
+/// location (post-create left pending), adopt as plan then confirm, rename, open with the path
+/// taken from the daemon, outcome link, thread project, remove (files stay).
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_commands() {
+    let e = Env::running().await;
+    let root = e.home.path().join("projects");
+    std::fs::create_dir_all(&root).unwrap();
+
+    let t = e.core.templates_list().await.unwrap();
+    assert!(t.templates.iter().any(|x| x.name == "documents"));
+    assert!(!t.projects_root.is_empty());
+    assert_eq!(
+        e.core.template_get("general").await.unwrap().name,
+        "general"
+    );
+
+    let created = e
+        .core
+        .workspace_create(&lh_proto::workspaces::NewWorkspace {
+            name: "Отчёт".into(),
+            template: Some("documents".into()),
+            location: Some(root.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let ws = created.workspace.clone();
+    assert!(
+        std::path::Path::new(&ws.path)
+            .join(".lh/project.yaml")
+            .exists()
+    );
+    assert!(e.core.workspace_create(&Default::default()).await.is_err());
+    let list = e.core.workspaces_list().await.unwrap();
+    assert_eq!(list.len(), 1);
+
+    // adopt: the plan writes nothing, confirm registers
+    let folder = root.join("site");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.to_string_lossy().into_owned();
+    let plan = e
+        .core
+        .workspace_adopt(&lh_proto::workspaces::AdoptRequest {
+            path: path.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(plan.writes.iter().any(|w| w == ".lh/project.yaml"));
+    assert!(plan.workspace.is_none());
+    assert!(!folder.join(".lh").exists());
+    let done = e
+        .core
+        .workspace_adopt(&lh_proto::workspaces::AdoptRequest {
+            path,
+            confirm: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let site = done.workspace.expect("adopted");
+    assert!(folder.join(".lh/project.yaml").exists());
+
+    let renamed = e.core.workspace_rename(&ws.id, "Отчёт 2026").await.unwrap();
+    assert_eq!(renamed.name, "Отчёт 2026");
+    assert!(e.core.workspace_rename(&ws.id, "  ").await.is_err());
+
+    // open: the runner gets the registry's path; an unknown target never reaches it
+    let seen: Arc<Mutex<Vec<(lh_platform::open::OpenTarget, PathBuf)>>> = Default::default();
+    let rec = seen.clone();
+    let opened = e
+        .core
+        .workspace_open(&ws.id, "terminal", move |t, p| {
+            rec.lock().unwrap().push((t, p.to_path_buf()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(opened.last_opened_at.is_some());
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(
+            lh_platform::open::OpenTarget::Terminal,
+            PathBuf::from(&ws.path)
+        )]
+    );
+    let bad = e
+        .core
+        .workspace_open(&ws.id, "sh", |_, _| panic!("must not run"))
+        .await
+        .unwrap_err();
+    assert_eq!(bad.code, "invalid_request");
+    assert!(e.core.workspace_get("../etc").await.is_err());
+
+    // outcome link and thread project
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));
+    let outcome = d
+        .create_project(&lh_proto::NewProject {
+            outcome: "Сводка Q4".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .project;
+    e.core
+        .workspace_link_outcome(&ws.id, &outcome.id)
+        .await
+        .unwrap();
+    let detail = e.core.workspace_get(&ws.id).await.unwrap();
+    assert_eq!(detail.outcomes.len(), 1);
+    assert_eq!(detail.outcomes[0].project.outcome, "Сводка Q4");
+    let th = e.core.create_thread("про отчёт").await.unwrap();
+    let t = e
+        .core
+        .set_thread_workspace(&th.id, Some(ws.id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(t.workspace_id.as_deref(), Some(ws.id.as_str()));
+    let t = e.core.set_thread_workspace(&th.id, None).await.unwrap();
+    assert_eq!(t.workspace_id, None);
+    e.core
+        .workspace_unlink_outcome(&ws.id, &outcome.id)
+        .await
+        .unwrap();
+    assert!(
+        e.core
+            .workspace_get(&ws.id)
+            .await
+            .unwrap()
+            .outcomes
+            .is_empty()
+    );
+
+    // post-create: nothing pending for documents; dropping is fine
+    e.core.workspace_post_create(&ws.id, false).await.unwrap();
+
+    // remove: the files stay
+    e.core.workspace_remove(&site.id).await.unwrap();
+    assert!(folder.join(".lh/project.yaml").exists());
+    assert_eq!(e.core.workspaces_list().await.unwrap().len(), 1);
+}

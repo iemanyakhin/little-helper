@@ -23,6 +23,20 @@ describe('Projects screens', () => {
     expect(await screen.findByRole('heading', { name: 'Проекты', level: 1 })).toBeInTheDocument()
   })
 
+  it('Projects list', async () => {
+    renderApp({ workspaces: [REPORT] }, { hash: '#/projects' })
+    const [card] = await screen.findAllByTestId('project-card')
+    expect(card).toHaveTextContent('Отчёт')
+    expect(card).toHaveTextContent('/Users/me/Documents/Little Helper/Отчёт')
+  })
+
+  it('Projects list: none shows the empty state with «Новый проект»', async () => {
+    renderApp({}, { hash: '#/projects' })
+    expect(await screen.findByText(/Проект — это папка/)).toBeInTheDocument()
+    expect(screen.queryByTestId('project-card')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Новый проект' })).toBeInTheDocument()
+  })
+
   it('empty state explains what a project is', async () => {
     renderApp({}, { hash: '#/projects' })
     expect(await screen.findByText(/папка с вашими файлами, своей памятью и инструкциями для помощника в AGENTS\.md/)).toBeInTheDocument()
