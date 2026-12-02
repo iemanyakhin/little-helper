@@ -16,7 +16,12 @@
 //!   headers: {X-Title: Little Helper}  # merged key by key into the preset's headers
 //!   local: true                       # runs on this machine: may see private memory facts
 //!   reasoning: {qwen3: off, "*": low} # per-model reasoning default (off|low|medium|high)
+//!   generation:                       # per-model generation defaults (`*` for any other model);
+//!     "*": {temperature: 0, max_tokens: 512, deadline_s: 60, idle_timeout_s: 15}
+//!     qwen3:8b: {max_tokens: 1024, top_p: 0.9, stop: ["</answer>"]}
 //! ```
+//!
+//! A request's own value wins over the model's entry, which wins over `*`, field by field.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -26,13 +31,81 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::{ErrorKind, ModelError, Reasoning};
+use crate::{ChatRequest, ErrorKind, ModelError, Reasoning};
 
 /// File name of the user's provider configuration inside the config directory.
 pub const FILE_NAME: &str = "providers.yaml";
 
 /// Default idle limit: a stream fails with `timeout` when no bytes arrive for this long.
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Generation defaults for one model (or `*`) of a provider, used where a request sets nothing
+/// (spec: model-providers, "Generation defaults per model").
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenerationDefaults {
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub top_p: Option<f64>,
+    #[serde(default)]
+    pub stop: Option<Vec<String>>,
+    /// Total wall time of a call, in seconds.
+    #[serde(default)]
+    pub deadline_s: Option<f64>,
+    /// Longest silence between stream chunks, in seconds.
+    #[serde(default)]
+    pub idle_timeout_s: Option<f64>,
+}
+
+impl GenerationDefaults {
+    /// `self` with unset fields taken from `other`.
+    fn or(&self, other: &GenerationDefaults) -> GenerationDefaults {
+        GenerationDefaults {
+            max_tokens: self.max_tokens.or(other.max_tokens),
+            temperature: self.temperature.or(other.temperature),
+            top_p: self.top_p.or(other.top_p),
+            stop: self.stop.clone().or_else(|| other.stop.clone()),
+            deadline_s: self.deadline_s.or(other.deadline_s),
+            idle_timeout_s: self.idle_timeout_s.or(other.idle_timeout_s),
+        }
+    }
+
+    /// Fill the request's unset generation options from these defaults.
+    pub fn apply(&self, req: &mut ChatRequest) {
+        req.max_tokens = req.max_tokens.or(self.max_tokens);
+        req.temperature = req.temperature.or(self.temperature);
+        req.top_p = req.top_p.or(self.top_p);
+        if req.stop.is_empty() {
+            req.stop = self.stop.clone().unwrap_or_default();
+        }
+        req.deadline = req
+            .deadline
+            .or(self.deadline_s.map(Duration::from_secs_f64));
+        req.idle_timeout = req
+            .idle_timeout
+            .or(self.idle_timeout_s.map(Duration::from_secs_f64));
+    }
+
+    fn check(&self) -> Result<(), String> {
+        for (name, v) in [
+            ("deadline_s", self.deadline_s),
+            ("idle_timeout_s", self.idle_timeout_s),
+        ] {
+            if let Some(v) = v
+                && !(v.is_finite() && v > 0.0)
+            {
+                return Err(format!("`{name}` must be a positive number of seconds"));
+            }
+        }
+        if self.max_tokens == Some(0) {
+            return Err("`max_tokens` must be at least 1".into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProtocolKind {
@@ -144,6 +217,9 @@ pub struct ProviderConfig {
     /// Reasoning default per model id (`*` for every other model), used when a request does not
     /// set [`crate::ChatRequest::reasoning`] (spec: model-providers, "Reasoning control").
     pub reasoning: BTreeMap<String, Reasoning>,
+    /// Generation defaults per model id (`*` for every other model), field by field under the
+    /// request's own values (spec: model-providers, "Generation defaults per model").
+    pub generation: BTreeMap<String, GenerationDefaults>,
 }
 
 impl ProviderConfig {
@@ -159,6 +235,16 @@ impl ProviderConfig {
             siwc: false,
             local: false,
             reasoning: BTreeMap::new(),
+            generation: BTreeMap::new(),
+        }
+    }
+
+    /// The generation defaults for `model`: its own entry over `*`, field by field.
+    pub fn generation_for(&self, model: &str) -> GenerationDefaults {
+        let any = self.generation.get("*").cloned().unwrap_or_default();
+        match self.generation.get(model) {
+            Some(g) => g.or(&any),
+            None => any,
         }
     }
 
@@ -176,6 +262,11 @@ impl ProviderConfig {
     }
 }
 
+/// `ollama` preset defaults for every model (`generation."*"`).
+pub const OLLAMA_MAX_TOKENS: u32 = 4096;
+pub const OLLAMA_DEADLINE: Duration = Duration::from_secs(300);
+pub const OLLAMA_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Built-in presets. Model lists are examples taken from the providers' docs, not a whitelist.
 pub fn presets() -> Vec<ProviderConfig> {
     let mut ollama = ProviderConfig::new(
@@ -185,6 +276,17 @@ pub fn presets() -> Vec<ProviderConfig> {
     );
     ollama.key = KeySource::None;
     ollama.local = true;
+    // Local runners can stall or loop (ADR 0003: a qwen3.5:4b MLX request ran 852 s); bound
+    // every call. Callers that need a short answer (temporal fallback) set tighter values.
+    ollama.generation.insert(
+        "*".into(),
+        GenerationDefaults {
+            max_tokens: Some(OLLAMA_MAX_TOKENS),
+            deadline_s: Some(OLLAMA_DEADLINE.as_secs_f64()),
+            idle_timeout_s: Some(OLLAMA_IDLE_TIMEOUT.as_secs_f64()),
+            ..GenerationDefaults::default()
+        },
+    );
     let mut openrouter = ProviderConfig::new(
         "openrouter",
         ProtocolKind::ChatCompletions,
@@ -257,6 +359,7 @@ struct Entry {
     headers: Option<BTreeMap<String, String>>,
     local: Option<bool>,
     reasoning: Option<BTreeMap<String, Reasoning>>,
+    generation: Option<BTreeMap<String, GenerationDefaults>>,
 }
 
 /// All configured providers, by id.
@@ -363,6 +466,18 @@ impl Registry {
             }
             if let Some(v) = entry.reasoning {
                 p.reasoning.extend(v);
+            }
+            if let Some(v) = entry.generation {
+                for (model, g) in v {
+                    g.check()
+                        .map_err(|m| bad(format!("generation `{model}`: {m}")))?;
+                    // field by field over the preset's entry for the same model
+                    let merged = match p.generation.get(&model) {
+                        Some(old) => g.or(old),
+                        None => g,
+                    };
+                    p.generation.insert(model, merged);
+                }
             }
             if let Some(v) = entry.idle_timeout_s {
                 p.idle_timeout = Duration::from_secs(v);

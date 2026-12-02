@@ -2,6 +2,8 @@
 //! design §3): the request is a strict structured-output schema of one expression, so the model
 //! extracts structure and never computes a date. The caller sends it and resolves the answer.
 
+use std::time::Duration;
+
 use jiff::ZonedDateTime;
 use serde_json::{Value, json};
 
@@ -9,6 +11,13 @@ use crate::expr::TemporalExpr;
 use crate::parse::parse_rules;
 use crate::prefs::Prefs;
 use crate::resolve::{Resolution, resolve};
+
+/// Generation bounds of an extraction request (add-generation-limits; ADR 0003): deterministic
+/// output, room for one strict-schema answer (~180–240 tokens), and a deadline after which the
+/// span counts as unresolved instead of hanging a background job.
+pub const TEMPERATURE: f64 = 0.0;
+pub const MAX_TOKENS: u32 = 300;
+pub const DEADLINE: Duration = Duration::from_secs(30);
 
 /// System prompt of the extraction call: what each `kind` needs, how to read time of day and
 /// known events, and few-shot examples (tune-temporal-fallback). The examples are deliberately

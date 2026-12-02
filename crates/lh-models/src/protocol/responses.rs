@@ -113,6 +113,10 @@ impl Protocol for Responses {
         if let Some(t) = req.temperature {
             b.insert("temperature".into(), json!(t));
         }
+        if let Some(t) = req.top_p {
+            b.insert("top_p".into(), json!(t));
+        }
+        // `req.stop` is ignored: the Responses API has no stop sequences.
         if let Some(r) = reasoning(req, model, cfg) {
             b.insert("reasoning".into(), json!({"effort": r.effort()}));
         }

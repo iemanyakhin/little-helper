@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub mod brief;
 pub mod calendar;
+pub mod goals;
 mod inbox;
 pub mod insights;
 pub mod tasks;
@@ -34,6 +35,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_brief.sql"),
     include_str!("../migrations/0009_telegram.sql"),
     include_str!("../migrations/0010_thread_project.sql"),
+    include_str!("../migrations/0011_goals.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

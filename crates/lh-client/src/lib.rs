@@ -4,6 +4,7 @@
 
 mod brief;
 mod calendar;
+mod goals;
 pub mod service;
 mod telegram;
 

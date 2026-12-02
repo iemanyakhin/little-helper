@@ -10,6 +10,7 @@ mod chatgpt;
 mod clarify;
 mod doctor;
 mod eval;
+mod goals;
 mod localtime;
 mod mcp;
 mod memory;
@@ -227,6 +228,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Goals with progress computed by code: list, show, add, checkin, analyze, accept,
+    /// reject, reflect, delete.
+    Goals {
+        #[command(subcommand)]
+        command: goals::GoalsCommand,
+    },
     /// The morning brief: today's (or --date's) stored brief, or a new one with --now.
     Brief {
         /// Build a brief now instead of showing the stored one.
@@ -290,6 +297,10 @@ enum EvalCommand {
         /// Skip the model-alone run on the cases the rules leave (one request per such case).
         #[arg(long, requires = "model", conflicts_with = "baseline_all")]
         pipeline_only: bool,
+        /// Deadline of one model request in seconds (default 30, as in the daemon's fallback);
+        /// a request past it counts as a miss.
+        #[arg(long, requires = "model", value_name = "SECONDS")]
+        deadline: Option<f64>,
         /// Another set (JSONL) instead of the built-in one.
         #[arg(long)]
         file: Option<PathBuf>,
@@ -629,16 +640,26 @@ async fn main() -> ExitCode {
                     model,
                     baseline_all,
                     pipeline_only,
+                    deadline,
                     file,
                     verbose,
                 },
         } => {
+            let deadline = match deadline {
+                Some(s) if s.is_finite() && s > 0.0 => Some(std::time::Duration::from_secs_f64(s)),
+                Some(_) => {
+                    eprintln!("error: --deadline must be a positive number of seconds");
+                    return ExitCode::from(2);
+                }
+                None => None,
+            };
             eval::temporal(eval::Options {
                 file: file.as_deref(),
                 rules_only,
                 model: model.as_deref(),
                 baseline_all,
                 pipeline_only,
+                deadline,
                 verbose,
             })
             .await
@@ -794,6 +815,7 @@ async fn main() -> ExitCode {
         Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
+        Command::Goals { command } => goals::run(&cli.daemon, command).await,
         Command::Brief { now, date, json } => brief::run(&cli.daemon, now, date, json).await,
         Command::Telegram { command } => telegram::run(&cli.daemon, command).await,
         Command::Calendar { command } => calendar::run(&cli.daemon, command).await,

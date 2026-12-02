@@ -33,6 +33,13 @@ pub enum Reply {
     StallAfter(Vec<String>),
     /// Accept the request and never answer.
     Hang,
+    /// Send `head`, then `repeat` again and again every `gap`, never ending the stream (a slow
+    /// or looping model).
+    Trickle {
+        head: Vec<String>,
+        repeat: String,
+        gap: Duration,
+    },
 }
 
 impl Reply {
@@ -228,6 +235,16 @@ async fn handle(
                 b = b.header(k, v);
             }
             b.body(Body::from(body)).expect("response")
+        }
+        Some(Reply::Trickle { head, repeat, gap }) => {
+            let tail = futures::stream::repeat(repeat).then(move |c| async move {
+                tokio::time::sleep(gap).await;
+                c
+            });
+            let stream = futures::stream::iter(head)
+                .chain(tail)
+                .map(|c| Ok::<_, Infallible>(Bytes::from(c)));
+            sse(Body::from_stream(stream))
         }
         Some(Reply::Hang) => {
             futures::future::pending::<()>().await;

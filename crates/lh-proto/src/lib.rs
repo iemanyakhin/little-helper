@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub mod brief;
 pub mod calendar;
 pub mod composer;
+pub mod goals;
 pub mod inbox;
 pub mod insights;
 pub mod lists;

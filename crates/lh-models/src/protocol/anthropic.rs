@@ -84,6 +84,12 @@ impl Protocol for Messages {
         if let Some(t) = req.temperature {
             b.insert("temperature".into(), json!(t));
         }
+        if let Some(t) = req.top_p {
+            b.insert("top_p".into(), json!(t));
+        }
+        if !req.stop.is_empty() {
+            b.insert("stop_sequences".into(), json!(req.stop));
+        }
         if let Some(schema) = &req.response_schema {
             b.insert(
                 "tools".into(),

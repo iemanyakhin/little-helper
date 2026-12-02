@@ -44,6 +44,9 @@ pub struct BriefData {
     pub stalled_projects: Vec<Project>,
     /// Items waiting in the Inbox.
     pub inbox: u32,
+    /// Active goals behind schedule, stalled or due for a reflection (part `goals` on).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goals: Vec<crate::goals::BriefGoal>,
 }
 
 /// Delivery of a brief to one channel.

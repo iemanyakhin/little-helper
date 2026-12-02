@@ -1,0 +1,18 @@
+## Context
+
+ADR 0003 measured the temporal fallback on local models (Ollama 0.40.19, MacBook Pro M4 16 GB). `qwen3.5:4b` (MLX runner) hung on one request in 12 in each run: once for 852 s, once stalled after 45 characters, once streaming `000…` until a proxy cut it at 180 s. The client had a connect timeout and an idle timeout only; the looping stream kept the idle timer happy. The fallback itself wrapped the stream in a 60 s `tokio::time::timeout` in `lhd`, but `lh eval temporal` and other callers had nothing.
+
+## Decisions
+
+- **Options live on `ChatRequest`, defaults in `providers.yaml`.** The caller knows what a call needs (a date extraction: short, deterministic, quick); configuration is the default for calls that do not care, e.g. chat with a local model. Precedence: request, then `generation[<model>]`, then `generation["*"]`, field by field; this mirrors `reasoning` (add-model-reasoning-control). The existing `max_tokens` name is kept on `ChatRequest` (adapters already map it to `max_output_tokens` on Responses) to avoid churn for callers.
+- **The deadline covers the whole call.** One `tokio::time::timeout` around all attempts (retries and backoff included) in the client task; when it fires the task sends one `timeout` error, marked not retryable. A background job thus has one bound regardless of retry policy. The idle timeout stays per chunk and can now be set per request or per model.
+- **`ollama` preset defaults are loose.** `max_tokens` 4096, deadline 300 s, idle 30 s: enough for a long chat answer at ~10 tok/s, but a stuck runner no longer holds a job for 15 minutes. No temperature in the preset: chat keeps the model's sampling (Qwen recommends non-zero temperature for chat; greedy decoding loops more easily). Callers that need short answers set tighter values.
+- **Degenerate guard on text only.** Every text delta goes through a 208-character ring buffer; when the last 200 characters have a period of 1–8 characters, the client passes the delta on, sends `degenerate_output` and stops reading. The threshold catches `0000…`, `\n\n\n…` and `ab ab ab…` within a few hundred tokens and leaves normal prose, tables and code alone (a 200-character run of one short unit is rare in real answers). Tool-call arguments are not checked (they arrive whole); `max_tokens` bounds them.
+- **Rejected fields are generalized.** The reasoning fallback (4f959da) becomes a list of fixes per `(provider, model)`: drop `top_p`, `temperature`, `stop`/`stop_sequences` or the reasoning field, or rename chat-completions `max_tokens` → `max_completion_tokens` (OpenAI reasoning models). An `invalid_request` error is matched against the fields actually in the body, most specific first (the field named in the message), so "Unsupported parameter: 'temperature'" no longer drops the reasoning field. Each fix is tried once per call and remembered in memory once a request gets past validation. Fields set through `extra` are never touched.
+- **Fallback bounds: temperature 0, 300 tokens, 30 s.** A strict-schema answer is 180–240 tokens (ADR 0003); 300 leaves room without allowing a runaway. 30 s is above the p95 of `qwen3:8b` (35–42 s was the max with unbounded output) once output is capped; a timeout counts as a miss and the time tool falls back to asking the user.
+
+## Risks
+
+- A model that legitimately needs more than 300 tokens for the schema is cut (`stop: max_tokens`), and its answer fails JSON validation. `lh eval temporal` reports such cuts so the limit can be tuned.
+- The 300 s `ollama` deadline also bounds interactive chat with a local model; a user with a slow machine can raise it in `providers.yaml`.
+- Remembered fixes are per daemon life, not persisted (same as the reasoning fallback).
