@@ -51,3 +51,4 @@
 ## 8. Live-check fixes (2026-12-02)
 
 - [x] 8.1 `remember_rule` on an ambiguity without a rule (a bare hour «в 7») accepts the item with the chosen candidate and returns `warnings: ["no rule was saved: …"]` in `ClarifyOutcome` instead of 400; `lh inbox accept` (and the interactive `lh inbox clarify`) print it to stderr; scenarios "Remember on an ambiguity without a rule" (`crates/lhd/tests/clarify.rs`, `crates/lh-cli/tests/clarify.rs`). A failure to store the rule in memory is a warning too.
+- [x] 8.2 With the productivity module off the system prompt names it and how to enable it (Settings → Modules or «включи модуль продуктивности», applied with `settings_change`), so «разбери входящие» gets a suggestion instead of a file search; no tools added. Requirement "Off modules named in the prompt" in `add-module-registry-and-settings` (module-registry delta); test `off_module_named_in_the_prompt` (`crates/lhd/tests/settings.rs`)

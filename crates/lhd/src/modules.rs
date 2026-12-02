@@ -38,6 +38,8 @@ pub struct ModuleDecl {
     pub title: &'static str,
     /// What turns on with the module (shown before enabling it).
     pub description: &'static str,
+    /// What the user can say to turn it on, quoted in the system prompt while it is off.
+    pub enable_phrase: &'static str,
     pub parts: Vec<PartDecl>,
     pub screens: Vec<ItemDecl>,
     pub jobs: Vec<ItemDecl>,
@@ -111,6 +113,23 @@ impl ModuleRegistry {
             on.insert(m.id.to_string(), parts);
         }
         Active { on: Some(on) }
+    }
+
+    /// One system-prompt line per module that is off, so the assistant knows the module exists
+    /// and suggests enabling it instead of improvising (no tools are added). Empty when every
+    /// module is on.
+    pub fn off_hints(&self, active: &Active) -> String {
+        self.modules
+            .iter()
+            .filter(|m| !active.allows(m.id, None))
+            .map(|m| {
+                format!(
+                    "Module «{}» is off: {} are unavailable. If the user asks for any of it, do not improvise with other tools; say the module is off and suggest enabling it (Settings → Modules, or the phrase «{}», which you can apply with settings_change `modules.{}.enabled` = true after the user confirms).",
+                    m.title, m.description, m.enable_phrase, m.id
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// `GET /v1/modules`: every module with the state of its parts, screens, tools and jobs.
@@ -230,6 +249,7 @@ fn productivity() -> ModuleDecl {
         id: "productivity",
         title: "Productivity and goals",
         description: "inbox capture, clarifying, next actions, projects, goals, the morning brief and reviews",
+        enable_phrase: "включи модуль продуктивности",
         parts: vec![
             PartDecl {
                 id: "goals",

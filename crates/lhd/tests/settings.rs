@@ -188,6 +188,35 @@ async fn enable_a_module_over_the_api() {
     );
 }
 
+/// Optional keys without a default (`brief_time`, `brief_model`, `clarify_model`) are part of the
+/// schema: they can be set and reset over the API (live check 2026-12-02 found them rejected).
+#[tokio::test]
+async fn optional_module_keys_settable() {
+    let h = common::start().await;
+    let r = patch(
+        &h,
+        json!({"modules": {"productivity": {"brief_time": "08:30", "brief_model": "ollama/x", "clarify_model": "ollama/x"}}}),
+    )
+    .await;
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let v = view(&h).await;
+    assert_eq!(
+        v.values["modules"]["productivity"]["brief_time"],
+        json!("08:30")
+    );
+    let r = patch(
+        &h,
+        json!({"modules": {"productivity": {"brief_time": null}}}),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    let v = view(&h).await;
+    assert_eq!(
+        v.values["modules"]["productivity"]["brief_time"],
+        Value::Null
+    );
+}
+
 /// settings "Unknown key rejected".
 #[tokio::test]
 async fn unknown_key_rejected() {
@@ -375,6 +404,42 @@ async fn tools_hidden_when_off_then_enabled_on_the_fly() {
     let n = names(&c);
     assert!(n.contains(&"task_probe".to_string()), "{n:?}");
     assert!(n.contains(&"goal_add".to_string()), "{n:?}");
+    c.answer(&["ok"]);
+    h.wait_until(&t.id, is_end).await;
+}
+
+/// module-registry "Off module named in the prompt": while the module is off the system prompt
+/// says so and how to enable it, without adding tools; once it is on the line is gone.
+#[tokio::test]
+async fn off_module_named_in_the_prompt() {
+    let (h, _) = start_with_module_tools().await;
+    let t = h.create().await;
+    h.say(&t.id, "разбери входящие", Some(M)).await;
+    let c = h.calls.next().await;
+    let system = c.req.system.clone().unwrap_or_default();
+    assert!(
+        system.contains("Module «Productivity and goals» is off"),
+        "{system}"
+    );
+    assert!(
+        system.contains("«включи модуль продуктивности»"),
+        "{system}"
+    );
+    assert!(system.contains("Settings → Modules"), "{system}");
+    assert!(!names(&c).contains(&"task_probe".to_string()));
+    c.answer(&["ok"]);
+    h.wait_until(&t.id, is_end).await;
+    assert_eq!(
+        patch(&h, json!({"modules": {"productivity": {"enabled": true}}}))
+            .await
+            .status(),
+        200
+    );
+    h.say(&t.id, "разбери входящие", Some(M)).await;
+    let c = h.calls.next().await;
+    let system = c.req.system.clone().unwrap_or_default();
+    assert!(!system.contains("is off"), "{system}");
+    assert!(!system.contains("включи модуль"), "{system}");
     c.answer(&["ok"]);
     h.wait_until(&t.id, is_end).await;
 }
