@@ -92,14 +92,14 @@ for (const theme of ['light', 'dark'] as const) {
         created_at: '',
       }),
     )
-    await expect(page.getByText(/Позвонить Олегу \(было на/)).toBeVisible()
+    await expect(page.getByText(/Позвонить Олегу \(было на/).first()).toBeVisible()
     await page.getByRole('button', { name: 'Напомнить: Купить подарок' }).click()
     await page.getByRole('textbox', { name: 'Когда' }).fill('завтра в 10')
     await page.waitForTimeout(300) // the popover's fade-in: axe measures contrast after it
     await page.screenshot({ path: `test-results/remind-${theme}.png` })
     expect(await axe(page)).toEqual([])
     await page.getByRole('button', { name: 'Поставить' }).click()
-    await expect(page.getByText('Напомню завтра, 10:00')).toBeVisible()
+    await expect(page.getByText('Напомню завтра, 10:00', { exact: true })).toBeVisible()
     await section.getByRole('button', { name: 'Отменить напоминание «Позвонить маме»' }).click()
     await expect(section.getByTestId('reminder')).toHaveCount(1)
     await page.screenshot({ path: `test-results/today-reminders-${theme}.png`, fullPage: true })
@@ -117,7 +117,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: `test-results/goal-chart-${theme}.png`, fullPage: true })
     expect(await axe(page)).toEqual([])
     await box.getByRole('button', { name: 'Сохранить' }).click()
-    await expect(page.getByText('Напоминания по цели сохранены')).toBeVisible()
+    await expect(page.getByText('Напоминания по цели сохранены', { exact: true })).toBeVisible()
     expect(problems).toEqual([])
     await context.close()
   })

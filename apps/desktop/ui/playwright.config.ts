@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: 'e2e',
   reporter: 'list',
-  use: { baseURL: 'http://localhost:5302' },
+  use: { baseURL: 'http://localhost:5302', reducedMotion: 'reduce' },
   projects: [{ name: 'webkit', use: { ...devices['Desktop Safari'], viewport: { width: 1100, height: 800 } } }],
   webServer: {
     command: 'npm run build && npx vite preview --port 5302 --strictPort',
