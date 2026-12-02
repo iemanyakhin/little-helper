@@ -1,5 +1,6 @@
-//! A mock Telegram Bot API (`getMe`, `getUpdates` with long polling, `sendMessage`) on a free
-//! loopback port, shared by the lhd and lh-cli Telegram tests.
+//! A mock Telegram Bot API (`getMe`, `getUpdates` with long polling, `sendMessage`,
+//! `editMessageText`, `answerCallbackQuery`, `sendChatAction`) on a free loopback port, shared
+//! by the lhd and lh-cli Telegram tests.
 #![allow(dead_code)]
 
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
@@ -109,6 +110,25 @@ async fn handle(
             let id = s.next_message.fetch_add(1, Ordering::SeqCst);
             Json(json!({"ok": true, "result": {"message_id": id, "chat": {"id": body["chat_id"]}, "text": text}})).into_response()
         }
+        "editMessageText" => {
+            if body["parse_mode"] == "MarkdownV2"
+                && s
+                    .reject_markup
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+            {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "Bad Request: can't parse entities: character '.' is reserved",
+                );
+            }
+            let text = body["text"].as_str().unwrap_or("");
+            if text.is_empty() || text.encode_utf16().count() > 4096 {
+                return err(StatusCode::BAD_REQUEST, "Bad Request: message text is empty or too long");
+            }
+            Json(json!({"ok": true, "result": {"message_id": body["message_id"], "text": text}})).into_response()
+        }
+        "answerCallbackQuery" | "sendChatAction" => Json(json!({"ok": true, "result": true})).into_response(),
         _ => err(StatusCode::NOT_FOUND, "Not Found"),
     }
 }
@@ -163,6 +183,35 @@ impl Mock {
             }
         }));
         id
+    }
+
+    /// Queue a press on an inline keyboard button of `message_id` in `chat`, by user `from`.
+    pub fn push_callback(&self, chat: i64, from: i64, message_id: i64, data: &str) -> i64 {
+        let id = self.state.next_update.fetch_add(1, Ordering::SeqCst);
+        self.push(json!({
+            "update_id": id,
+            "callback_query": {
+                "id": format!("cb{id}"),
+                "from": {"id": from, "is_bot": false, "first_name": "Someone"},
+                "chat_instance": "x",
+                "message": {
+                    "message_id": message_id,
+                    "date": 0,
+                    "chat": {"id": chat, "type": "private"},
+                    "text": "approval",
+                },
+                "data": data,
+            }
+        }));
+        id
+    }
+
+    /// `editMessageText` bodies for `chat`.
+    pub fn edits_of(&self, chat: i64) -> Vec<Req> {
+        self.calls("editMessageText")
+            .into_iter()
+            .filter(|r| r.body["chat_id"] == chat)
+            .collect()
     }
 
     pub fn push(&self, update: Value) {

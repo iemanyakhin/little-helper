@@ -74,13 +74,49 @@ impl Db {
         })
     }
 
-    /// Remove the owner; whether one was set.
+    /// Remove the owner; whether one was set. The chat mode and the chat thread go with it
+    /// (a new owner starts with captures).
     pub fn delete_telegram_owner(&self) -> Result<bool> {
-        let n = self.w().execute(
+        let mut c = self.w();
+        let tx = c.transaction()?;
+        let n = tx.execute(
             "DELETE FROM telegram_state WHERE key IN ('owner_chat_id', 'owner_name', 'paired_at')",
             [],
         )?;
+        tx.execute(
+            "DELETE FROM telegram_state WHERE key IN ('chat_mode', 'chat_thread')",
+            [],
+        )?;
+        tx.commit()?;
         Ok(n > 0)
+    }
+
+    /// Chat mode (spec: telegram-chat): the owner's plain messages go to the assistant.
+    pub fn telegram_chat_mode(&self) -> Result<bool> {
+        Ok(self.tg_get("chat_mode")?.as_deref() == Some("on"))
+    }
+
+    pub fn set_telegram_chat_mode(&self, on: bool) -> Result<()> {
+        let now = self.now();
+        Self::tg_put(&self.w(), "chat_mode", if on { "on" } else { "off" }, &now)
+    }
+
+    /// The chat thread: `(local date, thread id)` of the day it was made for.
+    pub fn telegram_chat_thread(&self) -> Result<Option<(String, String)>> {
+        Ok(self.tg_get("chat_thread")?.and_then(|v| {
+            v.split_once(' ')
+                .map(|(d, id)| (d.to_string(), id.to_string()))
+        }))
+    }
+
+    pub fn set_telegram_chat_thread(&self, date: &str, thread_id: &str) -> Result<()> {
+        let now = self.now();
+        Self::tg_put(
+            &self.w(),
+            "chat_thread",
+            &format!("{date} {thread_id}"),
+            &now,
+        )
     }
 }
 
@@ -104,5 +140,24 @@ mod tests {
         assert!(db.telegram_owner().unwrap().is_none());
         assert!(!db.delete_telegram_owner().unwrap());
         assert_eq!(db.telegram_offset().unwrap(), 43);
+    }
+
+    #[test]
+    fn chat_mode_and_thread_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("lh.db"), crate::store::system_clock()).unwrap();
+        assert!(!db.telegram_chat_mode().unwrap());
+        db.set_telegram_chat_mode(true).unwrap();
+        assert!(db.telegram_chat_mode().unwrap());
+        assert_eq!(db.telegram_chat_thread().unwrap(), None);
+        db.set_telegram_chat_thread("2026-12-02", "t1").unwrap();
+        assert_eq!(
+            db.telegram_chat_thread().unwrap(),
+            Some(("2026-12-02".into(), "t1".into()))
+        );
+        db.set_telegram_owner(1001, "Игорь").unwrap();
+        db.delete_telegram_owner().unwrap();
+        assert!(!db.telegram_chat_mode().unwrap(), "unpair resets the mode");
+        assert_eq!(db.telegram_chat_thread().unwrap(), None);
     }
 }

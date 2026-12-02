@@ -31,6 +31,10 @@ use crate::inbox::{Capture, Inbox};
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::store::telegram::OwnerRow;
+use crate::threads::Threads;
+
+mod chat;
+pub use chat::{answer_chunks, md_to_md2};
 
 /// Secret store account of the bot token.
 pub const ACCOUNT: &str = "telegram";
@@ -53,7 +57,7 @@ const TOKEN_RECHECK: Duration = Duration::from_secs(60);
 /// Timeout of `getMe` and `sendMessage`.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// Characters MarkdownV2 requires to be escaped.
-const MD2_SPECIAL: &str = "_*[]()~`>#+-=|{}.!\\";
+pub(crate) const MD2_SPECIAL: &str = "_*[]()~`>#+-=|{}.!\\";
 /// Unambiguous letters and digits of pairing codes.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
@@ -131,8 +135,12 @@ impl ApiError {
         matches!(self.code, Some(401 | 404))
     }
 
-    fn bad_markup(&self) -> bool {
+    pub(crate) fn bad_markup(&self) -> bool {
         self.code == Some(400) && self.message.contains("can't parse entities")
+    }
+
+    fn not_modified(&self) -> bool {
+        self.code == Some(400) && self.message.contains("message is not modified")
     }
 }
 
@@ -168,6 +176,22 @@ struct EnvelopeParams {
 pub struct Update {
     pub update_id: i64,
     pub message: Option<Message>,
+    /// A press on an inline keyboard button (tool approvals; spec: telegram-chat).
+    pub callback_query: Option<CallbackQuery>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CallbackQuery {
+    pub id: String,
+    pub from: User,
+    /// The message with the keyboard (absent when it is too old).
+    pub message: Option<Message>,
+    pub data: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Sent {
+    message_id: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -265,7 +289,7 @@ impl BotApi {
         let body = json!({
             "offset": offset,
             "timeout": timeout_s,
-            "allowed_updates": ["message"],
+            "allowed_updates": ["message", "callback_query"],
         });
         self.call(
             token,
@@ -284,6 +308,21 @@ impl BotApi {
         markdown: bool,
         reply_to: Option<i64>,
     ) -> Result<(), ApiError> {
+        self.send(token, chat_id, text, markdown, reply_to, None)
+            .await
+            .map(|_| ())
+    }
+
+    /// `sendMessage` with an optional inline keyboard; the new message's id.
+    pub async fn send(
+        &self,
+        token: &str,
+        chat_id: i64,
+        text: &str,
+        markdown: bool,
+        reply_to: Option<i64>,
+        keyboard: Option<&Value>,
+    ) -> Result<i64, ApiError> {
         let mut body = json!({"chat_id": chat_id, "text": text});
         if markdown {
             body["parse_mode"] = json!("MarkdownV2");
@@ -292,7 +331,53 @@ impl BotApi {
             body["reply_parameters"] =
                 json!({"message_id": id, "allow_sending_without_reply": true});
         }
-        self.call::<Value>(token, "sendMessage", &body, CALL_TIMEOUT)
+        if let Some(k) = keyboard {
+            body["reply_markup"] = k.clone();
+        }
+        self.call::<Sent>(token, "sendMessage", &body, CALL_TIMEOUT)
+            .await
+            .map(|m| m.message_id)
+    }
+
+    /// `editMessageText`; without `keyboard` an inline keyboard is removed. "Not modified" is
+    /// not an error.
+    pub async fn edit(
+        &self,
+        token: &str,
+        chat_id: i64,
+        message_id: i64,
+        text: &str,
+        markdown: bool,
+        keyboard: Option<&Value>,
+    ) -> Result<(), ApiError> {
+        let mut body = json!({"chat_id": chat_id, "message_id": message_id, "text": text});
+        if markdown {
+            body["parse_mode"] = json!("MarkdownV2");
+        }
+        if let Some(k) = keyboard {
+            body["reply_markup"] = k.clone();
+        }
+        match self
+            .call::<Value>(token, "editMessageText", &body, CALL_TIMEOUT)
+            .await
+        {
+            Err(e) if e.not_modified() => Ok(()),
+            r => r.map(|_| ()),
+        }
+    }
+
+    /// `answerCallbackQuery` (stops the button's spinner; `text` is a short toast).
+    pub async fn answer_callback(&self, token: &str, id: &str, text: &str) -> Result<(), ApiError> {
+        let body = json!({"callback_query_id": id, "text": text});
+        self.call::<Value>(token, "answerCallbackQuery", &body, CALL_TIMEOUT)
+            .await
+            .map(|_| ())
+    }
+
+    /// `sendChatAction` `typing`.
+    pub async fn typing(&self, token: &str, chat_id: i64) -> Result<(), ApiError> {
+        let body = json!({"chat_id": chat_id, "action": "typing"});
+        self.call::<Value>(token, "sendChatAction", &body, CALL_TIMEOUT)
             .await
             .map(|_| ())
     }
@@ -312,12 +397,12 @@ pub fn escape_md2(s: &str) -> String {
     out
 }
 
-fn utf16_len(s: &str) -> usize {
+pub(crate) fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
 /// Cut a raw line into pieces whose escaped form has at most `limit` UTF-16 units.
-fn cut_line(line: &str, limit: usize) -> Vec<String> {
+pub(crate) fn cut_line(line: &str, limit: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut n = 0;
@@ -522,6 +607,11 @@ pub struct Telegram {
     inbox: Arc<Inbox>,
     /// Weak: briefs hold the bot through [`TelegramChannel`].
     briefs: OnceLock<Weak<Briefs>>,
+    /// The agent loop for chat messages (spec: telegram-chat; set once by the daemon). Weak:
+    /// threads hold the bot through tools (reminders → [`TelegramChannel`]).
+    threads: OnceLock<Weak<Threads>>,
+    /// Approvals shown as inline keyboards.
+    chat: chat::ChatState,
     /// The token read last and when (a missing one is asked for again after a minute).
     token: Mutex<Option<(Option<String>, Instant)>>,
     pairing: Mutex<Option<Pairing>>,
@@ -539,6 +629,8 @@ impl Telegram {
             settings,
             inbox,
             briefs: OnceLock::new(),
+            threads: OnceLock::new(),
+            chat: chat::ChatState::default(),
             token: Mutex::new(None),
             pairing: Mutex::new(None),
             polling: AtomicBool::new(false),
@@ -550,6 +642,15 @@ impl Telegram {
     /// Briefs are built after the bot (they send through it).
     pub fn set_briefs(&self, b: &Arc<Briefs>) {
         let _ = self.briefs.set(Arc::downgrade(b));
+    }
+
+    /// The agent loop for chat from Telegram (set once; later calls are ignored).
+    pub fn set_threads(&self, t: &Arc<Threads>) {
+        let _ = self.threads.set(Arc::downgrade(t));
+    }
+
+    fn threads(&self) -> Option<Arc<Threads>> {
+        self.threads.get().and_then(Weak::upgrade)
     }
 
     fn enabled(&self) -> bool {
@@ -711,6 +812,9 @@ impl Telegram {
     }
 
     async fn handle(self: &Arc<Self>, token: &str, u: Update) {
+        if let Some(q) = u.callback_query {
+            return self.callback(token, u.update_id, q).await;
+        }
         let Some(m) = u.message else {
             return;
         };
@@ -796,7 +900,7 @@ impl Telegram {
                 )
                 .await;
         }
-        if let Some((cmd, _)) = command(&text) {
+        if let Some((cmd, args)) = command(&text) {
             match cmd.as_str() {
                 "inbox" => {
                     let r = match self.inbox.list(Some("inbox")).await {
@@ -819,24 +923,50 @@ impl Telegram {
                         }
                     });
                 }
+                "chat" => self.chat_mode_command(token, chat, &args).await,
+                "stop" => self.stop_command(token, chat).await,
+                "capture" if !args.trim().is_empty() => {
+                    self.capture(token, chat, m.message_id, args).await;
+                }
+                "capture" => {
+                    self.reply(token, chat, t(self.lang(), "telegram.capture_usage"), None)
+                        .await;
+                }
                 _ => self.reply(token, chat, help(self.lang()), None).await,
             }
             return;
         }
+        // «?» asks the assistant once; in chat mode every message does (spec: telegram-chat)
+        if let Some(q) = chat::question(&text) {
+            if q.is_empty() {
+                return self
+                    .reply(token, chat, t(self.lang(), "telegram.ask_empty"), None)
+                    .await;
+            }
+            return self.start_chat(token, chat, m.message_id, q.to_string());
+        }
+        if self.chat_mode().await {
+            return self.start_chat(token, chat, m.message_id, text);
+        }
+        self.capture(token, chat, m.message_id, text).await;
+    }
+
+    /// Store a text in the Inbox and answer with what was stored.
+    async fn capture(&self, token: &str, chat: i64, message_id: i64, text: String) {
         let too_long = text.trim().chars().count() > crate::inbox::MAX_TEXT_CHARS;
         let r = self
             .inbox
             .capture(Capture {
                 text,
                 channel: CHANNEL.into(),
-                reference: Some(m.message_id.to_string()),
+                reference: Some(message_id.to_string()),
                 attachments: vec![],
             })
             .await;
         let answer = match r {
             Ok(it) => capture_reply(&it, self.inbox.module_enabled(), self.lang()),
             Err(e) => {
-                tracing::warn!(message = m.message_id, "telegram: capture refused: {e}");
+                tracing::warn!(message = message_id, "telegram: capture refused: {e}");
                 if too_long {
                     tr!(
                         self.lang(),
@@ -848,7 +978,7 @@ impl Telegram {
                 }
             }
         };
-        self.reply(token, chat, &answer, Some(m.message_id)).await;
+        self.reply(token, chat, &answer, Some(message_id)).await;
     }
 
     /// The text for `/brief`: a brief built now (stored like any other), so it shows the

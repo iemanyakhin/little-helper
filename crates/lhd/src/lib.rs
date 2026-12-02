@@ -381,6 +381,7 @@ impl Daemon {
             }
         };
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
+        telegram.set_threads(&threads);
         threads.set_sources(composer::Sources {
             tasks: tasks.clone(),
             calendar: calendar.clone(),

@@ -175,8 +175,103 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     // ---- Telegram bot replies
     (
         "telegram.help",
-        "Я Little Helper. Отправьте мне мысль или дело — сохраню во «Входящие».\n\nКоманды:\n/inbox — что лежит во «Входящих»\n/brief — сводка на сегодня\n/help — эта подсказка",
-        "I'm Little Helper. Send me a thought or a to-do and I'll put it in the Inbox.\n\nCommands:\n/inbox — what is in the Inbox\n/brief — today's brief\n/help — this help",
+        "Я Little Helper. Отправьте мне мысль или дело — сохраню во «Входящие».\n\nСпросить ассистента: начните сообщение с «?», например «? что у меня завтра».\n\nКоманды:\n/inbox — что лежит во «Входящих»\n/brief — сводка на сегодня\n/chat on — все сообщения идут ассистенту (/chat off — снова во «Входящие»)\n/capture <текст> — во «Входящие» и в режиме чата\n/stop — остановить ответ\n/help — эта подсказка",
+        "I'm Little Helper. Send me a thought or a to-do and I'll put it in the Inbox.\n\nTo ask the assistant, start a message with «?», e.g. «? what do I have tomorrow».\n\nCommands:\n/inbox — what is in the Inbox\n/brief — today's brief\n/chat on — every message goes to the assistant (/chat off — back to the Inbox)\n/capture <text> — to the Inbox, also in chat mode\n/stop — stop the answer\n/help — this help",
+    ),
+    // ---- Telegram chat with the assistant (add-telegram-chat)
+    (
+        "telegram.chat_on",
+        "Режим чата включён: сообщения идут ассистенту. Во «Входящие» — /capture <текст>. Выключить: /chat off",
+        "Chat mode is on: messages go to the assistant. To the Inbox: /capture <text>. Turn it off: /chat off",
+    ),
+    (
+        "telegram.chat_off",
+        "Режим чата выключен: сообщения снова идут во «Входящие». Спросить ассистента — «?» в начале сообщения.",
+        "Chat mode is off: messages go to the Inbox again. To ask the assistant, start a message with «?».",
+    ),
+    (
+        "telegram.chat_usage",
+        "/chat on — сообщения идут ассистенту, /chat off — во «Входящие».",
+        "/chat on — messages go to the assistant, /chat off — to the Inbox.",
+    ),
+    (
+        "telegram.capture_usage",
+        "Напишите текст после команды: /capture купить хлеб",
+        "Put the text after the command: /capture buy bread",
+    ),
+    (
+        "telegram.ask_empty",
+        "Напишите вопрос после «?», например «? что у меня завтра».",
+        "Put the question after «?», e.g. «? what do I have tomorrow».",
+    ),
+    (
+        "telegram.chat_thread_title",
+        "Чат в Телеграме, {date}",
+        "Telegram, {date}",
+    ),
+    (
+        "telegram.chat_no_model",
+        "Ассистенту не задана модель: выберите её в приложении или lh models default <провайдер/модель>.",
+        "The assistant has no model: pick one in the app or run lh models default <provider/model>.",
+    ),
+    (
+        "telegram.chat_unavailable",
+        "Модель сейчас недоступна ({class}), ответа нет. Попробуйте позже.",
+        "The model is unavailable right now ({class}); no answer. Try again later.",
+    ),
+    (
+        "telegram.chat_limit",
+        "Ответ прерван: сработал лимит хода (agent.* в settings.yaml).",
+        "The answer was cut off by a turn limit (agent.* in settings.yaml).",
+    ),
+    (
+        "telegram.chat_stopped",
+        "Ответ остановлен.",
+        "The answer was stopped.",
+    ),
+    (
+        "telegram.chat_error",
+        "Не получилось ответить из-за ошибки Little Helper; подробности в журнале lhd.",
+        "Could not answer because of a Little Helper error; see the lhd log.",
+    ),
+    (
+        "telegram.chat_empty",
+        "Ассистент ничего не ответил.",
+        "The assistant gave no answer.",
+    ),
+    (
+        "telegram.stop_done",
+        "Останавливаю ответ.",
+        "Stopping the answer.",
+    ),
+    (
+        "telegram.stop_none",
+        "Сейчас ничего не пишется.",
+        "Nothing is being written now.",
+    ),
+    (
+        "telegram.approval",
+        "Разрешить «{tool}»?\n{details}",
+        "Allow «{tool}»?\n{details}",
+    ),
+    ("telegram.approve_allow", "Разрешить", "Allow"),
+    ("telegram.approve_deny", "Отклонить", "Deny"),
+    (
+        "telegram.approve_thread",
+        "Разрешить в этой ветке",
+        "Allow in this thread",
+    ),
+    ("telegram.approved_allow", "✓ Разрешено", "✓ Allowed"),
+    ("telegram.approved_deny", "✗ Отклонено", "✗ Denied"),
+    (
+        "telegram.approved_thread",
+        "✓ Разрешено в этой ветке",
+        "✓ Allowed in this thread",
+    ),
+    (
+        "telegram.approval_gone",
+        "Запрос уже неактуален",
+        "This request is no longer pending",
     ),
     (
         "telegram.paired",
