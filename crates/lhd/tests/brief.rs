@@ -66,6 +66,7 @@ struct Env {
     token: String,
     http: reqwest::Client,
     calls: Calls,
+    dav: Arc<FakeSource>,
 }
 
 fn timed(title: &str, start: &str, end: &str) -> Event {
@@ -126,7 +127,8 @@ async fn open_with(
     let backends = lhd::calendar::Backends {
         event_store: ek,
         secrets: Arc::new(MemoryStore::new()),
-        caldav: Arc::new(FakeCalDav::new(dav, "app-password")),
+        caldav: Arc::new(FakeCalDav::new(dav.clone(), "app-password")),
+        timing: lhd::calendar::Timing::default(),
     };
     let (model, calls) = common::fake_model();
     let c = clock.clone();
@@ -148,6 +150,7 @@ async fn open_with(
         url,
         http: reqwest::Client::new(),
         calls,
+        dav,
     }
 }
 
@@ -537,6 +540,46 @@ async fn scheduled_brief_runs_at_the_brief_time() {
     let job = &e.jobs().await.jobs[0];
     assert_eq!(job.next_run.as_deref(), Some("2026-12-02T09:00:00+03:00"));
     assert_eq!(job.last_status.as_deref(), Some("ran"));
+}
+
+/// daily-brief "Scheduled brief bypasses the cache".
+#[tokio::test]
+async fn scheduled_brief_bypasses_the_cache() {
+    let e = start(&yaml(false, true, ""), tuesday_8()).await;
+    e.connect_calendar().await;
+    // a read a minute ago filled the cache
+    let manual = e
+        .daemon
+        .briefs()
+        .build(None, "manual", false)
+        .await
+        .unwrap();
+    assert!(!manual.text.contains("Созвон"), "{}", manual.text);
+    e.dav.events.lock().unwrap().push(timed(
+        "Созвон",
+        "2026-12-01T11:00:00Z",
+        "2026-12-01T11:30:00Z",
+    ));
+    e.set_clock(tuesday_8() + 60_000_000);
+    let again = e
+        .daemon
+        .briefs()
+        .build(None, "manual", false)
+        .await
+        .unwrap();
+    assert!(
+        !again.text.contains("Созвон"),
+        "the manual brief uses the cache"
+    );
+    let queries = e.dav.queries();
+    let b = e
+        .daemon
+        .briefs()
+        .build(None, "scheduled", false)
+        .await
+        .unwrap();
+    assert!(b.text.contains("Созвон"), "{}", b.text);
+    assert_eq!(e.dav.queries(), queries + 1);
 }
 
 /// daily-brief "Missed run after sleep".

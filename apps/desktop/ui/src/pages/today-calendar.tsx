@@ -1,9 +1,62 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Extended } from '@/app/mode'
 import { Section } from '@/components/lh/page'
 import { Badge } from '@/components/ui/badge'
-import type { Brief, CalendarEvent, TodayCalendar } from '@/lib/api'
+import { invoke, type Brief, type CalendarEvent, type TodayCalendar } from '@/lib/api'
+import { commandError } from '@/lib/chat/format'
+import { listen } from '@/lib/tauri'
 import { t } from '@/strings'
+
+/** App event: the daemon announced `calendar_changed` (payload: the changed days). */
+export const CALENDAR_CHANGED_EVENT = 'calendar-changed'
+/** A window focus reloads the calendar when the last load is older than this. */
+export const FOCUS_RELOAD_MS = 60_000
+
+export type CalendarResult = { ok: TodayCalendar } | { error: string }
+
+/** One read of today's calendar; a failure is a result too (shown as unreadable). */
+const fetchCalendar = (cmd: 'calendar_today' | 'calendar_sync'): Promise<CalendarResult> =>
+  invoke(cmd).then(
+    (ok) => ({ ok }),
+    (e) => ({ error: commandError(e) }),
+  )
+
+/**
+ * Today's calendar kept current (desktop-shell "Live Today calendar"): loaded on mount, again on
+ * `calendar-changed`, on window focus after a minute, and by `refresh` (the daemon re-reads
+ * the sources first: `calendar_sync`).
+ */
+export function useTodayCalendar() {
+  const [result, setResult] = useState<CalendarResult | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const loadedAt = useRef(0)
+  const show = useCallback((r: CalendarResult) => {
+    loadedAt.current = Date.now()
+    setResult(r)
+  }, [])
+  const load = useCallback((cmd: 'calendar_today' | 'calendar_sync') => fetchCalendar(cmd).then(show), [show])
+  useEffect(() => {
+    fetchCalendar('calendar_today').then(show)
+    const off = listen(CALENDAR_CHANGED_EVENT, () => void load('calendar_today'))
+    const onFocus = () => {
+      if (Date.now() - loadedAt.current > FOCUS_RELOAD_MS) void load('calendar_today')
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      off()
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [load, show])
+  const refresh = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      await load('calendar_sync')
+    } finally {
+      setRefreshing(false)
+    }
+  }, [load])
+  return { result, refresh, refreshing }
+}
 
 /** What the calendar block shows: one of the honest states of desktop-shell "Today calendar". */
 export type CalendarView =
@@ -46,10 +99,41 @@ export function eventTime(e: CalendarEvent, day: string): string {
   return t.calAllDay
 }
 
-export function CalendarSection({ view, now = new Date() }: { view: CalendarView; now?: Date }) {
+export function CalendarSection({
+  view,
+  now = new Date(),
+  onRefresh,
+  refreshing = false,
+}: {
+  view: CalendarView
+  now?: Date
+  /** «Обновить»: shown when an account is connected. */
+  onRefresh?: () => void
+  refreshing?: boolean
+}) {
   const count = view.kind === 'events' && view.events.length ? t.calCount(view.events.length) : undefined
+  const button = onRefresh && view.kind !== 'not_connected' && (
+    <button
+      type="button"
+      className="link-btn"
+      onClick={onRefresh}
+      disabled={refreshing}
+      aria-label={t.calRefreshLabel}
+      data-testid="calendar-refresh"
+    >
+      {refreshing ? t.calRefreshing : t.calRefresh}
+    </button>
+  )
+  const aside =
+    count || button ? (
+      <>
+        {count}
+        {count && button && <span aria-hidden> · </span>}
+        {button}
+      </>
+    ) : undefined
   return (
-    <Section title={t.calTitle} aside={count} data-testid="today-calendar">
+    <Section title={t.calTitle} aside={aside} data-testid="today-calendar">
       {view.kind === 'not_connected' && (
         <p className="m-0 text-fg-2">
           {t.calNotConnected} <code className="font-mono text-small">lh calendar connect eventkit</code>

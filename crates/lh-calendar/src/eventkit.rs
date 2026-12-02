@@ -2,6 +2,7 @@
 //! access: without full access they fail with `PermissionDenied`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use jiff::Timestamp;
@@ -10,13 +11,27 @@ use lh_platform::calendar::{EkAvailability, EkEvent, EkStatus, EventStore, Event
 
 use crate::{CalendarInfo, CalendarSource, Event, Range, SourceError, Status, Transparency, When};
 
+/// Wait before the one retry of a read whose store saw no calendars (calendar-read, "EventKit
+/// store that sees no calendars").
+pub const BLIND_RETRY: Duration = Duration::from_secs(2);
+
 pub struct EventKitSource {
     store: Arc<dyn EventStore>,
+    blind_retry: Duration,
 }
 
 impl EventKitSource {
     pub fn new(store: Arc<dyn EventStore>) -> EventKitSource {
-        EventKitSource { store }
+        EventKitSource {
+            store,
+            blind_retry: BLIND_RETRY,
+        }
+    }
+
+    /// Another wait before the blind-store retry (tests).
+    pub fn with_blind_retry(mut self, wait: Duration) -> EventKitSource {
+        self.blind_retry = wait;
+        self
     }
 }
 
@@ -24,9 +39,9 @@ pub fn map_error(e: EventStoreError) -> SourceError {
     match e {
         EventStoreError::Unsupported => SourceError::Unsupported(e.to_string()),
         EventStoreError::PermissionDenied(_) => SourceError::PermissionDenied(e.to_string()),
-        EventStoreError::Timeout | EventStoreError::Other(_) => {
-            SourceError::Unavailable(e.to_string())
-        }
+        EventStoreError::Timeout
+        | EventStoreError::NoCalendarsVisible(_)
+        | EventStoreError::Other(_) => SourceError::Unavailable(e.to_string()),
     }
 }
 
@@ -125,10 +140,22 @@ impl CalendarSource for EventKitSource {
         Box::pin(async move {
             let start = range.start.as_millisecond() as f64 / 1000.0;
             let end = range.end.as_millisecond() as f64 / 1000.0;
-            let raw = tokio::task::spawn_blocking(move || store.events(start, end, &ids))
-                .await
-                .map_err(|e| SourceError::Unavailable(e.to_string()))?
-                .map_err(map_error)?;
+            let read = |store: Arc<dyn EventStore>, ids: Vec<String>| async move {
+                tokio::task::spawn_blocking(move || store.events(start, end, &ids))
+                    .await
+                    .map_err(|e| EventStoreError::Other(e.to_string()))?
+            };
+            // A store not yet connected to the calendar daemon sees no calendars: one retry
+            // a moment later (the real store makes a new EKEventStore for every read).
+            let raw = match read(store.clone(), ids.clone()).await {
+                Err(EventStoreError::NoCalendarsVisible(why)) => {
+                    tracing::info!("calendar: {why}; retrying in {:?}", self.blind_retry);
+                    tokio::time::sleep(self.blind_retry).await;
+                    read(store, ids).await
+                }
+                r => r,
+            }
+            .map_err(map_error)?;
             Ok(raw
                 .into_iter()
                 .map(|e| convert(e, zone))
@@ -166,6 +193,33 @@ mod tests {
             "2026-12-01T21:00:00Z".parse().unwrap(),
             "2026-12-02T21:00:00Z".parse().unwrap(),
         )
+    }
+
+    /// calendar-read "Blind store recovers on the retry" (source part).
+    #[tokio::test]
+    async fn blind_store_recovers_on_the_retry() {
+        let zone = TimeZone::get("Europe/Moscow").unwrap();
+        let store = Arc::new(
+            FakeEventStore::new(Access::FullAccess, Access::FullAccess)
+                .with_calendar("home", "Home")
+                .with_event(ev(
+                    "Стоматолог",
+                    "2026-12-02T07:00:00Z",
+                    "2026-12-02T08:00:00Z",
+                    false,
+                )),
+        );
+        let src = EventKitSource::new(store.clone()).with_blind_retry(Duration::from_millis(10));
+        let ids = vec!["home".to_string()];
+        store.set_blind_for(1);
+        let v = src.events(&ids, day(), &zone).await.unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(store.reads(), 2);
+        // blind twice: reported, never an empty day
+        store.set_blind_for(2);
+        let e = src.events(&ids, day(), &zone).await.unwrap_err();
+        assert!(matches!(e, SourceError::Unavailable(_)), "{e:?}");
+        assert_eq!(store.reads(), 4);
     }
 
     #[tokio::test]

@@ -1,10 +1,11 @@
 // Today's calendar and morning brief (redesign-desktop-shell "Today calendar", "Today brief"),
 // against the fake app bridge: honest states, one-line locations, the collapsed long brief.
-import { screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { FakeOptions } from '@/testing/fake-tauri'
 import type { CalendarEvent } from '@/lib/api'
-import { renderApp } from '@/test-utils'
+import { called, renderApp } from '@/test-utils'
 import { calendarView, eventTime, oneLine } from './today-calendar'
 
 const p2 = (k: number) => String(k).padStart(2, '0')
@@ -110,6 +111,48 @@ describe('today: calendar block', () => {
     renderApp({ ...BASE, calendar: { events: [] } }, { hash: '#/today' })
     const cal = await screen.findByTestId('today-calendar')
     expect(within(cal).getByText('Событий нет')).toBeInTheDocument()
+  })
+})
+
+describe('today: live calendar (desktop-shell "Live Today calendar")', () => {
+  it('calendar refreshes on event, focus and button', async () => {
+    const opts: FakeOptions = { ...BASE, calendar: { events: [{ title: 'Планёрка', start: at(9), end: at(10) }] } }
+    const { fake } = renderApp(opts, { hash: '#/today' })
+    const cal = await screen.findByTestId('today-calendar')
+    expect(await within(cal).findAllByTestId('calendar-event')).toHaveLength(1)
+    const loads = () => called(fake, 'calendar_today').length
+    expect(loads()).toBe(1)
+
+    // the daemon announces a change
+    opts.calendar!.events!.push({ title: 'Созвон', start: at(15), end: at(16) })
+    act(() => fake.emit('calendar-changed', [today]))
+    expect(await within(cal).findByText('Созвон')).toBeInTheDocument()
+    expect(loads()).toBe(2)
+
+    // focus within a minute: no reload
+    act(() => void fireEvent.focus(window))
+    expect(loads()).toBe(2)
+    // two minutes later: reload
+    opts.calendar!.events!.push({ title: 'Ужин', start: at(19), end: at(20) })
+    const later = Date.now() + 120_000
+    const now = vi.spyOn(Date, 'now').mockReturnValue(later)
+    act(() => void fireEvent.focus(window))
+    now.mockRestore()
+    expect(await within(cal).findByText('Ужин')).toBeInTheDocument()
+    expect(loads()).toBe(3)
+
+    // «Обновить» asks the daemon to re-read, then shows the result
+    opts.calendar!.events!.push({ title: 'Тренировка', start: at(21), end: at(22) })
+    await userEvent.click(within(cal).getByRole('button', { name: 'Обновить календарь' }))
+    expect(await within(cal).findByText('Тренировка')).toBeInTheDocument()
+    expect(called(fake, 'calendar_sync')).toHaveLength(1)
+    expect(within(cal).getByRole('button', { name: 'Обновить календарь' })).toBeEnabled()
+  })
+
+  it('no «Обновить» while no calendar is connected', async () => {
+    renderApp(BASE, { hash: '#/today' })
+    const cal = await screen.findByTestId('today-calendar')
+    expect(within(cal).queryByRole('button', { name: 'Обновить календарь' })).toBeNull()
   })
 })
 

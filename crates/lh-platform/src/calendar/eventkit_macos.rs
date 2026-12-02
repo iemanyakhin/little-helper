@@ -6,19 +6,25 @@
 //! [`super::FakeEventStore`] stands in for it.
 #![allow(unsafe_code)]
 
+use std::ptr::NonNull;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
+use objc2_event_kit::EKEventStoreChangedNotification;
 use objc2_event_kit::{
     EKAuthorizationStatus, EKCalendar, EKEntityType, EKEventAvailability, EKEventStatus,
     EKEventStore,
 };
-use objc2_foundation::{NSArray, NSDate, NSError};
+use objc2_foundation::{
+    NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSNotification, NSNotificationCenter, NSRunLoop,
+};
 
-use super::{Access, EkAvailability, EkCalendar, EkEvent, EkStatus, EventStore, EventStoreError};
+use super::{
+    Access, EkAvailability, EkCalendar, EkEvent, EkStatus, EventStore, EventStoreError, OnChange,
+};
 
 /// How long `request_access` waits for the user to answer the dialog.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -45,6 +51,37 @@ impl EventKit {
     fn event_calendars(store: &EKEventStore) -> Retained<NSArray<EKCalendar>> {
         // SAFETY: plain getter on a live store with a valid entity type.
         unsafe { store.calendarsForEntityType(EKEntityType::Event) }
+    }
+}
+
+/// The observer thread (see [`EventStore::watch`]): a long-lived store, an observer of
+/// `EKEventStoreChangedNotification` for it, and the thread's run loop serving whatever EventKit
+/// schedules there. Never returns.
+fn observe(on_change: OnChange, ready: mpsc::Sender<()>) {
+    let store = EventKit::store();
+    let center = NSNotificationCenter::defaultCenter();
+    let block = RcBlock::new(move |_n: NonNull<NSNotification>| on_change());
+    // SAFETY: the name is EventKit's notification name constant; the object is the live store
+    // this thread keeps for its whole life; no queue means the block runs on the posting thread,
+    // and it only calls a `Send + Sync` callback. The center copies the block.
+    let _token = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(EKEventStoreChangedNotification),
+            Some(&store),
+            None,
+            &block,
+        )
+    };
+    let _ = ready.send(());
+    let run_loop = NSRunLoop::currentRunLoop();
+    loop {
+        let until = NSDate::dateWithTimeIntervalSinceNow(60.0);
+        // SAFETY: reading Foundation's run loop mode constant.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        // `false` when the run loop has no sources (nothing to serve): wait instead of spinning.
+        if !run_loop.runMode_beforeDate(mode, &until) {
+            std::thread::sleep(Duration::from_secs(2));
+        }
     }
 }
 
@@ -175,5 +212,17 @@ impl EventStore for EventKit {
             out.push(ev);
         }
         Ok(out)
+    }
+
+    fn watch(&self, on_change: OnChange) -> Result<(), EventStoreError> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("eventkit-changes".into())
+            .spawn(move || observe(on_change, tx))
+            .map_err(|e| {
+                EventStoreError::Other(format!("cannot start the EventKit observer: {e}"))
+            })?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| EventStoreError::Other("the EventKit observer did not start".into()))
     }
 }

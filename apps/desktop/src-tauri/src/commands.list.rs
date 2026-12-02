@@ -53,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "tasks_now",
     "task_complete",
     "calendar_today",
+    "calendar_sync",
     "brief_today",
     "composer_commands",
     "composer_context",

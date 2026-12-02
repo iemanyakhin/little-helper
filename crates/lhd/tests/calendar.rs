@@ -6,6 +6,10 @@ mod common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+
+use futures::StreamExt;
+use lhd::calendar::Timing;
 
 use jiff::Timestamp;
 use jiff::civil::date;
@@ -89,6 +93,14 @@ fn dav_events() -> Vec<Event> {
 }
 
 async fn env_with(ek: FakeEventStore) -> Env {
+    let timing = Timing {
+        blind_retry: Duration::from_millis(10),
+        ..Timing::default()
+    };
+    env_full(ek, timing, "").await
+}
+
+async fn env_full(ek: FakeEventStore, timing: Timing, settings: &str) -> Env {
     let clock = Arc::new(AtomicI64::new(now_us()));
     let c = clock.clone();
     let ek = Arc::new(ek);
@@ -106,10 +118,15 @@ async fn env_with(ek: FakeEventStore) -> Env {
         event_store: ek.clone(),
         secrets: secrets.clone(),
         caldav: factory.clone(),
+        timing,
     };
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join("config")).unwrap();
-    std::fs::write(home.path().join("config/settings.yaml"), SETTINGS).unwrap();
+    std::fs::write(
+        home.path().join("config/settings.yaml"),
+        format!("{SETTINGS}{settings}"),
+    )
+    .unwrap();
     let (model, calls) = common::fake_model();
     let h = common::start_opts(home, common::test_tools, model, calls, move |mut o| {
         o.clock = Arc::new(move || c.load(Ordering::SeqCst));
@@ -623,4 +640,246 @@ async fn tool_hidden_with_the_module_off() {
     assert!(!names(&c).contains(&"calendar_events".to_string()));
     c.answer(&["ok"]);
     e.h.wait_until(&t.id, is_end).await;
+}
+
+// add-calendar-live-updates
+
+/// Today (2026-12-01, Moscow) with one event, as EventKit sees it.
+fn ek_today() -> FakeEventStore {
+    FakeEventStore::new(Access::FullAccess, Access::FullAccess)
+        .with_calendar("ek-home", "Home")
+        .with_event(ek_event(
+            "Стоматолог",
+            "2026-12-01T10:00:00Z",
+            "2026-12-01T11:00:00Z",
+        ))
+}
+
+type Changes =
+    std::pin::Pin<Box<dyn futures::Stream<Item = reqwest::Result<axum::body::Bytes>> + Send>>;
+
+async fn changes(h: &Harness) -> (Changes, lh_proto::sse::SseParser) {
+    let r = h.get("/v1/calendar/changes").send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    (r.bytes_stream().boxed(), lh_proto::sse::SseParser::new())
+}
+
+/// The next `calendar_changed` days (within 10 s).
+async fn next_change(s: &mut (Changes, lh_proto::sse::SseParser)) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let chunk = s.0.next().await.expect("stream open").unwrap();
+            for ev in s.1.feed(&chunk) {
+                if ev.event == lh_proto::calendar::CALENDAR_CHANGED {
+                    let c: lh_proto::calendar::CalendarChanged =
+                        serde_json::from_str(&ev.data).unwrap();
+                    return c.days;
+                }
+            }
+        }
+    })
+    .await
+    .expect("a calendar_changed event")
+}
+
+async fn wait_for(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// calendar-read "Blind store recovers on the retry".
+#[tokio::test]
+async fn blind_store_recovers_on_the_retry() {
+    let e = env_with(ek_today()).await;
+    assert_eq!(
+        connect(&e.h, json!({"kind": "eventkit"})).await.status(),
+        201
+    );
+    e.ek.set_blind_for(1);
+    let v = events(&e.h, "").await;
+    assert!(!v.stale, "{:?}", v.issues);
+    assert_eq!(v.events.len(), 1);
+    assert_eq!(e.ek.reads(), 2);
+}
+
+/// calendar-read "Freshness follows the setting".
+#[tokio::test]
+async fn freshness_follows_the_setting() {
+    let e = env_full(
+        ek_today(),
+        Timing::default(),
+        "calendar:\n  eventkit_refresh_minutes: 1\n",
+    )
+    .await;
+    assert_eq!(
+        connect(&e.h, json!({"kind": "eventkit"})).await.status(),
+        201
+    );
+    events(&e.h, "").await;
+    events(&e.h, "").await;
+    assert_eq!(e.ek.reads(), 1);
+    e.clock.fetch_add(2 * 60 * 1_000_000, Ordering::SeqCst);
+    events(&e.h, "").await;
+    assert_eq!(e.ek.reads(), 2);
+}
+
+/// settings "Calendar refresh over the API".
+#[tokio::test]
+async fn calendar_refresh_over_the_api() {
+    let e = env().await;
+    let patch = |v: Value| {
+        e.h.http
+            .patch(e.h.url("/v1/settings"))
+            .bearer_auth(&e.h.token)
+            .json(&v)
+            .send()
+    };
+    let r = patch(json!({"calendar": {"refresh_minutes": 5}}))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap_or_default());
+    let v: Value =
+        e.h.get("/v1/settings")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    let c = &v["values"]["calendar"];
+    assert_eq!(c["refresh_minutes"], 5);
+    assert_eq!(c["eventkit_refresh_minutes"], 15);
+    let r = patch(json!({"calendar": {"refresh_minutes": 0}}))
+        .await
+        .unwrap();
+    let (s, code, msg) = error_code(r).await;
+    assert_eq!((s, code.as_str()), (400, "invalid_request"));
+    assert!(msg.contains("calendar.refresh_minutes"), "{msg}");
+}
+
+/// calendar-read "Notification refreshes after the debounce".
+#[tokio::test]
+async fn notification_refreshes_after_the_debounce() {
+    let e = env_full(ek_today(), Timing::fast(), "").await;
+    assert_eq!(
+        connect(&e.h, json!({"kind": "eventkit"})).await.status(),
+        201
+    );
+    assert_eq!(events(&e.h, "").await.events.len(), 1);
+    let mut sub = changes(&e.h).await;
+    wait_for("the observer", || e.ek.watchers() == 1).await;
+    let reads = e.ek.reads();
+    e.ek.push_event(ek_event(
+        "Созвон",
+        "2026-12-01T13:00:00Z",
+        "2026-12-01T14:00:00Z",
+    ));
+    for _ in 0..3 {
+        e.ek.notify_changed();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(next_change(&mut sub).await, ["2026-12-01"]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(e.ek.reads(), reads + 1, "one read for the burst");
+    let t: Vec<String> = events(&e.h, "")
+        .await
+        .events
+        .into_iter()
+        .map(|x| x.title)
+        .collect();
+    assert_eq!(t, ["Стоматолог", "Созвон"]);
+    assert_eq!(e.ek.reads(), reads + 1, "answered from the refreshed cache");
+}
+
+/// calendar-read "Missed notification caught by the fallback".
+#[tokio::test]
+async fn missed_notification_caught_by_the_fallback() {
+    let e = env_full(ek_today(), Timing::fast(), "").await;
+    assert_eq!(
+        connect(&e.h, json!({"kind": "eventkit"})).await.status(),
+        201
+    );
+    events(&e.h, "").await;
+    let mut sub = changes(&e.h).await;
+    // let the loop see the account first (its first check is one interval later)
+    wait_for("the observer", || e.ek.watchers() == 1).await;
+    e.ek.push_event(ek_event(
+        "Созвон",
+        "2026-12-02T13:00:00Z",
+        "2026-12-02T14:00:00Z",
+    ));
+    e.clock.fetch_add(16 * 60 * 1_000_000, Ordering::SeqCst);
+    assert_eq!(next_change(&mut sub).await, ["2026-12-02"]);
+}
+
+/// calendar-read "Sync announces changed days".
+#[tokio::test]
+async fn sync_announces_changed_days() {
+    let e = env().await;
+    connect_dav(&e.h).await;
+    let mut sub = changes(&e.h).await;
+    let sync = || async {
+        let r = e.h.post("/v1/calendar/sync").send().await.unwrap();
+        assert_eq!(r.status(), 200);
+    };
+    sync().await;
+    assert_eq!(next_change(&mut sub).await, ["2026-12-02"], "first read");
+    e.dav.events.lock().unwrap().push(timed(
+        "Новое",
+        "2026-12-03T10:00:00Z",
+        "2026-12-03T11:00:00Z",
+    ));
+    sync().await;
+    assert_eq!(next_change(&mut sub).await, ["2026-12-03"]);
+    // nothing changed: nothing sent (the next event is the next change's)
+    sync().await;
+    e.dav.events.lock().unwrap().retain(|x| x.title != "Новое");
+    sync().await;
+    assert_eq!(next_change(&mut sub).await, ["2026-12-03"]);
+}
+
+/// calendar-read "Unchanged calendar is not fetched" and "Sync token detects a change"
+/// (daemon part; the protocol is tested against a mock server in lh-calendar).
+#[tokio::test]
+async fn unchanged_calendar_is_not_fetched() {
+    let e = env_full(
+        FakeEventStore::new(Access::NotDetermined, Access::FullAccess),
+        Timing::fast(),
+        "",
+    )
+    .await;
+    e.dav.set_versioned(true);
+    connect_dav(&e.h).await;
+    let mut sub = changes(&e.h).await;
+    tokio::time::sleep(Duration::from_millis(100)).await; // the loop has seen the account
+    let step = || e.clock.fetch_add(3 * 60 * 1_000_000, Ordering::SeqCst);
+    step();
+    assert_eq!(
+        next_change(&mut sub).await,
+        ["2026-12-02"],
+        "first poll fetches"
+    );
+    assert_eq!((e.dav.checks(), e.dav.queries()), (1, 1));
+    step();
+    wait_for("the second check", || e.dav.checks() == 2).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(e.dav.queries(), 1, "unchanged: no fetch");
+    // the poll kept the cache fresh: reads answer from it
+    let v = events(&e.h, "?from=2026-12-02").await;
+    assert_eq!((v.events.len(), v.stale), (5, false));
+    assert_eq!(e.dav.queries(), 1);
+    e.dav.events.lock().unwrap().push(timed(
+        "Новое",
+        "2026-12-04T10:00:00Z",
+        "2026-12-04T11:00:00Z",
+    ));
+    e.dav.bump();
+    step();
+    assert_eq!(next_change(&mut sub).await, ["2026-12-04"]);
+    assert_eq!((e.dav.checks(), e.dav.queries()), (3, 2));
 }

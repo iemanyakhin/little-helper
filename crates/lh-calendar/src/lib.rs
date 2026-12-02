@@ -218,6 +218,24 @@ impl SourceError {
     }
 }
 
+/// What tells whether a calendar changed (calendar-read, "CalDAV change polling"): an RFC 6578
+/// `sync-token` or a CalendarServer `getctag`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ChangeToken {
+    Sync(String),
+    Ctag(String),
+}
+
+/// One calendar's answer to [`CalendarSource::check_changes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeCheck {
+    pub source_id: String,
+    /// Changed since the known token (always `true` without one).
+    pub changed: bool,
+    /// The token to pass next time; `None` when the source has none.
+    pub token: Option<ChangeToken>,
+}
+
 /// A read-only calendar source.
 pub trait CalendarSource: Send + Sync {
     /// `eventkit` or `caldav`.
@@ -234,6 +252,24 @@ pub trait CalendarSource: Send + Sync {
         range: Range,
         zone: &'a TimeZone,
     ) -> BoxFuture<'a, Result<Vec<Event>, SourceError>>;
+
+    /// Which of `calendars` (`source_id` with the token known from the last check) changed.
+    /// The default, for sources without change tokens, says every calendar changed.
+    fn check_changes<'a>(
+        &'a self,
+        calendars: &'a [(String, Option<ChangeToken>)],
+    ) -> BoxFuture<'a, Result<Vec<ChangeCheck>, SourceError>> {
+        Box::pin(async move {
+            Ok(calendars
+                .iter()
+                .map(|(id, _)| ChangeCheck {
+                    source_id: id.clone(),
+                    changed: true,
+                    token: None,
+                })
+                .collect())
+        })
+    }
 }
 
 /// `d` plus `days` days (saturating at the calendar bounds).

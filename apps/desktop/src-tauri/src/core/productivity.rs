@@ -52,6 +52,8 @@ pub enum DaemonEvent {
     Reminder(Box<Reminder>),
     /// A scheduled weekly review is ready (`/v1/reviews/events`).
     ReviewReady { id: String },
+    /// The calendar changed on these days (`/v1/calendar/changes`); no system notification.
+    CalendarChanged { days: Vec<String> },
 }
 
 /// Parse one SSE event of the two streams; unknown or malformed events are skipped.
@@ -65,13 +67,19 @@ pub fn parse_event(name: &str, data: &str) -> Option<DaemonEvent> {
                 .ok()
                 .map(|r| DaemonEvent::ReviewReady { id: r.id })
         }
+        lh_proto::calendar::CALENDAR_CHANGED => {
+            serde_json::from_str::<lh_proto::calendar::CalendarChanged>(data)
+                .ok()
+                .map(|c| DaemonEvent::CalendarChanged { days: c.days })
+        }
         _ => None,
     }
 }
 
-/// Title and body of the system notification for an event (Russian, as the app's texts).
-pub fn notification_text(ev: &DaemonEvent) -> (String, String) {
-    match ev {
+/// Title and body of the system notification for an event (Russian, as the app's texts);
+/// `None` for events that only update the window.
+pub fn notification_text(ev: &DaemonEvent) -> Option<(String, String)> {
+    Some(match ev {
         DaemonEvent::Reminder(r) => {
             let mut body = r.text.clone();
             if r.late {
@@ -83,7 +91,8 @@ pub fn notification_text(ev: &DaemonEvent) -> (String, String) {
             "Пора еженедельного обзора".into(),
             "Откройте «Обзор» в Little Helper".into(),
         ),
-    }
+        DaemonEvent::CalendarChanged { .. } => return None,
+    })
 }
 
 /// `2026-12-02T10:00:00+03:00` → `02.12 10:00` (the daemon computed the moment; this only cuts it).
@@ -401,13 +410,21 @@ mod tests {
         let ev = parse_event("reminder", &serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(
             notification_text(&ev),
-            (
+            Some((
                 "Напоминание".to_string(),
                 "позвонить Олегу (было на 02.12 10:00)".to_string()
-            )
+            ))
         );
         let ready = parse_event("review_ready", r#"{"id":"rv1","trigger":"scheduled"}"#).unwrap();
         assert_eq!(ready, DaemonEvent::ReviewReady { id: "rv1".into() });
+        let cal = parse_event("calendar_changed", r#"{"days":["2026-12-02"]}"#).unwrap();
+        assert_eq!(
+            cal,
+            DaemonEvent::CalendarChanged {
+                days: vec!["2026-12-02".into()]
+            }
+        );
+        assert_eq!(notification_text(&cal), None, "no system notification");
         assert!(parse_event("other", "{}").is_none());
         assert!(parse_event("reminder", "not json").is_none());
     }

@@ -203,12 +203,60 @@ impl Db {
         synced_us: i64,
         events: &[(Event, i64, i64)],
     ) -> Result<()> {
+        self.store_window(account_id, None, start_us, end_us, synced_us, events)
+    }
+
+    /// [`Db::store_calendar_window`] for a fetch of some calendars only (the others were
+    /// checked unchanged): only their occurrences are replaced; the window is recorded for the
+    /// whole account.
+    pub fn store_calendar_window_of(
+        &self,
+        account_id: &str,
+        calendars: &[String],
+        start_us: i64,
+        end_us: i64,
+        synced_us: i64,
+        events: &[(Event, i64, i64)],
+    ) -> Result<()> {
+        self.store_window(
+            account_id,
+            Some(calendars),
+            start_us,
+            end_us,
+            synced_us,
+            events,
+        )
+    }
+
+    fn store_window(
+        &self,
+        account_id: &str,
+        only: Option<&[String]>,
+        start_us: i64,
+        end_us: i64,
+        synced_us: i64,
+        events: &[(Event, i64, i64)],
+    ) -> Result<()> {
         let mut c = self.w();
         let tx = c.transaction()?;
-        tx.execute(
-            &format!("DELETE FROM calendar_events WHERE account_id = ?1 AND {OVERLAP}"),
-            params![account_id, start_us, end_us],
-        )?;
+        match only {
+            None => {
+                tx.execute(
+                    &format!("DELETE FROM calendar_events WHERE account_id = ?1 AND {OVERLAP}"),
+                    params![account_id, start_us, end_us],
+                )?;
+            }
+            Some(cals) => {
+                for cal in cals {
+                    tx.execute(
+                        &format!(
+                            "DELETE FROM calendar_events WHERE account_id = ?1 AND {OVERLAP} AND calendar_id = ?4"
+                        ),
+                        params![account_id, start_us, end_us, cal],
+                    )?;
+                }
+            }
+        }
         {
             let mut ins = tx.prepare(
                 "INSERT INTO calendar_events (account_id, calendar_id, uid, instance, title, location, all_day, \
@@ -270,6 +318,26 @@ impl Db {
             .query_map(params![account_id, start_us, end_us], event)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)
+    }
+
+    /// Mark every cached window of an account synced at `synced_us` (a change check found
+    /// nothing changed).
+    pub fn touch_calendar_windows(&self, account_id: &str, synced_us: i64) -> Result<()> {
+        self.w().execute(
+            "UPDATE calendar_windows SET synced_us = ?2 WHERE account_id = ?1",
+            params![account_id, synced_us],
+        )?;
+        Ok(())
+    }
+
+    /// Forget an account's cached windows (its occurrences stay as the stale fallback), so
+    /// the next read fetches.
+    pub fn drop_calendar_windows(&self, account_id: &str) -> Result<()> {
+        self.w().execute(
+            "DELETE FROM calendar_windows WHERE account_id = ?1",
+            [account_id],
+        )?;
+        Ok(())
     }
 
     pub fn calendar_windows(&self, account_id: &str) -> Result<Vec<Window>> {

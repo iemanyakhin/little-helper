@@ -5,12 +5,15 @@
 //! - `GET /v1/calendar/events?from=&(to=|days=)[&calendar=<id>]...`
 //! - `GET /v1/calendar/freebusy?from=&to=`
 //! - `POST /v1/calendar/sync`
+//! - `GET /v1/calendar/changes` (SSE `calendar_changed`, add-calendar-live-updates)
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -27,6 +30,7 @@ pub fn routes() -> Router<Arc<Calendar>> {
         .route("/v1/calendar/events", get(events))
         .route("/v1/calendar/freebusy", get(freebusy))
         .route("/v1/calendar/sync", post(sync))
+        .route("/v1/calendar/changes", get(changes))
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
@@ -156,4 +160,26 @@ async fn sync(State(c): State<Arc<Calendar>>) -> Response {
         Ok(v) => Json(v).into_response(),
         Err(e) => e.into_response(),
     }
+}
+
+/// `calendar_changed` events from now on.
+async fn changes(State(c): State<Arc<Calendar>>) -> impl IntoResponse {
+    use tokio::sync::broadcast::error::RecvError;
+    let rx = c.subscribe();
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    let data = serde_json::to_string(&ev).expect("json");
+                    let e = SseEvent::default()
+                        .event(lh_proto::calendar::CALENDAR_CHANGED)
+                        .data(data);
+                    return Some((Ok::<_, Infallible>(e), rx));
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(crate::api::KEEP_ALIVE))
 }

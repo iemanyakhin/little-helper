@@ -59,6 +59,7 @@
     "allow-tasks-now",
     "allow-task-complete",
     "allow-calendar-today",
+    "allow-calendar-sync",
     "allow-brief-today",
     "allow-composer-commands",
     "allow-composer-context",

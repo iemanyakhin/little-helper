@@ -92,3 +92,29 @@ test('today: not connected and unreadable calendars', async ({ browser }) => {
   await expect(page.getByTestId('today-calendar')).not.toContainText('Событий нет')
   await context.close()
 })
+
+// desktop-shell "Live Today calendar": a daemon announcement and «Обновить» reload the block
+for (const theme of ['light', 'dark'] as const) {
+  test(`today: calendar refresh on event and button (${theme})`, async ({ browser }) => {
+    const context = await browser.newContext({ bypassCSP: true, colorScheme: theme })
+    const page = await context.newPage()
+    await page.addInitScript((t) => localStorage.setItem('lh.theme', t), theme)
+    await withFake(page, { productivity: true, calendar: { events: [{ title: 'Планёрка', start: fromNow(1), end: fromNow(1.5) }] } })
+    await page.goto('/#/today')
+    const cal = page.getByTestId('today-calendar')
+    await expect(cal.getByTestId('calendar-event')).toHaveCount(1)
+    const count = (cmd: string) =>
+      page.evaluate((c) => (window as unknown as { __LH_FAKE__: { calls: [string, unknown][] } }).__LH_FAKE__.calls.filter(([x]) => x === c).length, cmd)
+    expect(await count('calendar_today')).toBe(1)
+    await page.evaluate((d) => (window as unknown as { __LH_FAKE__: { emit: (n: string, p: unknown) => void } }).__LH_FAKE__.emit('calendar-changed', [d]), today)
+    await expect.poll(() => count('calendar_today')).toBe(2)
+    const button = cal.getByRole('button', { name: 'Обновить календарь' })
+    await expect(button).toHaveText('Обновить')
+    expect(await axe(page)).toEqual([])
+    await button.click()
+    await expect.poll(() => count('calendar_sync')).toBe(1)
+    await expect(button).toBeEnabled()
+    await expect(cal.getByTestId('calendar-event')).toHaveCount(1)
+    await context.close()
+  })
+}

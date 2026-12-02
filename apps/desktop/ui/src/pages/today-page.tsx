@@ -7,7 +7,7 @@ import { commandError } from '@/lib/chat/format'
 import { localDate, reasonText, urgencyOf } from '@/lib/tasks'
 import { t } from '@/strings'
 import { RemindButton, RemindersSection } from './reminders'
-import { BriefSection, CalendarSection, calendarView } from './today-calendar'
+import { BriefSection, CalendarSection, calendarView, useTodayCalendar } from './today-calendar'
 
 /** How many ranked actions Today shows. */
 const NOW_LIMIT = 5
@@ -29,16 +29,9 @@ export function TodayPage() {
     ])
     return { inbox, now, waiting }
   })
-  const day = useLoad(() =>
-    Promise.all([
-      invoke('calendar_today').then(
-        (ok) => ({ ok }),
-        (e) => ({ error: commandError(e) }),
-      ),
-      // the brief is optional: none yet, or the module off, shows nothing
-      invoke('brief_today').catch(() => null),
-    ]),
-  )
+  const calendar = useTodayCalendar()
+  // the brief is optional: none yet, or the module off, shows nothing
+  const brief = useLoad(() => invoke('brief_today').catch(() => null))
   const { done, complete, error: doneError } = useComplete(() => void refreshInbox())
 
   const today = new Date()
@@ -57,8 +50,14 @@ export function TodayPage() {
         )}
       </div>
       {(error || doneError) && <ErrorLine text={(error || doneError)!} />}
-      {day.data?.[1] && <BriefSection brief={day.data[1]} />}
-      {day.data && <CalendarSection view={calendarView(day.data[0])} />}
+      {brief.data && <BriefSection brief={brief.data} />}
+      {calendar.result && (
+        <CalendarSection
+          view={calendarView(calendar.result)}
+          onRefresh={() => void calendar.refresh()}
+          refreshing={calendar.refreshing}
+        />
+      )}
       {data && (
         <>
           <Section

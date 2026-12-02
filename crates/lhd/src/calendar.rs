@@ -1,30 +1,32 @@
 //! Calendar reading in the daemon (spec: calendar-read; add-calendar-read design §1, §7–§9):
-//! accounts with secrets, the occurrence cache with a 15-minute freshness, free/busy and sync.
-//! Sources come from [`Backends`]; only `lhd`'s `main` gives the real EventKit store.
+//! accounts with secrets, the occurrence cache with a freshness from settings, free/busy, sync
+//! and the changed-days announcements (add-calendar-live-updates; the background refresh is in
+//! [`crate::calendar_live`]). Sources come from [`Backends`]; only `lhd`'s `main` gives the
+//! real EventKit store.
 
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use lh_calendar::caldav::{CalDavFactory, Credentials};
 use lh_calendar::eventkit::EventKitSource;
-use lh_calendar::{CalendarSource, Event, Range, SourceError, When, day_start};
+use lh_calendar::{CalendarSource, ChangeToken, Event, Range, SourceError, When, day_start};
 use lh_platform::calendar::{Access, EventStore};
 use lh_platform::secrets::SecretStore;
 use lh_proto::calendar::{
-    BusyInterval, CalendarAccount, CalendarEvent, CalendarEvents, CalendarInfo, CalendarIssue,
-    CalendarList, CalendarSynced, ConnectedAccount, FreeBusy, NewCalendarAccount,
+    BusyInterval, CalendarAccount, CalendarChanged, CalendarEvent, CalendarEvents, CalendarInfo,
+    CalendarIssue, CalendarList, CalendarSynced, ConnectedAccount, FreeBusy, NewCalendarAccount,
 };
 
+pub use crate::calendar_live::Timing;
 use crate::store::Store;
 use crate::store::calendar::{AccountRow, CalendarRow};
 use crate::temporal::TimeCtx;
 
 /// The calendar belongs to the productivity module (design §1).
 pub const MODULE: &str = "productivity";
-/// A fetch younger than this answers from the cache.
-pub const FRESH_US: i64 = 15 * 60 * 1_000_000;
 /// Longest range over the API.
 pub const MAX_RANGE_DAYS: i64 = 92;
 /// Days `POST /v1/calendar/sync` refreshes from today on.
@@ -36,6 +38,8 @@ pub struct Backends {
     pub event_store: Arc<dyn EventStore>,
     pub secrets: Arc<dyn SecretStore>,
     pub caldav: Arc<dyn CalDavFactory>,
+    /// Debounce, poll tick and blind-store retry waits (shorter in tests).
+    pub timing: Timing,
 }
 
 impl Backends {
@@ -46,6 +50,7 @@ impl Backends {
             event_store: Arc::new(lh_platform::calendar::Unsupported),
             secrets: Arc::new(lh_platform::secrets::MemoryStore::new()),
             caldav: Arc::new(lh_calendar::caldav::Network),
+            timing: Timing::default(),
         }
     }
 
@@ -55,6 +60,7 @@ impl Backends {
             event_store: lh_platform::calendar::system(),
             secrets,
             caldav: Arc::new(lh_calendar::caldav::Network),
+            timing: Timing::default(),
         }
     }
 }
@@ -243,6 +249,10 @@ pub struct Calendar {
     store: Store,
     time: Arc<TimeCtx>,
     backends: Backends,
+    changes: tokio::sync::broadcast::Sender<CalendarChanged>,
+    /// Last change token per (account, calendar source id); in memory, so the first poll
+    /// after a start re-fetches (design §4).
+    tokens: Mutex<HashMap<(String, String), ChangeToken>>,
 }
 
 impl Calendar {
@@ -251,7 +261,43 @@ impl Calendar {
             store,
             time,
             backends,
+            changes: tokio::sync::broadcast::channel(16).0,
+            tokens: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn backends(&self) -> &Backends {
+        &self.backends
+    }
+
+    /// `calendar_changed` announcements from now on.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<CalendarChanged> {
+        self.changes.subscribe()
+    }
+
+    /// Announce changed days (nothing when there are none).
+    pub fn announce(&self, days: &BTreeSet<Date>) {
+        if days.is_empty() {
+            return;
+        }
+        let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
+        tracing::info!(days = ?days, "calendar changed");
+        let _ = self.changes.send(CalendarChanged { days });
+    }
+
+    /// Minutes a fetch of an account of `kind` stays fresh (settings `calendar.*`).
+    pub fn refresh_minutes(&self, kind: &str) -> u32 {
+        let c = self.time.settings.current().calendar;
+        if kind == "eventkit" {
+            c.eventkit_refresh_minutes
+        } else {
+            c.refresh_minutes
+        }
+        .max(1)
+    }
+
+    pub async fn account_rows(&self) -> Result<Vec<AccountRow>, CalError> {
+        Ok(self.store.call(|db| db.calendar_accounts()).await?)
     }
 
     pub fn zone(&self) -> TimeZone {
@@ -287,9 +333,10 @@ impl Calendar {
     /// The source of an account. CalDAV reads its password from the secret store.
     async fn source(&self, a: &AccountRow) -> Result<Arc<dyn CalendarSource>, CalError> {
         match a.account.kind.as_str() {
-            "eventkit" => Ok(Arc::new(EventKitSource::new(
-                self.backends.event_store.clone(),
-            ))),
+            "eventkit" => Ok(Arc::new(
+                EventKitSource::new(self.backends.event_store.clone())
+                    .with_blind_retry(self.backends.timing.blind_retry),
+            )),
             "caldav" => {
                 let password = self
                     .secret(secret_key(&a.account.id))
@@ -496,7 +543,7 @@ impl Calendar {
         }
     }
 
-    async fn record(&self, account_id: &str, result: &Result<(), CalError>) {
+    pub(crate) async fn record(&self, account_id: &str, result: &Result<(), CalError>) {
         let id = account_id.to_string();
         let stamp = self.store.db().stamp();
         let (ok, err) = match result {
@@ -547,6 +594,17 @@ impl Calendar {
 
     /// Fetch `range` (whole days) of one account into the cache.
     async fn fetch(&self, a: &AccountRow, range: &Range, zone: &TimeZone) -> Result<(), CalError> {
+        self.fetch_of(a, range, zone, None).await
+    }
+
+    /// [`Calendar::fetch`] of some calendars only (`source_id`s; all when `None`).
+    async fn fetch_of(
+        &self,
+        a: &AccountRow,
+        range: &Range,
+        zone: &TimeZone,
+        only: Option<&[String]>,
+    ) -> Result<(), CalError> {
         let id = a.account.id.clone();
         let cals = self.store.call(move |db| db.calendars(Some(&id))).await?;
         if cals.is_empty() {
@@ -554,7 +612,17 @@ impl Calendar {
         }
         let window = whole_days(range, zone);
         let src = self.source(a).await?;
-        let ids: Vec<String> = cals.iter().map(|c| c.source_id.clone()).collect();
+        let ids: Vec<String> = cals
+            .iter()
+            .map(|c| c.source_id.clone())
+            .filter(|s| only.is_none_or(|o| o.contains(s)))
+            .collect();
+        let only_ids: Option<Vec<String>> = only.map(|_| {
+            cals.iter()
+                .filter(|c| ids.contains(&c.source_id))
+                .map(|c| c.info.id.clone())
+                .collect()
+        });
         let found = src.events(&ids, window, zone).await?;
         let rows: Vec<(Event, i64, i64)> = found
             .into_iter()
@@ -569,17 +637,127 @@ impl Calendar {
         let id = a.account.id.clone();
         let now = us(self.now());
         self.store
-            .call(move |db| {
-                db.store_calendar_window(&id, us(window.start), us(window.end), now, &rows)
+            .call(move |db| match &only_ids {
+                None => db.store_calendar_window(&id, us(window.start), us(window.end), now, &rows),
+                Some(o) => db.store_calendar_window_of(
+                    &id,
+                    o,
+                    us(window.start),
+                    us(window.end),
+                    now,
+                    &rows,
+                ),
             })
             .await?;
         Ok(())
     }
 
-    fn fresh(windows: &[crate::store::calendar::Window], r: &Range, now_us: i64) -> bool {
+    /// Whether a window younger than `fresh_us` covers `r` (`fresh_us: None`: of any age).
+    fn fresh(
+        windows: &[crate::store::calendar::Window],
+        r: &Range,
+        now_us: i64,
+        fresh_us: Option<i64>,
+    ) -> bool {
         windows.iter().any(|w| {
-            w.start_us <= us(r.start) && w.end_us >= us(r.end) && now_us - w.synced_us < FRESH_US
+            w.start_us <= us(r.start)
+                && w.end_us >= us(r.end)
+                && fresh_us.is_none_or(|f| now_us - w.synced_us < f)
         })
+    }
+
+    /// Today plus [`SYNC_DAYS`] days, the range refreshes re-read.
+    pub fn sync_range(&self) -> Range {
+        let zone = self.zone();
+        let today = self.now().to_zoned_datetime(zone.clone()).date();
+        let end = today
+            .checked_add(Span::new().days(SYNC_DAYS))
+            .unwrap_or(today);
+        Range::new(day_start(today, &zone), day_start(end, &zone))
+    }
+
+    async fn snapshot(&self, account_id: &str, r: &Range) -> Result<Vec<Event>, CalError> {
+        let (id, s, e) = (account_id.to_string(), us(r.start), us(r.end));
+        Ok(self
+            .store
+            .call(move |db| db.cached_events(&id, s, e))
+            .await?)
+    }
+
+    /// Re-read [`Calendar::sync_range`] of one account (only the calendars `only`, by
+    /// `source_id`, when given) and return the days whose occurrences changed.
+    pub async fn refresh(
+        &self,
+        a: &AccountRow,
+        only: Option<&[String]>,
+    ) -> Result<BTreeSet<Date>, CalError> {
+        let zone = self.zone();
+        let range = whole_days(&self.sync_range(), &zone);
+        let before = self.snapshot(&a.account.id, &range).await?;
+        self.fetch_of(a, &range, &zone, only).await?;
+        let after = self.snapshot(&a.account.id, &range).await?;
+        Ok(changed_days(&before, &after, &range, &zone))
+    }
+
+    /// Forget an account's cached windows, so the next read fetches.
+    pub async fn invalidate(&self, account_id: &str) -> Result<(), CalError> {
+        let id = account_id.to_string();
+        Ok(self
+            .store
+            .call(move |db| db.drop_calendar_windows(&id))
+            .await?)
+    }
+
+    /// One CalDAV poll (design §4): check change tokens, re-fetch only changed calendars,
+    /// else mark the cache fresh. Returns the changed days.
+    pub async fn poll(&self, a: &AccountRow) -> Result<BTreeSet<Date>, CalError> {
+        let id = a.account.id.clone();
+        let cals = self.store.call(move |db| db.calendars(Some(&id))).await?;
+        if cals.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let src = self.source(a).await?;
+        let known: Vec<(String, Option<ChangeToken>)> = {
+            let t = self.tokens.lock().expect("tokens");
+            cals.iter()
+                .map(|c| {
+                    let k = (a.account.id.clone(), c.source_id.clone());
+                    (c.source_id.clone(), t.get(&k).cloned())
+                })
+                .collect()
+        };
+        let checks = src.check_changes(&known).await?;
+        let changed: Vec<String> = checks
+            .iter()
+            .filter(|c| c.changed)
+            .map(|c| c.source_id.clone())
+            .collect();
+        let id = a.account.id.clone();
+        let windows = self.store.call(move |db| db.calendar_windows(&id)).await?;
+        let zone = self.zone();
+        let covered = Self::fresh(&windows, &whole_days(&self.sync_range(), &zone), 0, None);
+        let now = us(self.now());
+        let days = if changed.is_empty() && covered {
+            let id = a.account.id.clone();
+            self.store
+                .call(move |db| db.touch_calendar_windows(&id, now))
+                .await?;
+            BTreeSet::new()
+        } else {
+            // other windows may hold old copies of the changed calendars
+            self.invalidate(&a.account.id).await?;
+            let only = (covered && changed.len() < cals.len()).then_some(changed.as_slice());
+            self.refresh(a, only).await?
+        };
+        let mut t = self.tokens.lock().expect("tokens");
+        for c in checks {
+            let k = (a.account.id.clone(), c.source_id);
+            match c.token {
+                Some(tok) => t.insert(k, tok),
+                None => t.remove(&k),
+            };
+        }
+        Ok(days)
     }
 
     /// Occurrences overlapping `range` from every account (or only `calendars`, by id), from
@@ -597,7 +775,8 @@ impl Calendar {
         for a in self.store.call(|db| db.calendar_accounts()).await? {
             let id = a.account.id.clone();
             let windows = self.store.call(move |db| db.calendar_windows(&id)).await?;
-            if force || !Self::fresh(&windows, range, now_us) {
+            let fresh_us = i64::from(self.refresh_minutes(&a.account.kind)) * 60 * 1_000_000;
+            if force || !Self::fresh(&windows, range, now_us, Some(fresh_us)) {
                 let r = self.fetch(&a, range, &zone).await;
                 if let Err(e) = &r {
                     tracing::warn!(account = %a.account.id, "calendar fetch failed: {e}");
@@ -720,25 +899,22 @@ impl Calendar {
         })
     }
 
-    /// Re-read calendars and today plus [`SYNC_DAYS`] days for every account.
+    /// Re-read calendars and today plus [`SYNC_DAYS`] days for every account; changed days
+    /// are announced.
     pub async fn sync(&self) -> Result<CalendarSynced, CalError> {
-        let zone = self.zone();
-        let today = self.now().to_zoned_datetime(zone.clone()).date();
-        let end = today
-            .checked_add(Span::new().days(SYNC_DAYS))
-            .unwrap_or(today);
-        let range = Range::new(day_start(today, &zone), day_start(end, &zone));
         let mut issues = Vec::new();
+        let mut days = BTreeSet::new();
         for a in self.store.call(|db| db.calendar_accounts()).await? {
             let mut r = self.refresh_calendars(&a).await;
             if r.is_ok() {
-                r = self.fetch(&a, &range, &zone).await;
+                r = self.refresh(&a, None).await.map(|d| days.extend(d));
             }
             if let Err(e) = &r {
                 issues.push(Self::issue(&a.account.id, e));
             }
             self.record(&a.account.id, &r).await;
         }
+        self.announce(&days);
         Ok(CalendarSynced {
             accounts: self.accounts().await?,
             issues,
@@ -753,6 +929,50 @@ impl Calendar {
             .await?
             .is_empty())
     }
+}
+
+/// Days of `range` (in `zone`) on which `before` and `after` differ: an occurrence added,
+/// removed or changed in any field marks every day it covers.
+pub fn changed_days(
+    before: &[Event],
+    after: &[Event],
+    range: &Range,
+    zone: &TimeZone,
+) -> BTreeSet<Date> {
+    let key = |e: &Event| format!("{e:?}");
+    let a: BTreeSet<String> = before.iter().map(key).collect();
+    let b: BTreeSet<String> = after.iter().map(key).collect();
+    let first = range.start.to_zoned_datetime(zone.clone()).date();
+    let last = range
+        .end
+        .checked_sub(Span::new().microseconds(1))
+        .unwrap_or(range.end)
+        .to_zoned_datetime(zone.clone())
+        .date();
+    let mut out = BTreeSet::new();
+    for e in before
+        .iter()
+        .filter(|e| !b.contains(&key(e)))
+        .chain(after.iter().filter(|e| !a.contains(&key(e))))
+    {
+        let (s, en) = e.when.bounds(zone);
+        let mut d = s.to_zoned_datetime(zone.clone()).date().max(first);
+        let end = en
+            .checked_sub(Span::new().microseconds(1))
+            .unwrap_or(en)
+            .max(s)
+            .to_zoned_datetime(zone.clone())
+            .date()
+            .min(last);
+        while d <= end {
+            out.insert(d);
+            match d.tomorrow() {
+                Ok(n) => d = n,
+                Err(_) => break,
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

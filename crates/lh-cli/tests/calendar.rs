@@ -65,6 +65,7 @@ impl Env {
             event_store: Arc::new(lh_platform::calendar::Unsupported),
             secrets: secrets.clone(),
             caldav: Arc::new(FakeCalDav::new(source, "secret")),
+            timing: lhd::calendar::Timing::default(),
         };
         let (daemon, addr) = rt.block_on(async {
             let d = lhd::Daemon::open(

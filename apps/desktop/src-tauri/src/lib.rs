@@ -356,6 +356,12 @@ async fn calendar_today(core: State<'_, Core>) -> Result<TodayCalendar> {
     core.calendar_today().await
 }
 
+/// «Обновить» in Today's calendar: the daemon re-reads every account (`POST /v1/calendar/sync`).
+#[tauri::command]
+async fn calendar_sync(core: State<'_, Core>) -> Result<TodayCalendar> {
+    core.calendar_sync().await
+}
+
 #[tauri::command]
 async fn brief_today(core: State<'_, Core>) -> Result<Option<lh_proto::brief::Brief>> {
     core.brief_today().await
@@ -583,6 +589,7 @@ pub fn run() {
             tasks_now,
             task_complete,
             calendar_today,
+            calendar_sync,
             brief_today,
             composer_commands,
             composer_context,

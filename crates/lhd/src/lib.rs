@@ -9,6 +9,7 @@ pub mod brief;
 pub mod brief_api;
 pub mod calendar;
 pub mod calendar_api;
+pub mod calendar_live;
 pub mod clarify;
 pub mod clarify_api;
 pub mod composer;
@@ -412,6 +413,9 @@ impl Daemon {
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             workspaces.spawn();
+        }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            calendar_live::spawn(&calendar);
         }
         if o.run_scheduler {
             if tokio::runtime::Handle::try_current().is_ok() {

@@ -976,6 +976,9 @@ async fn today_calendar_and_brief_commands() {
     assert!(!c.connected);
     assert!(c.events.is_none());
     assert!(e.core.brief_today().await.unwrap().is_none());
+    // «Обновить» with nothing connected: no sync, the same honest state
+    let c = e.core.calendar_sync().await.unwrap();
+    assert!(!c.connected && c.events.is_none());
 
     e.core.set_module("productivity", None, true).await.unwrap();
     let d = lh_client::Daemon::new(&format!("http://{}", e.addr), Some(e.token()));

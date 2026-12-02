@@ -495,13 +495,15 @@ pub fn check(answer: &str, facts: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
-/// Events from the start of `from` to the start of `to` (the calendar cache; a source that
-/// fails gives the cached events and `stale`; not connected gives an empty, unconnected view).
+/// Events from the start of `from` to the start of `to` (the calendar cache, or the sources when
+/// `fresh`; a source that fails gives the cached events and `stale`; not connected gives an
+/// empty, unconnected view).
 pub async fn range_calendar(
     calendar: &Calendar,
     time: &TimeCtx,
     from: Date,
     to: Date,
+    fresh: bool,
 ) -> BriefCalendar {
     let zone = time.zone();
     match calendar.connected().await {
@@ -517,7 +519,7 @@ pub async fn range_calendar(
         }
     }
     let range = Range::new(day_start(from, &zone), day_start(to, &zone));
-    let got = match calendar.events(&range, &[], false).await {
+    let got = match calendar.events(&range, &[], fresh).await {
         Ok(g) => calendar.events_view(&range, g).await,
         Err(e) => Err(e),
     };
@@ -649,20 +651,27 @@ impl Briefs {
         }
     }
 
-    async fn day_calendar(&self, date: Date) -> BriefCalendar {
+    async fn day_calendar(&self, date: Date, fresh: bool) -> BriefCalendar {
         range_calendar(
             &self.calendar,
             &self.time,
             date,
             date.tomorrow().unwrap_or(date),
+            fresh,
         )
         .await
     }
 
     /// The facts for `date` (default today) without storing anything.
     pub async fn data(&self, date: Option<Date>) -> Result<BriefData> {
+        self.data_with(date, false).await
+    }
+
+    /// [`Briefs::data`]; `fresh` reads the calendar from the sources, not the cache
+    /// (daily-brief, "Fresh calendar for scheduled briefs").
+    async fn data_with(&self, date: Option<Date>, fresh: bool) -> Result<BriefData> {
         let as_of = self.as_of(date);
-        let calendar = self.day_calendar(as_of.date()).await;
+        let calendar = self.day_calendar(as_of.date(), fresh).await;
         let (items, projects, inbox) = self
             .store
             .call(|db| {
@@ -727,7 +736,9 @@ impl Briefs {
         if !self.inbox.module_enabled() {
             return Err(BriefError::ModuleDisabled);
         }
-        let data = self.data(date).await?;
+        // the scheduled and the Telegram brief read the calendar fresh
+        let fresh = matches!(trigger, "scheduled" | "telegram");
+        let data = self.data_with(date, fresh).await?;
         let settings = self.time.settings.current();
         let plain = render(&data, settings.ui.language);
         let tone = settings.nudges.tone;

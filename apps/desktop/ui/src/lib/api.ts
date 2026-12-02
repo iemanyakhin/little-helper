@@ -507,6 +507,7 @@ export interface Commands {
   tasks_list: [{ status: string }, TaskItem[]]
   tasks_now: [{ limit: number | null; contexts?: string[] }, NowAnswer]
   calendar_today: [undefined, TodayCalendar]
+  calendar_sync: [undefined, TodayCalendar]
   brief_today: [undefined, Brief | null]
   composer_commands: [undefined, ComposerCommands]
   composer_context: [{ q: string; model: string | null; threadId: string | null }, { groups: ContextGroup[] }]

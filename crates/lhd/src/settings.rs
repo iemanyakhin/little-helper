@@ -74,6 +74,29 @@ pub struct SettingsFile {
     /// Workspace projects (spec: projects, "Projects root setting").
     #[serde(default)]
     pub projects: ProjectsSettings,
+    /// Calendar refresh (spec: settings, "Calendar refresh settings").
+    #[serde(default)]
+    pub calendar: CalendarSettings,
+}
+
+/// `calendar:` section (add-calendar-live-updates design §5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarSettings {
+    /// CalDAV: poll interval and cache freshness, minutes.
+    pub refresh_minutes: u32,
+    /// EventKit: cache freshness and fallback re-read, minutes (change notifications cover
+    /// the rest).
+    pub eventkit_refresh_minutes: u32,
+}
+
+impl Default for CalendarSettings {
+    fn default() -> Self {
+        CalendarSettings {
+            refresh_minutes: 2,
+            eventkit_refresh_minutes: 15,
+        }
+    }
 }
 
 /// `projects:` section.
@@ -886,6 +909,17 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
             "modules.productivity.review_time",
             format!("bad time `{rt}`, expected HH:MM (00:00-23:59)"),
         );
+    }
+    for (k, v) in [
+        ("calendar.refresh_minutes", s.calendar.refresh_minutes),
+        (
+            "calendar.eventkit_refresh_minutes",
+            s.calendar.eventkit_refresh_minutes,
+        ),
+    ] {
+        if !(1..=1440).contains(&v) {
+            bad(k, format!("{v} must be between 1 and 1440 minutes"));
+        }
     }
     let c = n.reflection.cadence.trim();
     if c != "framework" && !c.starts_with("FREQ=") {

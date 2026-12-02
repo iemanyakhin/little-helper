@@ -89,6 +89,9 @@ pub enum EventStoreError {
     PermissionDenied(Access),
     /// The access request did not finish (no answer in time).
     Timeout,
+    /// The store sees none of the wanted calendars (not connected to the calendar daemon yet;
+    /// see [`pick_calendars`]). Worth one retry with a new store.
+    NoCalendarsVisible(String),
     Other(String),
 }
 
@@ -102,7 +105,7 @@ impl std::fmt::Display for EventStoreError {
                 a.as_str()
             ),
             EventStoreError::Timeout => write!(f, "the calendar access request got no answer"),
-            EventStoreError::Other(m) => write!(f, "{m}"),
+            EventStoreError::NoCalendarsVisible(m) | EventStoreError::Other(m) => write!(f, "{m}"),
         }
     }
 }
@@ -130,7 +133,17 @@ pub trait EventStore: Send + Sync {
         end: f64,
         calendar_ids: &[String],
     ) -> Result<Vec<EkEvent>, EventStoreError>;
+    /// Call `on_change` whenever the store reports a change (EventKit:
+    /// `EKEventStoreChangedNotification`), from a thread of the store's own, for the life of
+    /// the process. Never shows a dialog. Stores without notifications answer `Unsupported`.
+    fn watch(&self, on_change: OnChange) -> Result<(), EventStoreError> {
+        let _ = on_change;
+        Err(EventStoreError::Unsupported)
+    }
 }
+
+/// Callback of [`EventStore::watch`].
+pub type OnChange = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// Indexes of the `visible` calendars to read for `wanted` ids (all when `wanted` is empty).
 ///
@@ -150,7 +163,7 @@ pub fn pick_calendars(
         .map(|(i, _)| i)
         .collect();
     if picked.is_empty() && !wanted.is_empty() {
-        return Err(EventStoreError::Other(format!(
+        return Err(EventStoreError::NoCalendarsVisible(format!(
             "the system calendar store sees none of the {} connected calendars ({} visible); not read",
             wanted.len(),
             visible.len()
@@ -194,6 +207,16 @@ impl EventStore for Unsupported {
     }
 }
 
+/// Callbacks registered with [`FakeEventStore`]'s `watch`.
+#[derive(Default)]
+struct Watchers(Mutex<Vec<OnChange>>);
+
+impl std::fmt::Debug for Watchers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Watchers({})", self.0.lock().expect("fake").len())
+    }
+}
+
 /// A scripted store for tests: status, the answer to a request, calendars and events.
 #[derive(Debug)]
 pub struct FakeEventStore {
@@ -206,6 +229,9 @@ pub struct FakeEventStore {
     reads: AtomicUsize,
     /// Sees no calendars, as an EventKit store not connected to its daemon.
     blind: AtomicBool,
+    /// Blind for this many more event reads.
+    blind_reads: AtomicUsize,
+    watchers: Watchers,
 }
 
 impl FakeEventStore {
@@ -218,6 +244,8 @@ impl FakeEventStore {
             requests: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
             blind: AtomicBool::new(false),
+            blind_reads: AtomicUsize::new(0),
+            watchers: Watchers::default(),
         }
     }
 
@@ -244,6 +272,34 @@ impl FakeEventStore {
     /// when its store is not connected to the calendar daemon.
     pub fn set_blind(&self, blind: bool) {
         self.blind.store(blind, Ordering::SeqCst);
+    }
+
+    /// Be blind for the next `n` event reads only (a store that connects a moment later).
+    pub fn set_blind_for(&self, n: usize) {
+        self.blind_reads.store(n, Ordering::SeqCst);
+    }
+
+    /// Add an event (the user created one in Calendar.app); no notification is sent.
+    pub fn push_event(&self, e: EkEvent) {
+        self.events.lock().expect("fake").push(e);
+    }
+
+    /// Remove the events with `uid`.
+    pub fn remove_event(&self, uid: &str) {
+        self.events.lock().expect("fake").retain(|e| e.uid != uid);
+    }
+
+    /// Send a change notification to every watcher, as EventKit does after an edit.
+    pub fn notify_changed(&self) {
+        let ws: Vec<OnChange> = self.watchers.0.lock().expect("fake").clone();
+        for w in ws {
+            w();
+        }
+    }
+
+    /// How many watchers are registered.
+    pub fn watchers(&self) -> usize {
+        self.watchers.0.lock().expect("fake").len()
     }
 
     fn visible(&self) -> Vec<EkCalendar> {
@@ -299,7 +355,24 @@ impl EventStore for FakeEventStore {
     ) -> Result<Vec<EkEvent>, EventStoreError> {
         self.check()?;
         self.reads.fetch_add(1, Ordering::SeqCst);
-        let visible: Vec<String> = self.visible().into_iter().map(|c| c.id).collect();
+        let blind_now = loop {
+            let n = self.blind_reads.load(Ordering::SeqCst);
+            if n == 0 {
+                break false;
+            }
+            if self
+                .blind_reads
+                .compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break true;
+            }
+        };
+        let visible: Vec<String> = if blind_now {
+            Vec::new()
+        } else {
+            self.visible().into_iter().map(|c| c.id).collect()
+        };
         let chosen: Vec<String> = pick_calendars(&visible, calendar_ids)?
             .into_iter()
             .map(|i| visible[i].clone())
@@ -313,6 +386,11 @@ impl EventStore for FakeEventStore {
             .filter(|e| chosen.contains(&e.calendar_id))
             .cloned()
             .collect())
+    }
+
+    fn watch(&self, on_change: OnChange) -> Result<(), EventStoreError> {
+        self.watchers.0.lock().expect("fake").push(on_change);
+        Ok(())
     }
 }
 
@@ -339,11 +417,11 @@ mod tests {
         assert_eq!(pick_calendars(&[], &[]), Ok(vec![]));
         assert!(matches!(
             pick_calendars(&[], &v(&["a"])),
-            Err(EventStoreError::Other(_))
+            Err(EventStoreError::NoCalendarsVisible(_))
         ));
         assert!(matches!(
             pick_calendars(&v(&["x"]), &v(&["a"])),
-            Err(EventStoreError::Other(_))
+            Err(EventStoreError::NoCalendarsVisible(_))
         ));
     }
 

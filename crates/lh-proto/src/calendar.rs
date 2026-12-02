@@ -147,3 +147,13 @@ pub struct CalendarAccountDeleted {
     pub id: String,
     pub deleted: bool,
 }
+
+/// SSE event name of [`CalendarChanged`] on `GET /v1/calendar/changes`.
+pub const CALENDAR_CHANGED: &str = "calendar_changed";
+
+/// SSE `calendar_changed`: a refresh found occurrences added, removed or changed on these days
+/// (`YYYY-MM-DD` in the daemon's zone, sorted; add-calendar-live-updates).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarChanged {
+    pub days: Vec<String>,
+}

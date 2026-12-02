@@ -22,7 +22,7 @@ keyring = { workspace = true, features = ["apple-native"] }
 # add-calendar-read: EventKit (design §4; the only `unsafe` in the workspace).
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSError", "NSString", "NSTimeZone", "NSPredicate", "NSObject", "NSEnumerator"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSError", "NSString", "NSTimeZone", "NSPredicate", "NSObject", "NSEnumerator", "NSNotification", "NSOperation", "NSRunLoop", "NSObjCRuntime"] }
 objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "block2", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKSource", "EKTypes"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

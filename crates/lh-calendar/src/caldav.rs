@@ -1,6 +1,7 @@
 //! CalDAV client (spec: calendar-read, "CalDAV access"; design §5): discovery, calendar list,
 //! `calendar-query` REPORT with a time range, Basic auth, https only (loopback excepted).
-//! Objects are expanded locally by [`crate::ical`].
+//! Objects are expanded locally by [`crate::ical`]. Change checks use `sync-collection`
+//! (RFC 6578) or `getctag` (add-calendar-live-updates design §4).
 
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use quick_xml::events::Event as Xml;
 use reqwest::{Method, StatusCode};
 use url::Url;
 
-use crate::{CalendarInfo, CalendarSource, Event, Range, SourceError};
+use crate::{CalendarInfo, CalendarSource, ChangeCheck, ChangeToken, Event, Range, SourceError};
 
 const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">
@@ -21,6 +22,15 @@ const PROPFIND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
     <c:calendar-home-set/>
     <c:supported-calendar-component-set/>
     <a:calendar-color/>
+  </d:prop>
+</d:propfind>"#;
+
+/// A calendar's change tokens (one request, Depth 0).
+const PROPFIND_TOKENS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/">
+  <d:prop>
+    <d:sync-token/>
+    <cs:getctag/>
   </d:prop>
 </d:propfind>"#;
 
@@ -108,10 +118,18 @@ pub struct Resp {
     pub principal: Option<String>,
     pub home: Option<String>,
     pub calendar_data: Option<String>,
+    pub ctag: Option<String>,
+    pub sync_token: Option<String>,
 }
 
 /// Parse a WebDAV multistatus body by local element names (prefixes differ between servers).
 pub fn parse_multistatus(xml: &str) -> Result<Vec<Resp>, String> {
+    Ok(parse_multistatus_token(xml)?.0)
+}
+
+/// [`parse_multistatus`] plus the multistatus-level `sync-token` of a `sync-collection` answer.
+pub fn parse_multistatus_token(xml: &str) -> Result<(Vec<Resp>, Option<String>), String> {
+    let mut top_token: Option<String> = None;
     let mut r = quick_xml::Reader::from_str(xml);
     let mut out = Vec::new();
     let mut path: Vec<String> = Vec::new();
@@ -203,6 +221,15 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<Resp>, String> {
                         stat.color = Some(value.trim().to_string()).filter(|s| !s.is_empty())
                     }
                     ("prop", "calendar-data") => stat.calendar_data = Some(value),
+                    ("prop", "getctag") => {
+                        stat.ctag = Some(value.trim().to_string()).filter(|s| !s.is_empty())
+                    }
+                    ("prop", "sync-token") => {
+                        stat.sync_token = Some(value.trim().to_string()).filter(|s| !s.is_empty())
+                    }
+                    ("multistatus", "sync-token") => {
+                        top_token = Some(value.trim().to_string()).filter(|s| !s.is_empty())
+                    }
                     ("propstat", "status") => {
                         stat_ok = value
                             .split_whitespace()
@@ -222,6 +249,8 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<Resp>, String> {
                             c.principal = c.principal.take().or(s.principal);
                             c.home = c.home.take().or(s.home);
                             c.calendar_data = c.calendar_data.take().or(s.calendar_data);
+                            c.ctag = c.ctag.take().or(s.ctag);
+                            c.sync_token = c.sync_token.take().or(s.sync_token);
                         }
                     }
                     (_, "response") => {
@@ -236,7 +265,19 @@ pub fn parse_multistatus(xml: &str) -> Result<Vec<Resp>, String> {
             _ => {}
         }
     }
-    Ok(out)
+    Ok((out, top_token))
+}
+
+fn sync_body(token: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<d:sync-collection xmlns:d="DAV:">
+  <d:sync-token>{}</d:sync-token>
+  <d:sync-level>1</d:sync-level>
+  <d:prop><d:getetag/></d:prop>
+</d:sync-collection>"#,
+        quick_xml::escape::escape(token)
+    )
 }
 
 fn report_body(range: &Range) -> String {
@@ -470,6 +511,91 @@ impl CalDav {
     }
 }
 
+impl CalDav {
+    /// The calendar's `sync-token`, else its `getctag`, else `None` (PROPFIND, Depth 0).
+    pub async fn token(&self, calendar: &str) -> Result<Option<ChangeToken>, SourceError> {
+        let url = check_url(calendar)?;
+        let (status, body, at) = self
+            .request("PROPFIND", &url, "0", PROPFIND_TOKENS.into())
+            .await?;
+        if status != StatusCode::MULTI_STATUS {
+            return Err(SourceError::Unavailable(format!(
+                "{} answered {status} to the change check",
+                host(&at)
+            )));
+        }
+        let v = parse_multistatus(&body)
+            .map_err(|e| SourceError::Unavailable(format!("{}: {e}", host(&at))))?;
+        Ok(v.into_iter().next().and_then(|r| {
+            r.sync_token
+                .map(ChangeToken::Sync)
+                .or(r.ctag.map(ChangeToken::Ctag))
+        }))
+    }
+
+    /// Whether one calendar changed since `known`: `sync-collection` from a sync-token (any
+    /// member reported means changed; an expired token counts as changed), else a token
+    /// comparison.
+    pub async fn check(
+        &self,
+        calendar: &str,
+        known: Option<&ChangeToken>,
+    ) -> Result<ChangeCheck, SourceError> {
+        if let Some(ChangeToken::Sync(t)) = known {
+            let url = check_url(calendar)?;
+            let (status, body, at) = match self.request("REPORT", &url, "0", sync_body(t)).await {
+                Ok(r) => r,
+                // `request` reads 403 as bad credentials; here it is usually the expired-token
+                // precondition. The PROPFIND below tells the two apart.
+                Err(SourceError::Auth(_)) => {
+                    return Ok(ChangeCheck {
+                        source_id: calendar.to_string(),
+                        changed: true,
+                        token: self.token(calendar).await?,
+                    });
+                }
+                Err(e) => return Err(e),
+            };
+            match status.as_u16() {
+                207 => {
+                    let (members, top) = parse_multistatus_token(&body)
+                        .map_err(|e| SourceError::Unavailable(format!("{}: {e}", host(&at))))?;
+                    let token = match top {
+                        Some(t) => Some(ChangeToken::Sync(t)),
+                        None => self.token(calendar).await?,
+                    };
+                    return Ok(ChangeCheck {
+                        source_id: calendar.to_string(),
+                        changed: !members.is_empty(),
+                        token,
+                    });
+                }
+                // the token is no longer valid (RFC 6578 §3.2 `valid-sync-token`) or the
+                // report is not supported after all: start over from the properties
+                400 | 403 | 409 | 412 | 501 => {
+                    return Ok(ChangeCheck {
+                        source_id: calendar.to_string(),
+                        changed: true,
+                        token: self.token(calendar).await?,
+                    });
+                }
+                _ => {
+                    return Err(SourceError::Unavailable(format!(
+                        "{} answered {status} to sync-collection",
+                        host(&at)
+                    )));
+                }
+            }
+        }
+        let token = self.token(calendar).await?;
+        Ok(ChangeCheck {
+            source_id: calendar.to_string(),
+            changed: token.is_none() || token.as_ref() != known,
+            token,
+        })
+    }
+}
+
 /// Builds CalDAV sources; the daemon gets one from its options so tests can script servers.
 pub trait CalDavFactory: Send + Sync {
     /// Discover the calendar home and event calendars (checks the credentials).
@@ -550,6 +676,19 @@ impl CalendarSource for CalDav {
                 for ics in self.query(id, &range).await? {
                     out.extend(crate::ical::expand(&ics, id, &range, zone));
                 }
+            }
+            Ok(out)
+        })
+    }
+
+    fn check_changes<'a>(
+        &'a self,
+        calendars: &'a [(String, Option<ChangeToken>)],
+    ) -> BoxFuture<'a, Result<Vec<ChangeCheck>, SourceError>> {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(calendars.len());
+            for (id, known) in calendars {
+                out.push(self.check(id, known.as_ref()).await?);
             }
             Ok(out)
         })
@@ -758,5 +897,129 @@ END:VCALENDAR]]></C:calendar-data><displayname>R&amp;D</displayname></prop><stat
         assert_eq!(v[0].href, "/a/1.ics");
         assert!(v[0].calendar_data.as_deref().unwrap().contains("A & B"));
         assert_eq!(v[0].displayname.as_deref(), Some("R&D"));
+    }
+
+    /// A server for change checks: `/cal/sync/` has a sync-token `tok-<v>` (and a ctag),
+    /// `/cal/ctag/` only a ctag `c-<v>`; `v` is the shared version. A sync-collection from
+    /// `tok-bad` is refused with 403 (expired token). Logs method, path, Depth and body.
+    async fn change_server() -> (String, Arc<std::sync::atomic::AtomicUsize>, Log) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let version = Arc::new(AtomicUsize::new(1));
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let (v2, l2) = (version.clone(), log.clone());
+        let app = axum::Router::new().fallback(
+            move |m: HMethod, uri: Uri, h: HeaderMap, body: Bytes| {
+                let (v, log) = (v2.load(Ordering::SeqCst), l2.clone());
+                async move {
+                    let body = String::from_utf8_lossy(&body).to_string();
+                    let depth = h
+                        .get("depth")
+                        .and_then(|d| d.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    log.lock().unwrap().push((
+                        m.to_string(),
+                        uri.path().to_string(),
+                        depth,
+                        String::new(),
+                        body.clone(),
+                    ));
+                    match (m.as_str(), uri.path()) {
+                        ("PROPFIND", "/cal/sync/") => ms(&format!(
+                            r#"<d:response><d:href>/cal/sync/</d:href><d:propstat><d:prop><d:sync-token>tok-{v}</d:sync-token><cs:getctag xmlns:cs="http://calendarserver.org/ns/">c-{v}</cs:getctag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#
+                        )),
+                        ("PROPFIND", "/cal/ctag/") => ms(&format!(
+                            r#"<d:response><d:href>/cal/ctag/</d:href><d:propstat><d:prop><cs:getctag xmlns:cs="http://calendarserver.org/ns/">c-{v}</cs:getctag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><d:sync-token/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>"#
+                        )),
+                        ("REPORT", "/cal/sync/") if body.contains("tok-bad") => {
+                            (StatusCode::FORBIDDEN, "valid-sync-token").into_response()
+                        }
+                        ("REPORT", "/cal/sync/") => {
+                            let members = if body.contains(&format!(">tok-{v}<")) {
+                                String::new()
+                            } else {
+                                r#"<d:response><d:href>/cal/sync/1.ics</d:href><d:propstat><d:prop><d:getetag>"2"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#.to_string()
+                            };
+                            ms(&format!("{members}<d:sync-token>tok-{v}</d:sync-token>"))
+                        }
+                        _ => (StatusCode::NOT_FOUND, "").into_response(),
+                    }
+                }
+            },
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/"), version, log)
+    }
+
+    /// calendar-read "Sync token detects a change".
+    #[tokio::test]
+    async fn sync_token_detects_a_change() {
+        use std::sync::atomic::Ordering;
+        let (url, version, log) = change_server().await;
+        let dav = CalDav::new(&url, None, creds("pw")).unwrap();
+        let cal = format!("{url}cal/sync/");
+        let first = dav.check(&cal, None).await.unwrap();
+        assert!(first.changed, "no token known yet");
+        assert_eq!(first.token, Some(ChangeToken::Sync("tok-1".into())));
+        let same = dav.check(&cal, first.token.as_ref()).await.unwrap();
+        assert!(!same.changed);
+        assert_eq!(same.token, first.token);
+        version.store(2, Ordering::SeqCst);
+        let moved = dav.check(&cal, same.token.as_ref()).await.unwrap();
+        assert!(moved.changed);
+        assert_eq!(moved.token, Some(ChangeToken::Sync("tok-2".into())));
+        let log = log.lock().unwrap();
+        let reports: Vec<_> = log.iter().filter(|r| r.0 == "REPORT").collect();
+        assert_eq!(reports.len(), 2, "one sync-collection per known token");
+        assert!(reports.iter().all(|r| r.2 == "0"
+            && r.4.contains("<d:sync-collection")
+            && r.4.contains("<d:sync-level>1</d:sync-level>")));
+        assert!(!log.iter().any(|r| r.4.contains("calendar-query")));
+    }
+
+    /// calendar-read "Unchanged calendar is not fetched" (protocol part: getctag).
+    #[tokio::test]
+    async fn ctag_unchanged_is_unchanged() {
+        use std::sync::atomic::Ordering;
+        let (url, version, log) = change_server().await;
+        let dav = CalDav::new(&url, None, creds("pw")).unwrap();
+        let cal = format!("{url}cal/ctag/");
+        let known = vec![(cal.clone(), Some(ChangeToken::Ctag("c-1".into())))];
+        let v = dav.check_changes(&known).await.unwrap();
+        assert_eq!(v.len(), 1);
+        assert!(!v[0].changed);
+        version.store(3, Ordering::SeqCst);
+        let v = dav.check_changes(&known).await.unwrap();
+        assert!(v[0].changed);
+        assert_eq!(v[0].token, Some(ChangeToken::Ctag("c-3".into())));
+        let log = log.lock().unwrap();
+        assert!(
+            log.iter().all(|r| r.0 == "PROPFIND" && r.2 == "0"),
+            "{log:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_sync_token_falls_back() {
+        let (url, _, _) = change_server().await;
+        let dav = CalDav::new(&url, None, creds("pw")).unwrap();
+        let cal = format!("{url}cal/sync/");
+        let c = dav
+            .check(&cal, Some(&ChangeToken::Sync("tok-bad".into())))
+            .await
+            .unwrap();
+        assert!(c.changed);
+        assert_eq!(c.token, Some(ChangeToken::Sync("tok-1".into())));
+    }
+
+    #[test]
+    fn multistatus_sync_token_and_ctag() {
+        let xml = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a/</d:href><d:propstat><d:prop><x:getctag xmlns:x="http://calendarserver.org/ns/">c1</x:getctag><d:sync-token>s1</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>top</d:sync-token></d:multistatus>"#;
+        let (v, top) = parse_multistatus_token(xml).unwrap();
+        assert_eq!(v[0].ctag.as_deref(), Some("c1"));
+        assert_eq!(v[0].sync_token.as_deref(), Some("s1"));
+        assert_eq!(top.as_deref(), Some("top"));
     }
 }

@@ -653,7 +653,7 @@ impl Reviews {
         let today = as_of.date();
         let from = today.tomorrow().unwrap_or(today);
         let to = from.checked_add(AHEAD_DAYS.days()).unwrap_or(from);
-        let calendar = range_calendar(&self.calendar, &self.time, from, to).await;
+        let calendar = range_calendar(&self.calendar, &self.time, from, to, false).await;
         let (inbox, items, projects) = self
             .store
             .call(|db| {

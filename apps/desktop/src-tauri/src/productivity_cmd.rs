@@ -16,6 +16,8 @@ use crate::core::{Core, Result};
 pub const REMINDER: &str = "reminder";
 /// Event to the main window: a scheduled weekly review is ready (payload: its id).
 pub const REVIEW_READY: &str = "review-ready";
+/// Event to the main window: the calendar changed (payload: the days, `YYYY-MM-DD`).
+pub const CALENDAR_CHANGED: &str = "calendar-changed";
 
 #[tauri::command]
 pub async fn review_current(core: State<'_, Core>) -> Result<Option<Review>> {
@@ -129,10 +131,15 @@ pub async fn backup_now(core: State<'_, Core>) -> Result<BackupDone> {
     core.backup_now().await
 }
 
-/// Follow `/v1/reminders/events` and `/v1/reviews/events` for the app's lifetime: each event
-/// goes to the main window (toast, lists) and to a system notification.
+/// Follow `/v1/reminders/events`, `/v1/reviews/events` and `/v1/calendar/changes` for the
+/// app's lifetime: each event goes to the main window (toast, lists, Today's calendar) and,
+/// except calendar changes, to a system notification.
 pub fn spawn_watchers(app: &AppHandle) {
-    for path in ["/v1/reminders/events", "/v1/reviews/events"] {
+    for path in [
+        "/v1/reminders/events",
+        "/v1/reviews/events",
+        "/v1/calendar/changes",
+    ] {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let core = app.state::<Core>();
@@ -142,12 +149,14 @@ pub fn spawn_watchers(app: &AppHandle) {
 }
 
 fn deliver(app: &AppHandle, ev: &DaemonEvent) {
-    let (title, body) = notification_text(ev);
-    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+    if let Some((title, body)) = notification_text(ev)
+        && let Err(e) = app.notification().builder().title(title).body(body).show()
+    {
         eprintln!("lh-desktop: notification failed: {e}");
     }
     let _ = match ev {
         DaemonEvent::Reminder(r) => app.emit_to(MAIN, REMINDER, r),
         DaemonEvent::ReviewReady { id } => app.emit_to(MAIN, REVIEW_READY, id),
+        DaemonEvent::CalendarChanged { days } => app.emit_to(MAIN, CALENDAR_CHANGED, days),
     };
 }

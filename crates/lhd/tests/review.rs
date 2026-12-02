@@ -118,6 +118,7 @@ async fn open(settings: &str, now: i64, telegram: Option<Arc<dyn BriefChannel>>)
         )),
         secrets: Arc::new(MemoryStore::new()),
         caldav: Arc::new(FakeCalDav::new(dav, "app-password")),
+        timing: lhd::calendar::Timing::default(),
     };
     let (model, calls) = common::fake_model();
     let clock = Arc::new(AtomicI64::new(now));

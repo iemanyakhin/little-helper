@@ -1282,7 +1282,8 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         d.progress.next_reflection = '2026-12-11'
         return { reflection: ref, detail: d }
       }
-      case 'calendar_today': {
+      case 'calendar_today':
+      case 'calendar_sync': {
         const c = opts.calendar
         if (!c) return { connected: false, events: null }
         if (c.error) throw err(c.error, `fake calendar read failed: ${c.error}`)

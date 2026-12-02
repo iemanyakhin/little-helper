@@ -7,7 +7,7 @@ use futures::future::BoxFuture;
 use jiff::tz::TimeZone;
 
 use crate::caldav::{CalDavFactory, Credentials, Discovered};
-use crate::{CalendarInfo, CalendarSource, Event, Range, SourceError};
+use crate::{CalendarInfo, CalendarSource, ChangeCheck, ChangeToken, Event, Range, SourceError};
 
 /// A source with fixed calendars and events; it can be switched to fail.
 #[derive(Default)]
@@ -16,6 +16,10 @@ pub struct FakeSource {
     pub events: Mutex<Vec<Event>>,
     fail: AtomicBool,
     queries: AtomicUsize,
+    /// Gives a ctag (the version) per calendar when set.
+    versioned: AtomicBool,
+    version: AtomicUsize,
+    checks: AtomicUsize,
 }
 
 impl FakeSource {
@@ -35,6 +39,21 @@ impl FakeSource {
     /// Number of event queries made.
     pub fn queries(&self) -> usize {
         self.queries.load(Ordering::SeqCst)
+    }
+
+    /// Answer change checks with a ctag (the version) instead of "always changed".
+    pub fn set_versioned(&self, on: bool) {
+        self.versioned.store(on, Ordering::SeqCst);
+    }
+
+    /// Change the ctag of every calendar (an edit on the server).
+    pub fn bump(&self) {
+        self.version.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Number of change checks made.
+    pub fn checks(&self) -> usize {
+        self.checks.load(Ordering::SeqCst)
     }
 
     fn check(&self) -> Result<(), SourceError> {
@@ -75,6 +94,26 @@ impl CalendarSource for FakeSource {
                 .filter(|e| calendars.is_empty() || calendars.contains(&e.calendar))
                 .filter(|e| e.when.overlaps(&range, zone))
                 .cloned()
+                .collect())
+        })
+    }
+
+    fn check_changes<'a>(
+        &'a self,
+        calendars: &'a [(String, Option<ChangeToken>)],
+    ) -> BoxFuture<'a, Result<Vec<ChangeCheck>, SourceError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            let versioned = self.versioned.load(Ordering::SeqCst);
+            let v = ChangeToken::Ctag(self.version.load(Ordering::SeqCst).to_string());
+            Ok(calendars
+                .iter()
+                .map(|(id, known)| ChangeCheck {
+                    source_id: id.clone(),
+                    changed: !versioned || known.as_ref() != Some(&v),
+                    token: versioned.then(|| v.clone()),
+                })
                 .collect())
         })
     }

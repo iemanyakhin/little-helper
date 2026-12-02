@@ -748,6 +748,16 @@ impl Core {
         })
     }
 
+    /// Re-read the calendars (`POST /v1/calendar/sync`, add-calendar-live-updates), then
+    /// today's calendar as [`Core::calendar_today`].
+    pub async fn calendar_sync(&self) -> Result<TodayCalendar> {
+        let d = self.daemon();
+        if !d.calendar_accounts().await?.accounts.is_empty() {
+            d.calendar_sync().await?;
+        }
+        self.calendar_today().await
+    }
+
     /// Today's latest brief (`GET /v1/briefs/today`, spec: daily-brief); `None` before the
     /// first brief of the day.
     pub async fn brief_today(&self) -> Result<Option<Brief>> {
