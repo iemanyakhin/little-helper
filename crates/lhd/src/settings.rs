@@ -71,6 +71,25 @@ pub struct SettingsFile {
     /// daemon-insights, "UI mode setting").
     #[serde(default)]
     pub ui: UiSettings,
+    /// Workspace projects (spec: projects, "Projects root setting").
+    #[serde(default)]
+    pub projects: ProjectsSettings,
+}
+
+/// `projects:` section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectsSettings {
+    /// Parent folder of new projects (`~` is the home directory).
+    pub root: String,
+}
+
+impl Default for ProjectsSettings {
+    fn default() -> Self {
+        ProjectsSettings {
+            root: "~/Projects".into(),
+        }
+    }
 }
 
 /// `ui:` section.
@@ -784,6 +803,13 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
     }
     if s.backup.retry_s == 0 {
         bad("backup.retry_s", "must be at least 1".into());
+    }
+    let root = s.projects.root.trim();
+    if !(root.starts_with('/') || root == "~" || root.starts_with("~/")) {
+        bad(
+            "projects.root",
+            "must be an absolute path or start with ~/".into(),
+        );
     }
     if let Some(tz) = &s.time.tz
         && jiff::tz::TimeZone::get(tz).is_err()

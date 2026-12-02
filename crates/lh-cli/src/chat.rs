@@ -122,6 +122,7 @@ async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<Thread, Fai
         &ThreadPatch {
             project_id: Some(pid),
             model: None,
+            workspace_id: None,
         },
     )
     .await
@@ -198,6 +199,7 @@ async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
                         &ThreadPatch {
                             project_id: None,
                             model: Some(Some(cmd.args.clone())),
+                            workspace_id: None,
                         },
                     )
                     .await?;

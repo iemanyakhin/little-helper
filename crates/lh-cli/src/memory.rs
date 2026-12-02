@@ -180,6 +180,7 @@ pub async fn add(
                     entities,
                     private,
                     pinned,
+                    scope: None,
                 },
             )
             .await?;

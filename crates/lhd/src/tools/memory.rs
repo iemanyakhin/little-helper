@@ -35,6 +35,22 @@ fn text_arg(args: &Value) -> Result<String, String> {
     Ok(t)
 }
 
+/// The scope a `memory_remember` call stores into (spec: project-memory, "Project memory
+/// scope"): `project` needs a thread linked to a project.
+fn scope_arg(args: &Value, ctx: &ToolCtx) -> Result<String, String> {
+    match args.get("scope").and_then(Value::as_str).unwrap_or("user") {
+        "user" => Ok(lh_memory::USER_SCOPE.into()),
+        "project" => match &ctx.workspace_id {
+            Some(id) => Ok(lh_projects::scope_of(id)),
+            None => Err(
+                "scope `project` needs a conversation linked to a project; this one is not (use scope user)"
+                    .into(),
+            ),
+        },
+        other => Err(format!("unknown scope `{other}` (user or project)")),
+    }
+}
+
 fn entities_arg(args: &Value) -> Vec<String> {
     args.get("entities")
         .and_then(Value::as_array)
@@ -73,7 +89,8 @@ impl Tool for Remember {
             "properties": {
                 "text": {"type": "string", "description": "The fact, one short sentence (at most 500 characters)."},
                 "kind": {"type": "string", "enum": ["preference", "fact", "person", "rule", "other"], "description": "Default: fact."},
-                "entities": {"type": "array", "items": {"type": "string"}, "description": "Short names of what the fact is about (a person, a city, a project)."}
+                "entities": {"type": "array", "items": {"type": "string"}, "description": "Short names of what the fact is about (a person, a city, a project)."},
+                "scope": {"type": "string", "enum": ["user", "project"], "description": "user (default): about the user, seen everywhere. project: about the project this conversation is linked to (its files, rules, decisions); seen only in that project."}
             },
             "required": ["text"],
             "additionalProperties": false
@@ -94,11 +111,19 @@ impl Tool for Remember {
         let kind =
             parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
         let ents = lh_memory::normalize_entities(&entities_arg(args));
+        let scope = scope_arg(args, ctx)?;
         let mut d = format!(
             "{}\n{}",
             tr!(lang, "approval.remember", text = text),
             tr!(lang, "approval.remember_kind", kind = kind.as_str())
         );
+        if scope != lh_memory::USER_SCOPE {
+            d.push_str(&tr!(
+                lang,
+                "approval.remember_project",
+                name = ctx.workspace_name.as_deref().unwrap_or(&scope)
+            ));
+        }
         if !ents.is_empty() {
             d.push_str(&tr!(
                 lang,
@@ -114,6 +139,7 @@ impl Tool for Remember {
             let text = text_arg(&args)?;
             let kind =
                 parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
+            let scope = scope_arg(&args, ctx)?;
             let f = NewFact {
                 text,
                 kind,
@@ -126,6 +152,7 @@ impl Tool for Remember {
                 confidence: 1.0,
                 private: lh_memory::extract::sensitive(args["text"].as_str().unwrap_or("")),
                 pinned: false,
+                scope,
             };
             let fact = self.memory.add(f).await.map_err(|e| e.to_string())?;
             Ok(json!({"fact_id": fact.id, "text": fact.text}).to_string())
@@ -256,6 +283,11 @@ impl Tool for Search {
             let facts: Vec<Value> = found
                 .into_iter()
                 .filter(|h| ctx.model_local || !h.fact.private)
+                // only the user scope and this thread's project (spec: project-memory)
+                .filter(|h| {
+                    let s = ctx.workspace_id.as_deref().map(lh_projects::scope_of);
+                    crate::memory::in_scopes(&h.fact, s.as_deref())
+                })
                 .map(|h| {
                     let current = h.fact.is_current();
                     let score = (h.score * 10_000.0).round() / 10_000.0;

@@ -1,0 +1,8 @@
+name: general
+description: Общий проект — папка с README и инструкциями для агента
+variables:
+  - { name: description, prompt: "О чём проект (одна строка)", default: "" }
+files: ./files
+skills: []
+policy: { privacy: normal, default_model: auto }
+post_create: []

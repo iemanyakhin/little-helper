@@ -134,6 +134,29 @@ pub async fn project_block(t: &Threads, project_id: &str) -> Option<String> {
     Some(s)
 }
 
+/// The workspace project lines of the system prompt (spec: workspace-links, "Project block
+/// in the prompt"): name, folder, memory scope and the bounded start of `AGENTS.md`.
+pub fn workspace_block(w: &crate::store::workspaces::WorkspaceRow) -> String {
+    let dir = Path::new(&w.path);
+    let scope = lh_projects::scope_of(&w.id);
+    if !dir.is_dir() {
+        return format!(
+            "Проект: {} (папка недоступна: {}; память проекта: {scope})",
+            w.name, w.path
+        );
+    }
+    let mut s = format!(
+        "Проект: {} (папка: {}; память проекта: {scope}). Разговор привязан к этому проекту пользователем; факты о проекте запоминай с scope project.",
+        w.name, w.path
+    );
+    if let Some(a) =
+        lh_projects::project::agents_summary(dir, lh_projects::project::AGENTS_SUMMARY_BYTES)
+    {
+        let _ = write!(s, "\nИнструкции проекта (AGENTS.md, начало):\n{a}");
+    }
+    s
+}
+
 /// `GET /v1/composer/commands`: built-in commands and tools whose module is on.
 pub fn commands(t: &Threads) -> ComposerCommands {
     let active = t.active_modules();
@@ -258,6 +281,50 @@ pub async fn search(
     let mut groups = Vec::new();
     let prod = productivity_on(t);
     let sources = t.sources();
+    // workspace projects first (spec: workspace-links), each with its outcomes as subtitle
+    {
+        let (rows, links, outcomes) = t
+            .store()
+            .call(move |db| {
+                Ok((
+                    db.list_workspaces()?,
+                    db.outcome_links()?,
+                    if prod {
+                        db.list_projects(Some("active"))?
+                    } else {
+                        Vec::new()
+                    },
+                ))
+            })
+            .await
+            .map_err(internal)?;
+        let items: Vec<ContextItem> = rows
+            .iter()
+            .filter(|w| matches(&w.name))
+            .take(PICK_LIMIT)
+            .map(|w| {
+                let mine: Vec<&str> = outcomes
+                    .iter()
+                    .filter(|p| links.iter().any(|(pid, wid)| pid == &p.id && wid == &w.id))
+                    .map(|p| p.outcome.as_str())
+                    .collect();
+                ContextItem {
+                    kind: "workspace".into(),
+                    id: w.id.clone(),
+                    title: w.name.clone(),
+                    subtitle: Some(if mine.is_empty() {
+                        w.path.clone()
+                    } else {
+                        format!("Результаты: {}", mine.join(", "))
+                    }),
+                    private: false,
+                    disabled: false,
+                    reason: None,
+                }
+            })
+            .collect();
+        groups.push(("workspaces", "Проекты", items));
+    }
     if prod && sources.is_some() {
         let (items, projects, contexts) = t
             .store()
@@ -300,7 +367,7 @@ pub async fn search(
             })
             .collect();
         groups.push(("tasks", "Задачи", tasks));
-        groups.push(("projects", "Проекты", projects));
+        groups.push(("projects", "Результаты", projects));
         let cq = fq.trim_start_matches('@').to_string();
         let contexts: Vec<ContextItem> = contexts
             .into_iter()
@@ -469,6 +536,15 @@ async fn resolve_one(
                 let _ = write!(b, "\nзаметки: {n}");
             }
             Ok((b, false))
+        }
+        "workspace" => {
+            let row = t
+                .store()
+                .call(move |db| db.get_workspace(&id))
+                .await
+                .map_err(internal)?
+                .ok_or_else(not_found)?;
+            Ok((workspace_block(&row), false))
         }
         "project" => {
             needs_module("project")?;

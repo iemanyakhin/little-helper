@@ -12,6 +12,7 @@ pub mod fs_policy;
 pub mod goals;
 pub mod inbox;
 pub mod memory;
+pub mod projects;
 pub mod reminders;
 pub mod settings;
 pub mod shell;
@@ -89,6 +90,9 @@ pub struct ToolCtx {
     /// Task project the thread is linked to (spec: composer-context): task tools default new
     /// tasks to it.
     pub project_id: Option<String>,
+    /// Effective workspace project of the thread (spec: workspace-links) and its name.
+    pub workspace_id: Option<String>,
+    pub workspace_name: Option<String>,
     /// Language of texts for the user, such as approval descriptions (`ui.language`).
     pub lang: lh_core::i18n::Lang,
 }

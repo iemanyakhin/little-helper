@@ -16,6 +16,7 @@ mod localtime;
 mod mcp;
 mod memory;
 mod models;
+mod project;
 mod remind;
 mod review;
 mod secrets;
@@ -212,6 +213,33 @@ enum Command {
         /// Print JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Projects: folders with their own memory and AGENTS.md (new, add, list, show, open,
+    /// rename, rm, link, unlink, sync). Task projects (outcomes) are `lh projects`.
+    Project {
+        #[command(subcommand)]
+        command: project::ProjectCommand,
+    },
+    /// Create a project from a template: `lh new --template documents "Отчёт Q4"`.
+    New {
+        name: String,
+        #[arg(long, short)]
+        template: Option<String>,
+        /// Parent folder (default: projects.root, ~/Projects).
+        #[arg(long = "in")]
+        location: Option<String>,
+        #[arg(long = "var", value_name = "NAME=VALUE")]
+        vars: Vec<String>,
+        /// Run the template's post-create commands without asking.
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Project templates: list, show, save.
+    Template {
+        #[command(subcommand)]
+        command: project::TemplateCommand,
     },
     /// What you are waiting for from other people, by follow-up date.
     Waiting {
@@ -853,6 +881,16 @@ async fn main() -> ExitCode {
             .await
         }
         Command::Projects { all, json } => tasks::projects(&cli.daemon, all, json).await,
+        Command::Project { command } => project::run(&cli.daemon, command).await,
+        Command::New {
+            name,
+            template,
+            location,
+            vars,
+            yes,
+            json,
+        } => project::new(&cli.daemon, name, template, location, vars, yes, json).await,
+        Command::Template { command } => project::template(&cli.daemon, command).await,
         Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,

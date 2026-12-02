@@ -119,6 +119,8 @@ pub struct Memory {
     last_us: Mutex<i64>,
     /// Signalled after every successful write (the backup task debounces on it).
     changed: Arc<tokio::sync::Notify>,
+    /// Bumped after every write (project memory export follows it; spec: project-memory).
+    version: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
 /// Open the configured engine under `<data>/memory/`. A store held by another process fails
@@ -147,6 +149,11 @@ fn all_facts(g: &dyn MemoryGraph) -> lh_memory::Result<Vec<Fact>> {
         include_history: true,
         ..Filter::default()
     })
+}
+
+/// Whether a model call of a thread in `project_scope` (none: unlinked thread) may see `f`.
+pub fn in_scopes(f: &Fact, project_scope: Option<&str>) -> bool {
+    f.scope == lh_memory::USER_SCOPE || project_scope.is_some_and(|s| f.scope == s)
 }
 
 /// A fact found by search, with its fused score.
@@ -178,6 +185,7 @@ impl Memory {
             clock,
             last_us: Mutex::new(i64::MIN),
             changed: Arc::new(tokio::sync::Notify::new()),
+            version: Arc::new(tokio::sync::watch::Sender::new(0)),
         })
     }
 
@@ -214,9 +222,11 @@ impl Memory {
     ) -> Result<T> {
         let idx = self.index.clone();
         let changed = self.changed.clone();
+        let version = self.version.clone();
         self.call(move |g| {
             let (out, ch) = f(g)?;
             changed.notify_one();
+            version.send_modify(|v| *v += 1);
             let r = match &ch {
                 Changed::Put(v) => idx.put(v),
                 Changed::Removed(ids) => idx.remove(ids),
@@ -235,6 +245,45 @@ impl Memory {
         self.changed.clone()
     }
 
+    /// A receiver of the write counter (bumped after every write).
+    pub fn versions(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.version.subscribe()
+    }
+
+    /// Import facts (a cloned project's `.lh/memory/`) that the store does not have yet;
+    /// returns how many were imported. Chains are imported as they are.
+    pub async fn import_missing(&self, facts: Vec<Fact>) -> Result<usize> {
+        self.write(move |g| {
+            let mut new = Vec::new();
+            for f in facts {
+                if g.get(&f.id)?.is_none() {
+                    new.push(f);
+                }
+            }
+            if new.is_empty() {
+                return Ok((0, Changed::Put(Vec::new())));
+            }
+            g.import(&new)?;
+            let n = new.len();
+            Ok((n, Changed::Put(new)))
+        })
+        .await
+    }
+
+    /// How many of `facts` the store does not have.
+    pub async fn count_missing(&self, facts: Vec<Fact>) -> Result<usize> {
+        self.call(move |g| {
+            let mut n = 0;
+            for f in &facts {
+                if g.get(&f.id)?.is_none() {
+                    n += 1;
+                }
+            }
+            Ok(n)
+        })
+        .await
+    }
+
     /// Every fact, current and past.
     pub async fn all(&self) -> Result<Vec<Fact>> {
         self.call(|g| all_facts(g)).await
@@ -245,6 +294,7 @@ impl Memory {
     pub async fn replace_all(&self, facts: Vec<Fact>) -> Result<()> {
         let idx = self.index.clone();
         let changed = self.changed.clone();
+        let version = self.version.clone();
         self.call(move |g| {
             for f in all_facts(g)? {
                 if g.get(&f.id)?.is_some() {
@@ -254,6 +304,7 @@ impl Memory {
             let r = g.import(&facts);
             idx.rebuild(&all_facts(g)?)?;
             changed.notify_one();
+            version.send_modify(|v| *v += 1);
             r
         })
         .await
@@ -298,6 +349,7 @@ impl Memory {
         query: &str,
         local: bool,
         budget: usize,
+        project_scope: Option<&str>,
     ) -> Result<Option<context::Block>> {
         let o = SearchOptions {
             limit: CONTEXT_CANDIDATES,
@@ -317,14 +369,19 @@ impl Memory {
                 Ok(v)
             })
             .await?;
-        // the store has the last word on privacy and validity
-        let ok = |f: &Fact| f.is_current() && (local || !f.private);
-        let pinned: Vec<Fact> = pinned.into_iter().filter(|f| ok(f)).collect();
-        let ranked: Vec<Fact> = ranked
+        // the store has the last word on privacy and validity; only the user scope and the
+        // thread's project scope are seen, project facts first (spec: project-memory,
+        // "Retrieval scope order")
+        let ok = |f: &Fact| f.is_current() && (local || !f.private) && in_scopes(f, project_scope);
+        let first = |f: &Fact| project_scope.is_some_and(|s| f.scope == s);
+        let mut pinned: Vec<Fact> = pinned.into_iter().filter(|f| ok(f)).collect();
+        pinned.sort_by_key(|f| !first(f));
+        let mut ranked: Vec<Fact> = ranked
             .into_iter()
             .map(|h| h.fact)
             .filter(|f| ok(f))
             .collect();
+        ranked.sort_by_key(|f| !first(f)); // stable: search order within each group
         Ok(context::build(&pinned, &ranked, budget))
     }
 
@@ -386,6 +443,7 @@ impl Memory {
             confidence: 1.0,
             private: old.private,
             pinned: old.pinned,
+            scope: old.scope,
         };
         self.supersede(id.to_string(), new).await
     }
@@ -482,6 +540,7 @@ impl Memory {
             confidence: 1.0,
             private: c.private,
             pinned: false,
+            scope: lh_memory::USER_SCOPE.into(),
         };
         let replace = match &c.replaces {
             Some(r) => self.get(r).await.ok().filter(|f| f.is_current()),

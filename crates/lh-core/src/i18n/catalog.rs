@@ -150,7 +150,27 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "; о чём: {list}",
         "; about: {list}",
     ),
+    (
+        "approval.remember_project",
+        "; в памяти проекта «{name}»",
+        "; in the memory of project «{name}»",
+    ),
     ("approval.forget", "Забыть: {text}", "Forget: {text}"),
+    (
+        "approval.project_create",
+        "Создать проект «{name}» по шаблону {template} в папке {path}",
+        "Create project «{name}» from template {template} in {path}",
+    ),
+    (
+        "approval.project_post_create",
+        "После создания выполнятся команды: {list}",
+        "After creating, these commands run: {list}",
+    ),
+    (
+        "approval.project_git_template",
+        "Шаблон загрузится из git; его команды после создания не выполнятся без отдельного подтверждения",
+        "The template is fetched from git; its post-create commands will not run without a separate approval",
+    ),
     // ---- error hints (the code stays as is; spec: localization)
     (
         "error.module_disabled",

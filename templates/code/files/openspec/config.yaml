@@ -1,0 +1,6 @@
+schema: spec-driven
+
+context: |
+  {{ project_name }}{% if description %}: {{ description }}{% endif %}
+  Language: {{ language }}. License: {{ license }}.
+  Every scenario maps to at least one automated test named after it.

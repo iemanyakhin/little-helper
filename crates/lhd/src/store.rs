@@ -21,6 +21,7 @@ pub mod reminders;
 pub mod review;
 pub mod tasks;
 pub mod telegram;
+pub mod workspaces;
 
 /// File name of the database in the data directory.
 pub const DB_FILE: &str = "lh.db";
@@ -40,6 +41,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0011_goals.sql"),
     include_str!("../migrations/0012_reviews.sql"),
     include_str!("../migrations/0013_reminders.sql"),
+    include_str!("../migrations/0014_workspaces.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").
@@ -134,6 +136,8 @@ fn row_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         project_id: r.get(5)?,
         project: r.get(6)?,
         model: r.get(7)?,
+        workspace_id: r.get(8)?,
+        workspace: r.get(9)?,
     })
 }
 
@@ -150,11 +154,12 @@ fn row_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadEvent> {
 }
 
 /// Thread columns (aliased `t`) with the linked project's outcome (`p`).
-const THREAD_COLS: &str =
-    "t.id, t.title, t.status, t.created_at, t.updated_at, t.project_id, p.outcome, t.model";
+const THREAD_COLS: &str = "t.id, t.title, t.status, t.created_at, t.updated_at, t.project_id, p.outcome, t.model, \
+     t.workspace_id, w.name";
 
 /// `FROM` clause matching [`THREAD_COLS`].
-const THREAD_FROM: &str = "threads t LEFT JOIN task_projects p ON p.id = t.project_id";
+const THREAD_FROM: &str = "threads t LEFT JOIN task_projects p ON p.id = t.project_id \
+     LEFT JOIN workspaces w ON w.id = t.workspace_id";
 
 const CANDIDATE_COLS: &str =
     "id, text, kind, entities, private, thread_id, seq, replaces, created_at, mcp_client";
@@ -229,6 +234,8 @@ impl Db {
             project_id: None,
             project: None,
             model: None,
+            workspace_id: None,
+            workspace: None,
         })
     }
 

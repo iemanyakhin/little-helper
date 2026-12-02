@@ -26,8 +26,20 @@ use serde::{Deserialize, Serialize};
 /// Longest fact text in characters.
 pub const MAX_TEXT_CHARS: usize = 500;
 
-/// The only scope for now (project scopes come in Ф4).
+/// The user's own scope (seen everywhere). Projects have `project:<id>` (spec: project-memory).
 pub const USER_SCOPE: &str = "user";
+
+/// Whether `s` is a scope: `user` or `project:<id>` (id of `[A-Za-z0-9_-]`, at most 64).
+pub fn valid_scope(s: &str) -> bool {
+    s == USER_SCOPE
+        || s.strip_prefix("project:").is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+}
 
 /// What a fact is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -117,6 +129,8 @@ pub struct NewFact {
     pub confidence: f64,
     pub private: bool,
     pub pinned: bool,
+    /// [`USER_SCOPE`] or `project:<id>`. An edit (supersede) keeps the old fact's scope.
+    pub scope: String,
 }
 
 impl NewFact {
@@ -130,7 +144,14 @@ impl NewFact {
             confidence: 1.0,
             private: false,
             pinned: false,
+            scope: USER_SCOPE.into(),
         }
+    }
+
+    /// The same fact in another scope.
+    pub fn in_scope(mut self, scope: &str) -> NewFact {
+        self.scope = scope.to_string();
+        self
     }
 
     pub fn with_entities(mut self, e: &[&str]) -> NewFact {
@@ -154,6 +175,12 @@ impl NewFact {
         if !(0.0..=1.0).contains(&self.confidence) {
             return Err(Error::Invalid("confidence must be between 0 and 1".into()));
         }
+        if !valid_scope(&self.scope) {
+            return Err(Error::Invalid(format!(
+                "scope must be `user` or `project:<id>`, not `{}`",
+                self.scope
+            )));
+        }
         self.entities = normalize_entities(&self.entities);
         Ok(self)
     }
@@ -165,7 +192,7 @@ impl NewFact {
             text: self.text,
             kind: self.kind,
             entities: self.entities,
-            scope: USER_SCOPE.into(),
+            scope: self.scope,
             valid_from: now.into(),
             valid_to: None,
             recorded_at: now.into(),
@@ -203,6 +230,8 @@ pub struct Filter {
     pub as_of: Option<String>,
     /// Only facts linked to this entity.
     pub entity: Option<String>,
+    /// Only facts in one of these scopes (`None`: every scope).
+    pub scopes: Option<Vec<String>>,
 }
 
 /// Folding used for text search: lowercase, ё → е.
@@ -230,6 +259,11 @@ impl Filter {
         }
         if let Some(e) = &self.entity
             && !f.entities.contains(&e.trim().to_lowercase())
+        {
+            return false;
+        }
+        if let Some(s) = &self.scopes
+            && !s.contains(&f.scope)
         {
             return false;
         }

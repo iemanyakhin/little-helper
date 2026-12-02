@@ -1,0 +1,10 @@
+name: documents
+description: Документы — входящие файлы в inbox/, готовые в out/, сводки со ссылками на страницы
+variables:
+  - { name: description, prompt: "Что за документы (одна строка)", default: "" }
+files: ./files
+skills: [docx, xlsx, pdf]
+memory_seed: ./seed-facts.md
+policy: { privacy: normal, default_model: auto }
+suggested_location: "~/Documents/Little Helper"
+post_create: []

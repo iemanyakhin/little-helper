@@ -15,6 +15,7 @@ pub mod secrets;
 pub mod sse;
 pub mod tasks;
 pub mod telegram;
+pub mod workspaces;
 
 pub use composer::*;
 pub use inbox::*;
@@ -178,6 +179,12 @@ pub struct Thread {
     /// Model used when a message names none (set by `/model`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Workspace project the thread is linked to directly (spec: workspace-links).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+    /// Name of that workspace project, for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// `POST /v1/threads` body.
@@ -716,6 +723,9 @@ pub struct NewFactRequest {
     pub private: bool,
     #[serde(default)]
     pub pinned: bool,
+    /// `user` (default) or `project:<id>` of a registered project (spec: project-memory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 /// `PATCH /v1/memory/facts/{id}` body: a new version of the fact (absent fields are kept).

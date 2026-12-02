@@ -1,0 +1,10 @@
+name: research
+description: Исследование — источники, заметки и отчёт с цитатами
+variables:
+  - { name: question, prompt: "Главный вопрос исследования", default: "" }
+files: ./files
+skills: [research, citations]
+memory_seed: ./seed-facts.md
+policy: { privacy: normal, default_model: auto }
+suggested_location: "~/Documents/Little Helper"
+post_create: []

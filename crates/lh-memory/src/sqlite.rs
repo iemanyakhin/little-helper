@@ -222,6 +222,8 @@ impl MemoryGraph for SqliteGraph {
             return Err(Error::NotCurrent(old.into()));
         }
         let mut f = new.into_fact(crate::new_id(), now);
+        // an edit never moves a fact to another scope
+        f.scope = o.scope.clone();
         tx.execute(
             "UPDATE facts SET valid_to = ?2 WHERE id = ?1",
             params![old, now],

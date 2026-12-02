@@ -314,6 +314,8 @@ struct ListQuery {
     history: bool,
     as_of: Option<String>,
     entity: Option<String>,
+    /// `user` or `project:<id>`.
+    scope: Option<String>,
 }
 
 async fn list(
@@ -338,6 +340,10 @@ async fn list(
                     None => None,
                 },
                 entity: q.entity.filter(|s| !s.trim().is_empty()),
+                scopes: q
+                    .scope
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| vec![s.trim().to_string()]),
             };
             let facts = t.memory().list(filter).await?;
             Ok(FactList {
@@ -357,6 +363,10 @@ async fn add(State(t): State<Arc<Threads>>, b: Bytes) -> Response {
             entities: req.entities,
             private: req.private,
             pinned: req.pinned,
+            scope: req
+                .scope
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| lh_memory::USER_SCOPE.into()),
             ..NewFact::manual("", lh_memory::Kind::Fact)
         };
         Ok::<_, MemoryError>(wire(t.memory().add(f).await?))

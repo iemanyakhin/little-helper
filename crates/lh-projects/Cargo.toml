@@ -1,0 +1,25 @@
+[package]
+name = "lh-projects"
+description = "Little Helper workspace projects: .lh/project.yaml, templates (built-in, local, git), creation, adoption, project memory files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+lh-memory.workspace = true
+lh-proto.workspace = true
+globset.workspace = true
+minijinja = { version = "3", default-features = false, features = ["builtins", "serde", "std_collections", "fuel"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_norway.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

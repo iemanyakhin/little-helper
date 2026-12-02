@@ -272,6 +272,8 @@ impl MemoryGraph for RelateGraph {
                 return Err(Error::NotCurrent(old.into()));
             }
             let mut f = new.into_fact(lh_memory::new_id(), now);
+            // an edit never moves a fact to another scope
+            f.scope = o.scope.clone();
             c.query_with_params(
                 "MATCH (o:Fact {name: $old}) SET o.valid_to = $now",
                 params(vec![("old", s(old)), ("now", s(now))]),

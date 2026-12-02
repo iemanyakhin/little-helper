@@ -43,6 +43,8 @@ pub mod temporal;
 pub mod testing;
 pub mod threads;
 pub mod tools;
+pub mod workspaces;
+pub mod workspaces_api;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -161,6 +163,7 @@ pub struct Daemon {
     telegram: Arc<telegram::Telegram>,
     reviews: Arc<review::Reviews>,
     reminders: Arc<reminders::Reminders>,
+    workspaces: Arc<workspaces::Workspaces>,
 }
 
 impl Daemon {
@@ -278,6 +281,18 @@ impl Daemon {
         ));
         scheduler.set_reminders(&reminders);
         briefs.set_reminders(&reminders);
+        let workspaces = Arc::new(workspaces::Workspaces::new(
+            store.clone(),
+            memory.clone(),
+            settings.clone(),
+            time.clone(),
+            workspaces::Dirs {
+                data: o.data_dir.clone(),
+                config: o.config_dir.clone(),
+                cache: o.cache_dir.clone(),
+                home: lh_platform::paths::home(),
+            },
+        ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -305,6 +320,8 @@ impl Daemon {
                         .with(Arc::new(tools::settings::SettingsGet(st.clone())))
                         .with(Arc::new(tools::settings::SettingsChange(st)))
                         .with(Arc::new(tools::reminders::ReminderAdd(reminders.clone())))
+                        .with(Arc::new(tools::projects::ProjectList(workspaces.clone())))
+                        .with(Arc::new(tools::projects::ProjectCreate(workspaces.clone())))
                         .with_in(
                             calendar::MODULE,
                             None,
@@ -393,6 +410,9 @@ impl Daemon {
         } else {
             tracing::warn!("no async runtime: automatic memory backup is off");
         }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            workspaces.spawn();
+        }
         if o.run_scheduler {
             if tokio::runtime::Handle::try_current().is_ok() {
                 scheduler.spawn();
@@ -408,6 +428,7 @@ impl Daemon {
             }
         }
         Ok(Daemon {
+            workspaces,
             reminders,
             reviews,
             telegram,
@@ -478,6 +499,10 @@ impl Daemon {
         &self.reminders
     }
 
+    pub fn workspaces(&self) -> &Arc<workspaces::Workspaces> {
+        &self.workspaces
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         self.telegram.stop();
@@ -508,6 +533,7 @@ impl Daemon {
             .merge(telegram_api::routes().with_state(self.telegram.clone()))
             .merge(review_api::routes().with_state(self.reviews.clone()))
             .merge(reminders_api::routes().with_state(self.reminders.clone()))
+            .merge(workspaces_api::routes().with_state(self.workspaces.clone()))
             .merge(
                 secrets_api::routes()
                     .with_state(secrets_api::SecretsState::new(self.telegram.clone())),

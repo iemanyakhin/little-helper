@@ -46,7 +46,15 @@ impl std::fmt::Display for ContextRef {
 }
 
 /// Kinds a [`ContextRef`] may have.
-pub const CONTEXT_KINDS: &[&str] = &["task", "project", "fact", "event", "thread", "file"];
+pub const CONTEXT_KINDS: &[&str] = &[
+    "task",
+    "project",
+    "workspace",
+    "fact",
+    "event",
+    "thread",
+    "file",
+];
 
 /// Most context references in one message.
 pub const MAX_CONTEXT_REFS: usize = 10;
@@ -68,6 +76,13 @@ pub struct ThreadPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub model: Option<Option<String>>,
+    /// Workspace project id the thread is about (spec: workspace-links).
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub workspace_id: Option<Option<String>>,
 }
 
 /// `Some(None)` for an explicit `null`, `None` when the field is absent.

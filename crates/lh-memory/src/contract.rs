@@ -21,6 +21,7 @@ pub fn run_all(open: Open<'_>) {
         ("add_and_get", add_and_get),
         ("list_filters", list_filters),
         ("supersede_and_history", supersede_and_history),
+        ("project_scopes", project_scopes),
         ("as_of", as_of),
         ("end_keeps_history", end_keeps_history),
         ("erase_removes_chain", erase_removes_chain),
@@ -168,6 +169,53 @@ fn supersede_and_history(open: Open<'_>, dir: &Path) {
         .unwrap();
     assert_eq!(g.history(&old.id).unwrap().len(), 3);
     assert_eq!(g.history(&third.id).unwrap()[0].id, old.id);
+}
+
+/// Spec: project-memory, "Project memory scope": the scope is stored, filtered on and kept
+/// by an edit; an invalid scope is refused.
+fn project_scopes(open: Open<'_>, dir: &Path) {
+    let g = open(dir).unwrap();
+    let u = g
+        .add(NewFact::manual("Пью чай", Kind::Preference), T1)
+        .unwrap();
+    let p = g
+        .add(
+            NewFact::manual("Отчёт сдаём в пятницу", Kind::Fact).in_scope("project:p1"),
+            T1,
+        )
+        .unwrap();
+    assert_eq!(u.scope, "user");
+    assert_eq!(g.get(&p.id).unwrap().unwrap().scope, "project:p1");
+    let only = |scopes: &[&str]| -> Vec<String> {
+        g.list(&Filter {
+            scopes: Some(scopes.iter().map(|s| s.to_string()).collect()),
+            ..Filter::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|f| f.text)
+        .collect()
+    };
+    assert_eq!(only(&["project:p1"]), vec!["Отчёт сдаём в пятницу"]);
+    assert_eq!(only(&["user"]), vec!["Пью чай"]);
+    assert!(only(&["project:p2"]).is_empty());
+    // an edit given the user scope stays in the project scope
+    let p2 = g
+        .supersede(
+            &p.id,
+            NewFact::manual("Отчёт сдаём в четверг", Kind::Fact),
+            T2,
+        )
+        .unwrap();
+    assert_eq!(p2.scope, "project:p1");
+    assert_eq!(g.get(&p2.id).unwrap().unwrap().scope, "project:p1");
+    assert!(matches!(
+        g.add(
+            NewFact::manual("x", Kind::Fact).in_scope("project:../x"),
+            T3
+        ),
+        Err(Error::Invalid(_))
+    ));
 }
 
 fn as_of(open: Open<'_>, dir: &Path) {

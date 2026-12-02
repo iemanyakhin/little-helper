@@ -1,0 +1,1 @@
+- Изменения поведения в этом проекте идут через OpenSpec: proposal, design, specs, tasks в openspec/changes/.

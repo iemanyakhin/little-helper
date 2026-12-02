@@ -1,0 +1,12 @@
+name: code
+description: Код со спецификациями OpenSpec (SDD), AGENTS.md для Codex и Claude Code
+variables:
+  - { name: description, prompt: "Что делает программа (одна строка)", default: "" }
+  - { name: language, prompt: "Язык", default: "Rust" }
+  - { name: license, prompt: "Лицензия", default: "MIT" }
+files: ./files
+skills: [openspec]
+memory_seed: ./seed-facts.md
+policy: { privacy: normal, default_model: auto }
+post_create:
+  - openspec init --tools codex,claude --no-animation

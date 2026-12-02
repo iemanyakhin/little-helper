@@ -1272,6 +1272,7 @@ impl Clarify {
                 confidence: 1.0,
                 private: false,
                 pinned: false,
+                scope: lh_memory::USER_SCOPE.into(),
             };
             match self.time.memory.add(f).await {
                 Ok(fact) => {

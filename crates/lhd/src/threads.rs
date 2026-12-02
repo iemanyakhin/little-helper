@@ -325,6 +325,22 @@ impl Threads {
                 .call(move |db| db.set_thread_model(&key, model.as_deref()))
                 .await?;
         }
+        // spec: workspace-links, "Thread linked to a project"
+        if let Some(ws) = p.workspace_id {
+            let ws = ws.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let key = id.to_string();
+            let w = ws.clone();
+            let found = self
+                .store
+                .call(move |db| db.set_thread_workspace(&key, w.as_deref()))
+                .await?;
+            if !found {
+                return Err(ThreadsError::InvalidRequest(format!(
+                    "project {} not found",
+                    ws.unwrap_or_default()
+                )));
+            }
+        }
         self.get(id).await
     }
 
@@ -510,6 +526,7 @@ async fn run_loop(
             local: threads.models.is_local(&post.model),
             memory_ids: None,
             project_id: None,
+            workspace: None,
         };
         if let Err(e) = turn.run(&post, &mut rx).await {
             tracing::error!(thread = %thread_id, "turn failed internally: {e}");
@@ -618,6 +635,8 @@ struct Turn<'a> {
     memory_ids: Option<Vec<String>>,
     /// The thread's project, read before every model call.
     project_id: Option<String>,
+    /// The thread's effective workspace project, read before every model call.
+    workspace: Option<crate::store::workspaces::WorkspaceRow>,
 }
 
 impl Turn<'_> {
@@ -848,11 +867,22 @@ impl Turn<'_> {
                     .join("\n")
             })
             .unwrap_or_default();
+        if let Some(w) = &self.workspace {
+            system.push_str("\n\n");
+            system.push_str(&composer::workspace_block(w));
+        }
         if let Some(pid) = &self.project_id
             && let Some(block) = composer::project_block(self.threads, pid).await
         {
             system.push_str("\n\n");
-            system.push_str(&block);
+            // under a workspace project the outcome is its «Результат» (spec: workspace-links)
+            match block.strip_prefix("Проект: ") {
+                Some(rest) if self.workspace.is_some() => {
+                    system.push_str("Результат: ");
+                    system.push_str(rest);
+                }
+                _ => system.push_str(&block),
+            }
         }
         // the "now" context (and a calendar when the message has a date in it)
         system.push_str("\n\n");
@@ -861,7 +891,15 @@ impl Turn<'_> {
         let block = match self
             .threads
             .memory
-            .context(&query, self.local, budget)
+            .context(
+                &query,
+                self.local,
+                budget,
+                self.workspace
+                    .as_ref()
+                    .map(|w| lh_projects::scope_of(&w.id))
+                    .as_deref(),
+            )
             .await
         {
             Ok(b) => b,
@@ -897,6 +935,16 @@ impl Turn<'_> {
     async fn model_step(&mut self, model: &str, limits: &AgentLimits) -> Result<Step> {
         let events = self.threads.events_after(self.thread_id, 0).await?;
         self.project_id = self.threads.get(self.thread_id).await?.project_id;
+        let tid = self.thread_id.to_string();
+        self.workspace = self
+            .threads
+            .store()
+            .call(move |db| db.thread_workspace(&tid))
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("thread project unreadable: {e}");
+                None
+            });
         let messages = history(&events, self.local);
         let system = self.system_with_memory(&messages).await?;
         let req = ChatRequest {
@@ -962,6 +1010,8 @@ impl Turn<'_> {
             event_seq: self.call_seqs.get(&call.id).copied().unwrap_or(0),
             model_local: self.local,
             project_id: self.project_id.clone(),
+            workspace_id: self.workspace.as_ref().map(|w| w.id.clone()),
+            workspace_name: self.workspace.as_ref().map(|w| w.name.clone()),
             lang: self.threads.settings.lang(),
         }
     }
