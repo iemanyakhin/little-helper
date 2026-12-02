@@ -5,6 +5,7 @@
 mod brief;
 mod calendar;
 pub mod service;
+mod telegram;
 
 use std::fmt;
 use std::path::Path;

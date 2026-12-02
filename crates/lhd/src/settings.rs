@@ -61,6 +61,17 @@ pub struct SettingsFile {
     /// Goal reminders (spec: settings, "Nudge settings schema"; behavior comes later).
     #[serde(default)]
     pub nudges: NudgeSettings,
+    /// Telegram bot (spec: telegram-bot).
+    #[serde(default)]
+    pub telegram: TelegramSettings,
+}
+
+/// `telegram:` section. The bot token is the secret `telegram`, the owner chat is in `lh.db`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelegramSettings {
+    /// Poll the Bot API (`lh telegram pair` turns it on).
+    pub enabled: bool,
 }
 
 /// `modules:` section. Each module is `{enabled, <part>: bool...}` (read generically by

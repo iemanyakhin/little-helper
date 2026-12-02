@@ -1,0 +1,224 @@
+//! A mock Telegram Bot API (`getMe`, `getUpdates` with long polling, `sendMessage`) on a free
+//! loopback port, shared by the lhd and lh-cli Telegram tests.
+#![allow(dead_code)]
+
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{Value, json};
+
+pub const TOKEN: &str = "123456:TEST-token-never-logged";
+
+/// One request the mock received.
+#[derive(Debug, Clone)]
+pub struct Req {
+    pub at: Instant,
+    pub method: String,
+    pub body: Value,
+}
+
+pub struct MockState {
+    pub token: String,
+    pub username: String,
+    updates: Mutex<Vec<Value>>,
+    next_update: AtomicI64,
+    next_message: AtomicI64,
+    pub requests: Mutex<Vec<Req>>,
+    /// `getUpdates` calls to fail with 500 before answering normally.
+    pub fail: AtomicU32,
+    /// `sendMessage` calls with MarkdownV2 to refuse as bad markup.
+    pub reject_markup: AtomicU32,
+}
+
+#[derive(Clone)]
+pub struct Mock {
+    pub url: String,
+    pub state: Arc<MockState>,
+}
+
+fn err(status: StatusCode, description: &str) -> Response {
+    (
+        status,
+        Json(json!({"ok": false, "error_code": status.as_u16(), "description": description})),
+    )
+        .into_response()
+}
+
+async fn handle(
+    State(s): State<Arc<MockState>>,
+    Path((bot, method)): Path<(String, String)>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let body = body.map(|Json(v)| v).unwrap_or(json!({}));
+    s.requests.lock().unwrap().push(Req {
+        at: Instant::now(),
+        method: method.clone(),
+        body: body.clone(),
+    });
+    if bot != format!("bot{}", s.token) {
+        return err(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    match method.as_str() {
+        "getMe" => Json(json!({"ok": true, "result": {"id": 42, "is_bot": true, "first_name": "LH", "username": s.username}})).into_response(),
+        "getUpdates" => {
+            if s
+                .fail
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+            }
+            let offset = body["offset"].as_i64().unwrap_or(0);
+            let timeout = body["timeout"].as_u64().unwrap_or(0);
+            let deadline = Instant::now() + Duration::from_secs(timeout);
+            loop {
+                let got: Vec<Value> = {
+                    let mut u = s.updates.lock().unwrap();
+                    // an offset confirms every earlier update
+                    u.retain(|x| x["update_id"].as_i64().unwrap_or(0) >= offset);
+                    u.clone()
+                };
+                if !got.is_empty() || Instant::now() >= deadline {
+                    return Json(json!({"ok": true, "result": got})).into_response();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        "sendMessage" => {
+            if body["parse_mode"] == "MarkdownV2"
+                && s
+                    .reject_markup
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+            {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "Bad Request: can't parse entities: character '.' is reserved",
+                );
+            }
+            let text = body["text"].as_str().unwrap_or("");
+            if text.is_empty() || text.encode_utf16().count() > 4096 {
+                return err(StatusCode::BAD_REQUEST, "Bad Request: message text is empty or too long");
+            }
+            let id = s.next_message.fetch_add(1, Ordering::SeqCst);
+            Json(json!({"ok": true, "result": {"message_id": id, "chat": {"id": body["chat_id"]}, "text": text}})).into_response()
+        }
+        _ => err(StatusCode::NOT_FOUND, "Not Found"),
+    }
+}
+
+impl Mock {
+    pub async fn start(username: &str) -> Mock {
+        let state = Arc::new(MockState {
+            token: TOKEN.into(),
+            username: username.into(),
+            updates: Mutex::new(vec![]),
+            next_update: AtomicI64::new(1),
+            next_message: AtomicI64::new(1000),
+            requests: Mutex::new(vec![]),
+            fail: AtomicU32::new(0),
+            reject_markup: AtomicU32::new(0),
+        });
+        let app = Router::new()
+            .route("/{bot}/{method}", post(handle))
+            .with_state(state.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        Mock { url, state }
+    }
+
+    /// Queue a text message from a private chat (user id = chat id); its update id.
+    pub fn push_text(&self, chat: i64, text: &str) -> i64 {
+        let id = self.state.next_update.fetch_add(1, Ordering::SeqCst);
+        self.push(json!({
+            "update_id": id,
+            "message": {
+                "message_id": id * 10,
+                "date": 0,
+                "chat": {"id": chat, "type": "private", "first_name": "Owner"},
+                "from": {"id": chat, "is_bot": false, "first_name": "Owner", "username": format!("user{chat}")},
+                "text": text,
+            }
+        }));
+        id
+    }
+
+    /// Queue a message without text (a photo).
+    pub fn push_photo(&self, chat: i64) -> i64 {
+        let id = self.state.next_update.fetch_add(1, Ordering::SeqCst);
+        self.push(json!({
+            "update_id": id,
+            "message": {
+                "message_id": id * 10,
+                "date": 0,
+                "chat": {"id": chat, "type": "private"},
+                "photo": [{"file_id": "x", "width": 1, "height": 1}],
+            }
+        }));
+        id
+    }
+
+    pub fn push(&self, update: Value) {
+        self.state.updates.lock().unwrap().push(update);
+    }
+
+    /// Make the next update ids start at `n`.
+    pub fn set_next_update(&self, n: i64) {
+        self.state.next_update.store(n, Ordering::SeqCst);
+    }
+
+    pub fn calls(&self, method: &str) -> Vec<Req> {
+        self.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.method == method)
+            .cloned()
+            .collect()
+    }
+
+    /// `sendMessage` bodies to `chat`.
+    pub fn sent_to(&self, chat: i64) -> Vec<Value> {
+        self.calls("sendMessage")
+            .into_iter()
+            .filter(|r| r.body["chat_id"] == chat)
+            .map(|r| r.body)
+            .collect()
+    }
+
+    /// Wait until `chat` got at least `n` messages (at most `within`).
+    pub async fn wait_sent(&self, chat: i64, n: usize, within: Duration) -> Vec<Req> {
+        let end = Instant::now() + within;
+        loop {
+            let got: Vec<Req> = self
+                .calls("sendMessage")
+                .into_iter()
+                .filter(|r| r.body["chat_id"] == chat)
+                .collect();
+            if got.len() >= n || Instant::now() >= end {
+                return got;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Wait until `getUpdates` was called at least `n` times.
+    pub async fn wait_polls(&self, n: usize, within: Duration) -> Vec<Req> {
+        let end = Instant::now() + within;
+        loop {
+            let got = self.calls("getUpdates");
+            if got.len() >= n || Instant::now() >= end {
+                return got;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}

@@ -16,6 +16,7 @@ pub mod brief;
 pub mod calendar;
 mod inbox;
 pub mod tasks;
+pub mod telegram;
 
 /// File name of the database in the data directory.
 pub const DB_FILE: &str = "lh.db";
@@ -30,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0006_tasks_lists.sql"),
     include_str!("../migrations/0007_calendar.sql"),
     include_str!("../migrations/0008_brief.sql"),
+    include_str!("../migrations/0009_telegram.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

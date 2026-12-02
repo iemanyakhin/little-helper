@@ -25,6 +25,8 @@ pub mod settings_api;
 pub mod store;
 pub mod tasks;
 pub mod tasks_api;
+pub mod telegram;
+pub mod telegram_api;
 pub mod temporal;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -58,11 +60,14 @@ pub struct Options {
     pub clock: store::Clock,
     /// Calendar sources and the secret store for CalDAV passwords (offline by default).
     pub calendar: calendar::Backends,
-    /// Where briefs go besides the app when `nudges.channels` has `telegram` (a stub until
-    /// the bot exists).
-    pub telegram: Arc<dyn brief::BriefChannel>,
+    /// The Telegram Bot API and the secret store holding the bot token (offline by default).
+    pub telegram: telegram::Config,
+    /// Replaces the Telegram sender of briefs (tests).
+    pub brief_telegram: Option<Arc<dyn brief::BriefChannel>>,
     /// Run scheduled jobs in the background (`lhd` sets it; tests tick by hand).
     pub run_scheduler: bool,
+    /// Long-poll the Telegram Bot API in the background (`lhd` sets it).
+    pub run_telegram: bool,
 }
 
 impl Options {
@@ -76,9 +81,23 @@ impl Options {
             tools: Arc::new(tools::Registry::builtin()),
             clock: store::system_clock(),
             calendar: calendar::Backends::offline(),
-            telegram: Arc::new(brief::TelegramStub),
+            telegram: telegram::Config::offline(),
+            brief_telegram: None,
             run_scheduler: false,
+            run_telegram: false,
         }
+    }
+
+    /// Long-poll the Telegram Bot API (while `telegram.enabled` is on and a token exists).
+    pub fn with_telegram(mut self) -> Options {
+        self.run_telegram = true;
+        self
+    }
+
+    /// Use this Bot API and secret store for Telegram.
+    pub fn with_telegram_config(mut self, cfg: telegram::Config) -> Options {
+        self.telegram = cfg;
+        self
     }
 
     /// Run scheduled jobs (the morning brief) in the background.
@@ -118,6 +137,7 @@ pub struct Daemon {
     calendar: Arc<calendar::Calendar>,
     briefs: Arc<brief::Briefs>,
     scheduler: Arc<scheduler::Scheduler>,
+    telegram: Arc<telegram::Telegram>,
 }
 
 impl Daemon {
@@ -183,13 +203,22 @@ impl Daemon {
             inbox.clone(),
             task_events,
         ));
+        let telegram = Arc::new(telegram::Telegram::new(
+            o.telegram.clone(),
+            store.clone(),
+            settings.clone(),
+            inbox.clone(),
+        ));
         let briefs = Arc::new(brief::Briefs::new(
             store.clone(),
             time.clone(),
             inbox.clone(),
             calendar.clone(),
-            o.telegram.clone(),
+            o.brief_telegram
+                .clone()
+                .unwrap_or_else(|| Arc::new(telegram::TelegramChannel(telegram.clone()))),
         ));
+        telegram.set_briefs(&briefs);
         let scheduler = Arc::new(scheduler::Scheduler::new(
             store.clone(),
             time.clone(),
@@ -291,7 +320,15 @@ impl Daemon {
                 tracing::warn!("no async runtime: the scheduler is off");
             }
         }
+        if o.run_telegram {
+            if tokio::runtime::Handle::try_current().is_ok() {
+                telegram.spawn();
+            } else {
+                tracing::warn!("no async runtime: the Telegram bot is off");
+            }
+        }
         Ok(Daemon {
+            telegram,
             briefs,
             scheduler,
             threads,
@@ -342,8 +379,13 @@ impl Daemon {
         &self.scheduler
     }
 
+    pub fn telegram(&self) -> &Arc<telegram::Telegram> {
+        &self.telegram
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
+        self.telegram.stop();
         let _ = tokio::time::timeout(std::time::Duration::from_secs(10), self.backup.flush()).await;
     }
 
@@ -366,6 +408,7 @@ impl Daemon {
                 briefs: self.briefs.clone(),
                 scheduler: self.scheduler.clone(),
             }))
+            .merge(telegram_api::routes().with_state(self.telegram.clone()))
             .merge(health)
             .fallback(not_found)
             .layer(axum::middleware::from_fn_with_state(

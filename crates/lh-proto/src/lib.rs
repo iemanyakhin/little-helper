@@ -8,6 +8,7 @@ pub mod inbox;
 pub mod lists;
 pub mod sse;
 pub mod tasks;
+pub mod telegram;
 
 pub use inbox::*;
 pub use lists::*;

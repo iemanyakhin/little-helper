@@ -124,7 +124,7 @@ async fn open(
         .with_calendar(backends);
     o.clock = Arc::new(move || c.load(Ordering::SeqCst));
     if let Some(t) = telegram {
-        o.telegram = t;
+        o.brief_telegram = Some(t);
     }
     let daemon = lhd::Daemon::open(o).unwrap();
     let l = lhd::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();

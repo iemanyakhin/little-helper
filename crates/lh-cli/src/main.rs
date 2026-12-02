@@ -17,6 +17,7 @@ mod models;
 mod service;
 mod settings;
 mod tasks;
+mod telegram;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -227,6 +228,11 @@ enum Command {
         /// Print JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// The Telegram bot: status, pair your chat, unpair, send a test message.
+    Telegram {
+        #[command(subcommand)]
+        command: telegram::TelegramCommand,
     },
     /// Your calendars, read-only: list, events, connect (EventKit, CalDAV), disconnect, sync.
     Calendar {
@@ -754,6 +760,7 @@ async fn main() -> ExitCode {
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
         Command::Brief { now, date, json } => brief::run(&cli.daemon, now, date, json).await,
+        Command::Telegram { command } => telegram::run(&cli.daemon, command).await,
         Command::Calendar { command } => calendar::run(&cli.daemon, command).await,
         Command::Backup { command } => match command {
             BackupCommand::Status { json } => backup::status(&cli.daemon, json).await,
