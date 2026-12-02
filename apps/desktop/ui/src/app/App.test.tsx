@@ -91,7 +91,11 @@ describe('shell', () => {
   it('sidebar of prototypes v1: productivity screens with the module, Extended section, settings last', async () => {
     renderApp({ productivity: true, uiMode: 'extended' })
     await ready()
-    const links = await within(nav()).findAllByRole('link')
+    // Чат/Память/Настройки render at once; the module screens and the Extended section (ui.mode)
+    // come with get_settings, which has no fixed order with the composer: wait for them first.
+    await within(nav()).findByRole('link', { name: 'Цели' })
+    await within(nav()).findByRole('link', { name: 'Активность' })
+    const links = within(nav()).getAllByRole('link')
     expect(links.map((l) => l.textContent)).toEqual([
       'Сегодня',
       'Входящие',
