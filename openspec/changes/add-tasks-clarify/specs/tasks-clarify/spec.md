@@ -30,12 +30,17 @@ The due date of a suggestion SHALL come from `due_phrase` resolved by the tempor
 - **THEN** a second model call with the temporal expression schema extracts the phrase and the due date is the value the code computes from that expression
 
 ### Requirement: Ambiguity is asked once
-A card whose due date is ambiguous SHALL NOT be accepted until a candidate is chosen. Accepting with a chosen candidate and `remember_rule` SHALL store the choice as a time rule in memory, so the same phrase resolves without a question afterwards.
+A card whose due date is ambiguous SHALL NOT be accepted until a candidate is chosen. Accepting with a chosen candidate and `remember_rule` SHALL store the choice as a time rule in memory, so the same phrase resolves without a question afterwards. When the ambiguity has no rule to remember (e.g. a bare hour «в 7»), `remember_rule` SHALL NOT fail the accept: the item SHALL be accepted with the chosen candidate, no rule stored, and the response SHALL carry a warning that no rule was saved.
 
 #### Scenario: Choose and remember
 - **GIVEN** the item "позвонить маме в следующий четверг" captured on Monday 2026-11-30 with no stored rule
 - **WHEN** the card (candidates 2026-12-03 and 2026-12-10) is accepted without a choice, then with due 2026-12-10 and `remember_rule`
 - **THEN** the first accept gives 400 with the question, the second stores the action due 2026-12-10, and a later item "в следующий четверг" captured on a Monday is clarified with a single due date
+
+#### Scenario: Remember on an ambiguity without a rule
+- **GIVEN** the item "позвонить Олегу в 7" whose card has two candidate times and no rule options
+- **WHEN** the card is accepted with one candidate as due and `remember_rule`
+- **THEN** the action is stored with that due date, no rule is stored, and the response has the warning that no rule was saved
 
 ### Requirement: Two-minute rule
 A suggestion of kind `action` estimated at two minutes or less SHALL be marked `two_minute`, and accepting it with `done` SHALL store the action as `done` with a completion time.

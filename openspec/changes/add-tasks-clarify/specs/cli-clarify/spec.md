@@ -29,3 +29,10 @@
 #### Scenario: Module off
 - **WHEN** the module is off and the user runs `lh inbox clarify`
 - **THEN** the command exits with status 1 and the output names `lh module enable productivity`
+
+### Requirement: Accept warnings
+`lh inbox accept` and the interactive `lh inbox clarify` SHALL print the warnings of an accept (e.g. no rule was saved) to stderr as `warning: …` and still succeed.
+
+#### Scenario: Remember on an ambiguity without a rule
+- **WHEN** the user runs `lh inbox accept <id> --due <candidate> --remember-rule` on a card whose ambiguity (a bare hour) has no rule
+- **THEN** the command succeeds, the action has that due date, and stderr has `warning: no rule was saved`

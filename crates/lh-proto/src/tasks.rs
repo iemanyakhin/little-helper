@@ -191,6 +191,10 @@ pub struct ClarifyOutcome {
     /// A time rule was stored in memory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_fact_id: Option<String>,
+    /// What was accepted but not done as asked, e.g. `remember_rule` on an ambiguity that has
+    /// no rule to remember.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// `POST /v1/inbox/clarify` body.

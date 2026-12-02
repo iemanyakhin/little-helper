@@ -11,7 +11,7 @@ use lh_proto::{ClarifyBatch, InboxItem, TaskItem};
 use predicates::str::contains;
 
 /// Answers clarify requests: an action with the item text as the next action, context
-/// `@телефон`, 10 minutes.
+/// `@телефон`, 10 minutes; the due phrase «в 7» when the text has it.
 struct ScriptModel;
 
 fn item_text(req: &ChatRequest) -> String {
@@ -34,9 +34,10 @@ fn item_text(req: &ChatRequest) -> String {
 impl lhd::ModelClient for ScriptModel {
     fn stream(&self, req: ChatRequest) -> BoxStream<'static, Event> {
         let text = item_text(&req);
+        let due = text.contains("в 7").then_some("в 7");
         let answer = serde_json::json!({
             "kind": "action", "next_action": format!("Сделать: {text}"), "project": null,
-            "context": "@телефон", "due_phrase": null, "waiting_on": null, "energy": "low",
+            "context": "@телефон", "due_phrase": due, "waiting_on": null, "energy": "low",
             "estimate_min": 10, "reason": "одно действие",
         })
         .to_string();
@@ -222,6 +223,41 @@ fn accept_with_an_edit_from_the_command_line() {
     );
     // reject on a processed item fails
     e.lh().args(["inbox", "reject", &it.id]).assert().code(1);
+}
+
+/// cli-clarify "Remember on an ambiguity without a rule": the item is accepted with the
+/// chosen date and the CLI warns that no rule was saved.
+#[test]
+fn remember_on_an_ambiguity_without_a_rule() {
+    let e = Env::start(true);
+    let it = e.capture("позвонить Олегу в 7");
+    let out = e
+        .lh()
+        .args(["inbox", "clarify", "--json", &it.id])
+        .assert()
+        .success();
+    let b: ClarifyBatch = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let due = b.cards[0].suggestion.fields.due.clone().expect("due");
+    assert!(due.candidates.len() >= 2, "{due:?}");
+    let chosen = due.candidates[0].clone();
+    e.lh()
+        .args([
+            "inbox",
+            "accept",
+            &it.id,
+            "--due",
+            &chosen,
+            "--remember-rule",
+        ])
+        .assert()
+        .success()
+        .stdout(contains("→ next"))
+        .stderr(contains("warning: no rule was saved"));
+    let t = e.tasks();
+    assert_eq!(
+        t[0].due.as_ref().unwrap().value.as_deref(),
+        Some(chosen.as_str())
+    );
 }
 
 /// cli-clarify "Module off".
