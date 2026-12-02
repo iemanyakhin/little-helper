@@ -24,4 +24,4 @@
 
 ## 5. Live check
 
-- [ ] 5.1 `lh inbox clarify --json` on the real scenario-9 Inbox item (gpt-6-luna), not accepted
+- [x] 5.1 `lh inbox clarify --json` on the real scenario-9 Inbox item (gpt-6-luna), not accepted. 2026-12-02 09:37 MSK: the original Telegram item was already processed, so a fresh copy was captured with `lh capture` (01a23579-5a76-772d-a1f9-f18e9b3c0bab, left in the Inbox for the user). One call, two parts, no warnings: «Купить подарок маме» @город due 2026-12-04 («до пятницы»); «Позвонить Олегу насчёт договора» @телефон due 2026-12-02T14:00+03:00 («после обеда»).
