@@ -11,6 +11,7 @@ mod clarify;
 mod doctor;
 mod eval;
 mod goals;
+mod index;
 mod lang;
 mod localtime;
 mod mcp;
@@ -226,6 +227,26 @@ enum Command {
     Skills {
         #[command(subcommand)]
         command: skills::SkillsCommand,
+    },
+    /// Document index: status, add, rm, rebuild (project folders are indexed
+    /// automatically).
+    Index {
+        #[command(subcommand)]
+        command: index::IndexCommand,
+    },
+    /// Search indexed documents: hits with locators (`Бюджет.xlsx, Лист1!B12`).
+    Search {
+        query: String,
+        /// Only this project (name or id).
+        #[arg(long)]
+        project: Option<String>,
+        /// spreadsheet, document, presentation, pdf or text.
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long)]
+        json: bool,
     },
     /// Create a project from a template: `lh new --template documents "Отчёт Q4"`.
     New {
@@ -900,6 +921,14 @@ async fn main() -> ExitCode {
             json,
         } => project::new(&cli.daemon, name, template, location, vars, yes, json).await,
         Command::Template { command } => project::template(&cli.daemon, command).await,
+        Command::Index { command } => index::run(&cli.daemon, command).await,
+        Command::Search {
+            query,
+            project,
+            kind,
+            limit,
+            json,
+        } => index::search(&cli.daemon, query, project, kind, limit, json).await,
         Command::Waiting { json } => tasks::waiting(&cli.daemon, json).await,
         Command::Someday { json } => tasks::someday(&cli.daemon, json).await,
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,

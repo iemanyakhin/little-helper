@@ -13,6 +13,8 @@ pub mod calendar_live;
 pub mod clarify;
 pub mod clarify_api;
 pub mod composer;
+pub mod files;
+pub mod files_api;
 pub mod goals;
 pub mod goals_api;
 pub mod hints;
@@ -167,6 +169,7 @@ pub struct Daemon {
     reviews: Arc<review::Reviews>,
     reminders: Arc<reminders::Reminders>,
     workspaces: Arc<workspaces::Workspaces>,
+    files: Arc<files::Files>,
     skills: Arc<skills::Skills>,
 }
 
@@ -303,6 +306,17 @@ impl Daemon {
             o.clock.clone(),
             workspaces.clone(),
         ));
+        let files = Arc::new(files::Files::new(
+            settings.clone(),
+            workspaces.clone(),
+            files::Dirs {
+                data: o.data_dir.clone(),
+                config: o.config_dir.clone(),
+                cache: o.cache_dir.clone(),
+                home: lh_platform::paths::home(),
+            },
+            o.clock.clone(),
+        ));
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -332,6 +346,15 @@ impl Daemon {
                         .with(Arc::new(tools::reminders::ReminderAdd(reminders.clone())))
                         .with(Arc::new(tools::projects::ProjectList(workspaces.clone())))
                         .with(Arc::new(tools::projects::ProjectCreate(workspaces.clone())))
+                        .with(Arc::new(files::tools::FilesSearch(files.clone())))
+                        .with(Arc::new(files::tools::OfficeRead {
+                            env: o.fs_env.clone(),
+                            files: files.clone(),
+                        }))
+                        .with(Arc::new(files::tools::OfficeSearch {
+                            env: o.fs_env.clone(),
+                            files: files.clone(),
+                        }))
                         .with(Arc::new(tools::skills::SkillRead(skills.clone())))
                         .with_in(
                             calendar::MODULE,
@@ -424,6 +447,7 @@ impl Daemon {
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             workspaces.spawn();
+            files.spawn();
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             calendar_live::spawn(&calendar);
@@ -443,6 +467,7 @@ impl Daemon {
             }
         }
         Ok(Daemon {
+            files,
             skills,
             workspaces,
             reminders,
@@ -519,6 +544,10 @@ impl Daemon {
         &self.workspaces
     }
 
+    pub fn files(&self) -> &Arc<files::Files> {
+        &self.files
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         self.telegram.stop();
@@ -583,6 +612,10 @@ impl Daemon {
             .add(
                 &[f::WORKSPACES],
                 workspaces_api::routes().with_state(self.workspaces.clone()),
+            )
+            .add(
+                &[f::FILES],
+                files_api::routes().with_state(self.files.clone()),
             )
             .add(
                 &[f::SKILLS],

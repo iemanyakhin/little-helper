@@ -6,6 +6,7 @@ pub mod brief;
 pub mod calendar;
 pub mod compat;
 pub mod composer;
+pub mod files;
 pub mod goals;
 pub mod inbox;
 pub mod insights;

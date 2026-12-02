@@ -36,6 +36,7 @@ axum.workspace = true
 lh-calendar.workspace = true
 rmcp = { workspace = true, features = ["client"] }
 lhd.workspace = true
+lh-office = { workspace = true, features = ["fixtures"] }
 lh-models = { workspace = true, features = ["mock"] }
 lh-core.workspace = true
 lh-platform.workspace = true

@@ -22,6 +22,7 @@ pub const FEATURES: &[&str] = &[
     REVIEWS,
     REMINDERS,
     WORKSPACES,
+    FILES,
     SKILLS,
     COMPOSER,
     SECRETS,
@@ -42,6 +43,8 @@ pub const REVIEWS: &str = "reviews";
 pub const REMINDERS: &str = "reminders";
 /// Workspace projects and templates (`/v1/workspaces`, `/v1/templates`).
 pub const WORKSPACES: &str = "workspaces";
+/// File index and document search (`/v1/index`, `/v1/search`; change add-file-index).
+pub const FILES: &str = "files";
 /// Skills (`/v1/skills`; change add-skills-registry).
 pub const SKILLS: &str = "skills";
 pub const COMPOSER: &str = "composer";

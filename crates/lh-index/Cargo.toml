@@ -1,0 +1,28 @@
+[package]
+name = "lh-index"
+description = "Little Helper file index: chosen folders read by lh-office into a tantivy index (RU/EN stems) with locators, incremental by content hash, kept current by a file watcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lh-core.workspace = true
+lh-memory.workspace = true
+lh-office.workspace = true
+blake3 = { version = "1.8", default-features = false, features = ["std"] }
+ignore.workspace = true
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tantivy.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+lh-office = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

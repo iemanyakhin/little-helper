@@ -74,6 +74,9 @@ pub struct SettingsFile {
     /// Workspace projects (spec: projects, "Projects root setting").
     #[serde(default)]
     pub projects: ProjectsSettings,
+    /// File index and document search (spec: file-index).
+    #[serde(default)]
+    pub index: IndexSettings,
     /// Calendar refresh (spec: settings, "Calendar refresh settings").
     #[serde(default)]
     pub calendar: CalendarSettings,
@@ -111,6 +114,34 @@ impl Default for ProjectsSettings {
     fn default() -> Self {
         ProjectsSettings {
             root: "~/Projects".into(),
+        }
+    }
+}
+
+/// `index:` section (spec: file-index, "Index settings").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexSettings {
+    /// Index documents at all (default on).
+    pub enabled: bool,
+    /// Folders to index besides the workspace project folders (`~` is the home folder).
+    pub roots: Vec<String>,
+    /// Largest file indexed, in MiB.
+    pub max_file_mb: u64,
+    /// Index hidden files and folders too.
+    pub include_hidden: bool,
+    /// Watch the folders and re-index changed files (default on).
+    pub watch: bool,
+}
+
+impl Default for IndexSettings {
+    fn default() -> Self {
+        IndexSettings {
+            enabled: true,
+            roots: vec![],
+            max_file_mb: 50,
+            include_hidden: false,
+            watch: true,
         }
     }
 }
@@ -826,6 +857,18 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
     }
     if s.backup.retry_s == 0 {
         bad("backup.retry_s", "must be at least 1".into());
+    }
+    for r in &s.index.roots {
+        let r = r.trim();
+        if !(r.starts_with('/') || r == "~" || r.starts_with("~/")) {
+            bad(
+                "index.roots",
+                format!("`{r}` must be an absolute path or start with ~/"),
+            );
+        }
+    }
+    if !(1..=1024).contains(&s.index.max_file_mb) {
+        bad("index.max_file_mb", "must be between 1 and 1024".into());
     }
     let root = s.projects.root.trim();
     if !(root.starts_with('/') || root == "~" || root.starts_with("~/")) {
