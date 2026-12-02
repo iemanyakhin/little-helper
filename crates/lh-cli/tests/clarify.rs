@@ -35,6 +35,25 @@ impl lhd::ModelClient for ScriptModel {
     fn stream(&self, req: ChatRequest) -> BoxStream<'static, Event> {
         let text = item_text(&req);
         let due = text.contains("в 7").then_some("в 7");
+        // «a, b»: one part per comma-separated fragment (add-clarify-split)
+        if text.contains(", ") {
+            let parts: Vec<serde_json::Value> = text
+                .split(", ")
+                .map(|t| {
+                    serde_json::json!({
+                        "text": t, "kind": "action", "next_action": format!("Сделать: {t}"),
+                        "project": null, "context": "@телефон", "due_phrase": null,
+                        "waiting_on": null, "energy": "low", "estimate_min": 10, "reason": null,
+                    })
+                })
+                .collect();
+            let answer = serde_json::json!({ "parts": parts }).to_string();
+            return futures::stream::iter([
+                Event::TextDelta(answer),
+                Event::Done(StopReason::EndTurn),
+            ])
+            .boxed();
+        }
         let answer = serde_json::json!({
             "kind": "action", "next_action": format!("Сделать: {text}"), "project": null,
             "context": "@телефон", "due_phrase": due, "waiting_on": null, "energy": "low",
@@ -277,4 +296,58 @@ fn module_off() {
         .code(1)
         .stderr(contains("module_disabled"));
     assert_eq!(e.inbox().len(), 1);
+}
+
+/// cli-clarify "Multi-part card from the command line".
+#[test]
+fn multi_part_card_from_the_command_line() {
+    let e = Env::start(true);
+    let it = e.capture("купить подарок маме, позвонить Олегу");
+    let out = e
+        .lh()
+        .args(["inbox", "clarify", "--json", &it.id])
+        .assert()
+        .success();
+    let b: ClarifyBatch = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(b.cards[0].suggestion.parts.len(), 2);
+    e.lh()
+        .args(["inbox", "reject", &it.id, "--part", "1"])
+        .assert()
+        .success()
+        .stdout(contains("Rejected part 1"));
+    assert_eq!(e.inbox().len(), 1, "the item stays until accepted");
+    e.lh()
+        .args([
+            "inbox",
+            "accept",
+            &it.id,
+            "--part",
+            "1",
+            "--context",
+            "@дом",
+        ])
+        .assert()
+        .success()
+        .stdout(contains("«Сделать: позвонить Олегу»"));
+    let t = e.tasks();
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].contexts, ["@дом"]);
+    assert!(e.inbox().is_empty());
+}
+
+/// Interactive: every part is shown and `a` creates all of them.
+#[test]
+fn interactive_split_card_accepts_all_parts() {
+    let e = Env::start(true);
+    e.capture("купить подарок маме, позвонить Олегу");
+    e.lh()
+        .args(["inbox", "clarify"])
+        .write_stdin("a\n")
+        .assert()
+        .success()
+        .stdout(contains("part 1 «купить подарок маме»"))
+        .stdout(contains("part 2 «позвонить Олегу»"))
+        .stdout(contains("«Сделать: позвонить Олегу»"));
+    assert_eq!(e.tasks().len(), 2);
+    assert!(e.inbox().is_empty());
 }

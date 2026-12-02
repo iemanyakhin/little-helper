@@ -540,12 +540,21 @@ enum InboxCommand {
         /// Remember the chosen date of an ambiguous phrase as a time rule.
         #[arg(long)]
         remember_rule: bool,
+        /// Apply the changes above to this part of a split suggestion (1-based; default 1).
+        /// All parts are created either way.
+        #[arg(long)]
+        part: Option<usize>,
         /// Print JSON.
         #[arg(long)]
         json: bool,
     },
     /// Reject an item's suggestion; the item stays in the Inbox.
-    Reject { id: String },
+    Reject {
+        id: String,
+        /// Reject only this part of a split suggestion (1-based); the other parts stay.
+        #[arg(long)]
+        part: Option<usize>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -709,6 +718,7 @@ async fn main() -> ExitCode {
                 estimate,
                 done,
                 remember_rule,
+                part,
                 json,
             } => {
                 let clear = |v: Option<String>| v.map(|s| if s == "-" { String::new() } else { s });
@@ -726,11 +736,12 @@ async fn main() -> ExitCode {
                     edit,
                     done,
                     remember_rule,
+                    part,
                     json,
                 };
                 clarify::accept(&cli.daemon, &id, a).await
             }
-            InboxCommand::Reject { id } => clarify::reject(&cli.daemon, &id).await,
+            InboxCommand::Reject { id, part } => clarify::reject(&cli.daemon, &id, part).await,
         },
         Command::Actions {
             contexts,

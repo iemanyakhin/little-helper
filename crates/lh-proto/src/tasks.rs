@@ -81,6 +81,64 @@ pub struct ClarifySuggestion {
     pub rule_options: Vec<RuleOption>,
     pub model: String,
     pub created_at: String,
+    /// All parts when the item holds two or more independent actions (spec: tasks-clarify,
+    /// "Split suggestions"); the flat fields above are part 1. Empty for a single part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ClarifyPart>,
+    /// Words of the item are in no part (see `warnings`): batch accept leaves it for the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
+}
+
+impl ClarifySuggestion {
+    /// Every part: `parts`, or part 1 from the flat fields.
+    pub fn all_parts(&self) -> Vec<ClarifyPart> {
+        if self.parts.is_empty() {
+            vec![ClarifyPart {
+                text: None,
+                fields: self.fields.clone(),
+                two_minute: self.two_minute,
+                project_id: self.project_id.clone(),
+                reason: self.reason.clone(),
+                rule_options: self.rule_options.clone(),
+                warnings: Vec::new(),
+            }]
+        } else {
+            self.parts.clone()
+        }
+    }
+
+    /// Store these parts: part 1 in the flat fields, `parts` only for two or more.
+    pub fn set_parts(&mut self, parts: Vec<ClarifyPart>) {
+        let first = parts.first().cloned().unwrap_or_default();
+        self.fields = first.fields;
+        self.two_minute = first.two_minute;
+        self.project_id = first.project_id;
+        self.reason = first.reason;
+        self.rule_options = first.rule_options;
+        self.parts = if parts.len() > 1 { parts } else { Vec::new() };
+    }
+}
+
+/// One independent action of a split Inbox item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ClarifyPart {
+    /// The fragment of the item text this part comes from (verbatim).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(flatten)]
+    pub fields: ClarifyFields,
+    #[serde(default)]
+    pub two_minute: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rule_options: Vec<RuleOption>,
+    /// Warnings of this part (also in the suggestion's `warnings`, prefixed `part N:`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// An Inbox item with its suggestion.
@@ -129,6 +187,30 @@ pub struct AcceptRequest {
     /// The chosen candidate of an ambiguous due date becomes a time rule in memory.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remember_rule: bool,
+    /// Edits of single parts of a split card; `edit`, `done` and `remember_rule` above apply to
+    /// part 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartEdit>,
+}
+
+/// Edits of one part on accept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PartEdit {
+    /// 1-based part number.
+    pub part: usize,
+    #[serde(default, skip_serializing_if = "ClarifyEdit::is_empty")]
+    pub edit: ClarifyEdit,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remember_rule: bool,
+}
+
+/// `POST /v1/inbox/{id}/reject` body (optional): only this part (1-based) of the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RejectRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<usize>,
 }
 
 /// An actionable or kept item produced by clarification.
@@ -195,6 +277,12 @@ pub struct ClarifyOutcome {
     /// no rule to remember.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Every created item of a multi-part accept (`item` is the first); empty for one part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<TaskItem>,
+    /// Every project of a multi-part accept; empty for one part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<Project>,
 }
 
 /// `POST /v1/inbox/clarify` body.
@@ -251,6 +339,9 @@ pub struct CardList {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rejected {
     pub id: String,
+    /// The rejected part; the rest of the card stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<usize>,
 }
 
 /// `GET /v1/tasks` response.
@@ -286,6 +377,8 @@ mod tests {
             rule_options: vec![],
             model: "m".into(),
             created_at: "c".into(),
+            parts: vec![],
+            incomplete: false,
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["kind"], "action");

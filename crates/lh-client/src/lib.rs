@@ -375,6 +375,15 @@ impl Daemon {
             .await
     }
 
+    /// `POST /v1/inbox/{id}/reject` `{"part": N}`: only part N of a split card.
+    pub async fn reject_part(&self, id: &str, part: usize) -> Result<lh_proto::Rejected, Error> {
+        self.post(
+            &format!("/v1/inbox/{id}/reject"),
+            &lh_proto::RejectRequest { part: Some(part) },
+        )
+        .await
+    }
+
     /// `GET /v1/inbox/suggestions`.
     pub async fn cards(&self) -> Result<lh_proto::CardList, Error> {
         self.get("/v1/inbox/suggestions").await

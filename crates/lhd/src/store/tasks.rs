@@ -81,9 +81,12 @@ pub struct AcceptPlan {
     /// `processed` or `trashed`.
     pub inbox_status: String,
     pub stamp: String,
-    pub new_project: Option<Project>,
-    pub item: Option<TaskItem>,
-    pub example: Option<Example>,
+    /// Projects created by the accept (one per new outcome).
+    pub new_projects: Vec<Project>,
+    /// One per part that is not trash (spec: tasks-clarify, "Accept all parts at once").
+    pub items: Vec<TaskItem>,
+    /// One per edited part.
+    pub examples: Vec<Example>,
 }
 
 /// Insert or replace a project row.
@@ -321,13 +324,13 @@ impl Db {
         if n == 0 {
             return Ok(false);
         }
-        if let Some(pr) = &p.new_project {
+        for pr in &p.new_projects {
             put_project(&tx, pr)?;
         }
-        if let Some(it) = &p.item {
+        for it in &p.items {
             put_item(&tx, it)?;
         }
-        if let Some(ex) = &p.example {
+        for ex in &p.examples {
             tx.execute(
                 "INSERT INTO clarify_examples (id, text, suggested, final, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
@@ -338,6 +341,8 @@ impl Db {
                     p.stamp
                 ],
             )?;
+        }
+        if !p.examples.is_empty() {
             tx.execute(
                 "DELETE FROM clarify_examples WHERE id NOT IN
                  (SELECT id FROM clarify_examples ORDER BY created_at DESC, id DESC LIMIT ?1)",
@@ -401,6 +406,8 @@ mod tests {
             rule_options: vec![],
             model: "m".into(),
             created_at: d.stamp(),
+            parts: vec![],
+            incomplete: false,
         };
         d.put_suggestion(&s).unwrap();
         d.put_suggestion(&s).unwrap();
@@ -435,13 +442,13 @@ mod tests {
             inbox_id: "a".into(),
             inbox_status: "processed".into(),
             stamp: now,
-            new_project: Some(project.clone()),
-            item: Some(item.clone()),
-            example: Some(Example {
+            new_projects: vec![project.clone()],
+            items: vec![item.clone()],
+            examples: vec![Example {
                 text: "t".into(),
                 suggested: fields("action"),
                 accepted: fields("project"),
-            }),
+            }],
         };
         assert!(d.apply_accept(&plan).unwrap());
         // the item left the Inbox: a second accept writes nothing
@@ -459,9 +466,9 @@ mod tests {
                 inbox_id: id,
                 inbox_status: "trashed".into(),
                 stamp: d.stamp(),
-                new_project: None,
-                item: None,
-                example: plan.example.clone(),
+                new_projects: vec![],
+                items: vec![],
+                examples: plan.examples.clone(),
             };
             assert!(d.apply_accept(&p).unwrap());
         }
@@ -484,6 +491,8 @@ mod tests {
             rule_options: vec![],
             model: "m".into(),
             created_at: d.stamp(),
+            parts: vec![],
+            incomplete: false,
         })
         .unwrap();
         assert!(d.delete_inbox("a").unwrap());
