@@ -8,6 +8,8 @@
 //! appears in logs or errors (it is part of request URLs, which are stripped from errors).
 //! [`TelegramChannel`] sends the morning brief (MarkdownV2, split under the length limit).
 
+use lh_core::i18n::{Lang, t};
+use lh_core::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -55,12 +57,10 @@ const MD2_SPECIAL: &str = "_*[]()~`>#+-=|{}.!\\";
 /// Unambiguous letters and digits of pairing codes.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
-pub const HELP: &str = "Я Little Helper. Отправьте мне мысль или дело — сохраню во «Входящие».\n\
-\n\
-Команды:\n\
-/inbox — что лежит во «Входящих»\n\
-/brief — сводка на сегодня\n\
-/help — эта подсказка";
+/// The `/help` text.
+pub fn help(lang: Lang) -> &'static str {
+    t(lang, "telegram.help")
+}
 
 /// How the poller reaches the Bot API and the token.
 #[derive(Clone)]
@@ -380,11 +380,11 @@ pub fn quote(s: &str, max: usize) -> String {
     out
 }
 
-fn due_note(it: &InboxItem) -> String {
+fn due_note(it: &InboxItem, lang: Lang) -> String {
     match &it.suggested_due {
         Some(s) => match (&s.display, s.candidates.is_empty()) {
-            (Some(d), _) => format!(" (срок: {d})"),
-            (None, false) => " (срок уточню при разборе)".to_string(),
+            (Some(d), _) => tr!(lang, "telegram.due", date = d),
+            (None, false) => t(lang, "telegram.due_later").to_string(),
             (None, true) => String::new(),
         },
         None => String::new(),
@@ -392,33 +392,36 @@ fn due_note(it: &InboxItem) -> String {
 }
 
 /// The answer to a capture.
-pub fn capture_reply(it: &InboxItem, module_on: bool) -> String {
+pub fn capture_reply(it: &InboxItem, module_on: bool, lang: Lang) -> String {
     let q = quote(&it.text, QUOTE_CHARS);
     if module_on {
-        format!("Во «Входящих»: {q}{}", due_note(it))
-    } else {
-        format!(
-            "Сохранено как заметка: {q}\nМодуль «Продуктивность» выключен — включите его, чтобы разбирать входящие (lh module enable productivity)."
+        tr!(
+            lang,
+            "telegram.captured",
+            text = q,
+            due = due_note(it, lang)
         )
+    } else {
+        tr!(lang, "telegram.captured_note", text = q)
     }
 }
 
 /// The answer to `/inbox`.
-pub fn inbox_reply(items: &[InboxItem]) -> String {
+pub fn inbox_reply(items: &[InboxItem], lang: Lang) -> String {
     if items.is_empty() {
-        return "Во «Входящих» пусто.".into();
+        return t(lang, "telegram.inbox_empty").into();
     }
-    let mut out = vec![format!("Во «Входящих» {}:", items.len())];
+    let mut out = vec![tr!(lang, "telegram.inbox_head", n = items.len())];
     for (i, it) in items.iter().take(INBOX_LINES).enumerate() {
         out.push(format!(
             "{}. {}{}",
             i + 1,
             quote(&it.text, QUOTE_CHARS),
-            due_note(it)
+            due_note(it, lang)
         ));
     }
     if items.len() > INBOX_LINES {
-        out.push(format!("…и ещё {}", items.len() - INBOX_LINES));
+        out.push(tr!(lang, "telegram.more", n = items.len() - INBOX_LINES));
     }
     out.join("\n")
 }
@@ -527,9 +530,6 @@ pub struct Telegram {
     cancel: CancellationToken,
 }
 
-const NOT_PAIRED: &str = "Telegram is not paired: run lh telegram pair";
-const NO_TOKEN: &str = "the Telegram bot token is not set: lh secret set telegram";
-
 impl Telegram {
     pub fn new(cfg: Config, store: Store, settings: Settings, inbox: Arc<Inbox>) -> Telegram {
         Telegram {
@@ -554,6 +554,11 @@ impl Telegram {
 
     fn enabled(&self) -> bool {
         self.settings.current().telegram.enabled
+    }
+
+    /// `ui.language`: the language of the bot's replies.
+    pub fn lang(&self) -> Lang {
+        self.settings.lang()
     }
 
     /// The bot token (cached).
@@ -745,8 +750,8 @@ impl Telegram {
                     {
                         Ok(_) => {
                             tracing::info!(chat, "telegram: paired with the owner chat");
-                            let hello =
-                                format!("Готово: этот чат связан с Little Helper.\n\n{HELP}");
+                            let lang = self.lang();
+                            let hello = format!("{}\n\n{}", t(lang, "telegram.paired"), help(lang));
                             self.reply(token, chat, &hello, None).await;
                         }
                         Err(e) => tracing::error!("telegram: cannot store the owner: {e}"),
@@ -762,7 +767,7 @@ impl Telegram {
                     self.reply(
                         token,
                         m.chat.id,
-                        "Код не подошёл или устарел. Получите новый: lh telegram pair",
+                        t(self.lang(), "telegram.wrong_code"),
                         None,
                     )
                     .await;
@@ -786,7 +791,7 @@ impl Telegram {
                 .reply(
                     token,
                     chat,
-                    "Пока я принимаю только текст.",
+                    t(self.lang(), "telegram.text_only"),
                     Some(m.message_id),
                 )
                 .await;
@@ -795,10 +800,10 @@ impl Telegram {
             match cmd.as_str() {
                 "inbox" => {
                     let r = match self.inbox.list(Some("inbox")).await {
-                        Ok(items) => inbox_reply(&items),
+                        Ok(items) => inbox_reply(&items, self.lang()),
                         Err(e) => {
                             tracing::error!("telegram: /inbox: {e}");
-                            "Не получилось прочитать «Входящие».".to_string()
+                            t(self.lang(), "telegram.inbox_failed").to_string()
                         }
                     };
                     self.reply(token, chat, &r, None).await;
@@ -814,10 +819,11 @@ impl Telegram {
                         }
                     });
                 }
-                _ => self.reply(token, chat, HELP, None).await,
+                _ => self.reply(token, chat, help(self.lang()), None).await,
             }
             return;
         }
+        let too_long = text.trim().chars().count() > crate::inbox::MAX_TEXT_CHARS;
         let r = self
             .inbox
             .capture(Capture {
@@ -828,10 +834,18 @@ impl Telegram {
             })
             .await;
         let answer = match r {
-            Ok(it) => capture_reply(&it, self.inbox.module_enabled()),
+            Ok(it) => capture_reply(&it, self.inbox.module_enabled(), self.lang()),
             Err(e) => {
                 tracing::warn!(message = m.message_id, "telegram: capture refused: {e}");
-                format!("Не сохранилось: {e}")
+                if too_long {
+                    tr!(
+                        self.lang(),
+                        "telegram.too_long",
+                        limit = crate::inbox::MAX_TEXT_CHARS
+                    )
+                } else {
+                    t(self.lang(), "telegram.not_saved").to_string()
+                }
             }
         };
         self.reply(token, chat, &answer, Some(m.message_id)).await;
@@ -841,16 +855,14 @@ impl Telegram {
     /// calendar and the lists as they are, not as they were at the morning brief.
     async fn brief_text(&self) -> String {
         let Some(b) = self.briefs.get().and_then(Weak::upgrade) else {
-            return "Сводка недоступна.".into();
+            return t(self.lang(), "telegram.brief_unavailable").into();
         };
         match b.build(None, "telegram", false).await {
             Ok(brief) => brief.text,
-            Err(BriefError::ModuleDisabled) => {
-                "Сводка — часть модуля «Продуктивность», он выключен. Включить: lh module enable productivity".into()
-            }
+            Err(BriefError::ModuleDisabled) => t(self.lang(), "telegram.brief_module_off").into(),
             Err(e) => {
                 tracing::warn!("telegram: /brief: {e}");
-                format!("Сводка не собралась: {e}")
+                t(self.lang(), "telegram.brief_failed").into()
             }
         }
     }
@@ -877,15 +889,19 @@ impl Telegram {
     /// Send a text to the owner (brief, test message).
     pub async fn send_to_owner(&self, text: &str) -> Result<TelegramSent, TelegramError> {
         let Some(owner) = self.owner().await else {
-            return Err(TelegramError::Conflict(NOT_PAIRED.into()));
+            return Err(TelegramError::Conflict(
+                t(self.lang(), "telegram.not_paired").into(),
+            ));
         };
         if !self.enabled() {
             return Err(TelegramError::Conflict(
-                "Telegram is off (telegram.enabled: false); turn it on: lh settings set telegram.enabled true".into(),
+                t(self.lang(), "telegram.off").into(),
             ));
         }
         let Some(token) = self.token().await else {
-            return Err(TelegramError::Conflict(NO_TOKEN.into()));
+            return Err(TelegramError::Conflict(
+                t(self.lang(), "telegram.no_token").into(),
+            ));
         };
         let n = self
             .send_text(&token, owner.chat_id, text)
@@ -906,7 +922,7 @@ impl Telegram {
     pub async fn status(&self) -> TelegramStatus {
         let token = self.token().await;
         let (bot, bot_error) = match &token {
-            None => (None, Some(NO_TOKEN.to_string())),
+            None => (None, Some(t(self.lang(), "telegram.no_token").to_string())),
             Some(t) => match self.api.get_me(t).await {
                 Ok(b) => (Some(b), None),
                 Err(e) => {
@@ -1126,19 +1142,26 @@ mod tests {
             ..SuggestedDate::default()
         };
         assert_eq!(
-            capture_reply(&item("купить подарок маме до пятницы", Some(d)), true),
+            capture_reply(
+                &item("купить подарок маме до пятницы", Some(d.clone())),
+                true,
+                Lang::Ru
+            ),
             "Во «Входящих»: купить подарок маме до пятницы (срок: пт, 4 декабря)"
         );
         assert_eq!(
-            capture_reply(&item("позвонить", None), true),
+            capture_reply(&item("позвонить", None), true, Lang::Ru),
             "Во «Входящих»: позвонить"
         );
         let amb = SuggestedDate {
             candidates: vec!["a".into(), "b".into()],
             ..SuggestedDate::default()
         };
-        assert!(capture_reply(&item("x", Some(amb)), true).ends_with("(срок уточню при разборе)"));
-        let off = capture_reply(&item("позвонить Олегу", None), false);
+        assert!(
+            capture_reply(&item("x", Some(amb)), true, Lang::Ru)
+                .ends_with("(срок уточню при разборе)")
+        );
+        let off = capture_reply(&item("позвонить Олегу", None), false, Lang::Ru);
         assert!(
             off.contains("заметка") && off.contains("lh module enable productivity"),
             "{off}"
@@ -1146,14 +1169,27 @@ mod tests {
         let long = "а".repeat(100) + "\nвторая строка";
         assert_eq!(quote(&long, 80).chars().count(), 81);
         let items: Vec<InboxItem> = (0..25).map(|i| item(&format!("дело {i}"), None)).collect();
-        let r = inbox_reply(&items);
+        let r = inbox_reply(&items, Lang::Ru);
         assert!(
             r.starts_with("Во «Входящих» 25:")
                 && r.contains("20. дело 19")
                 && r.ends_with("…и ещё 5"),
             "{r}"
         );
-        assert_eq!(inbox_reply(&[]), "Во «Входящих» пусто.");
+        assert_eq!(inbox_reply(&[], Lang::Ru), "Во «Входящих» пусто.");
+        // English replies (ui.language: en)
+        assert_eq!(
+            capture_reply(&item("buy a gift", Some(d)), true, Lang::En),
+            "In the Inbox: buy a gift (due: пт, 4 декабря)"
+        );
+        assert!(
+            capture_reply(&item("call Oleg", None), false, Lang::En).starts_with(
+                "Saved as a note: call Oleg\nThe «Productivity and goals» module is off"
+            )
+        );
+        assert_eq!(inbox_reply(&[], Lang::En), "The Inbox is empty.");
+        assert!(help(Lang::En).contains("/inbox — what is in the Inbox"));
+        assert!(help(Lang::Ru).contains("/inbox — что лежит во «Входящих»"));
         assert_eq!(
             command("/start@little_bot ABC"),
             Some(("start".into(), "ABC".into()))

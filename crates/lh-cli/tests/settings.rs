@@ -124,13 +124,13 @@ fn invalid_value_reported() {
 #[test]
 fn enable_from_the_cli() {
     let e = Env::start();
-    assert!(e.stdout(&["module", "list"]).contains("productivity  off"));
+    assert!(e.stdout(&["module", "list"]).contains("productivity  выкл"));
     e.lh()
         .args(["module", "enable", "productivity"])
         .assert()
         .success()
-        .stdout(contains("Turned on: Productivity and goals"));
-    assert!(e.stdout(&["module", "list"]).contains("productivity  on"));
+        .stdout(contains("Включено: Продуктивность и цели"));
+    assert!(e.stdout(&["module", "list"]).contains("productivity  вкл"));
     assert!(
         e.settings_file()
             .contains("modules:\n  productivity:\n    enabled: true\n"),
@@ -162,14 +162,43 @@ fn disable_a_part() {
         ])
         .assert()
         .success()
-        .stdout(contains("Turned off part `weekly_review`"));
+        .stdout(contains("Выключена часть `weekly_review`"));
     let list = e.stdout(&["module", "list"]);
-    assert!(list.contains("productivity  on"), "{list}");
-    assert!(list.contains("weekly_review off"), "{list}");
-    assert!(list.contains("weekly_review (inactive)"), "{list}");
+    assert!(list.contains("productivity  вкл"), "{list}");
+    assert!(list.contains("weekly_review выкл"), "{list}");
+    assert!(list.contains("weekly_review (неактивно)"), "{list}");
     e.lh()
         .args(["module", "disable", "productivity", "--part", "nope"])
         .assert()
         .code(1)
         .stderr(contains("no part `nope`"));
+}
+
+/// localization "CLI in the UI language": `ui.language` from the daemon's settings switches
+/// the human output; `--json` stays the same machine-readable document.
+#[test]
+fn cli_output_follows_the_language() {
+    let e = Env::start();
+    let json_ru = e.stdout(&["module", "list", "--json"]);
+    e.lh()
+        .args(["settings", "set", "ui.language", "en"])
+        .assert()
+        .success()
+        .stdout(contains("ui.language = en"));
+    e.lh()
+        .args(["module", "enable", "productivity"])
+        .assert()
+        .success()
+        .stdout(contains("Turned on: Productivity and goals"));
+    let list = e.stdout(&["module", "list"]);
+    assert!(list.contains("productivity  on"), "{list}");
+    let json_en = e.stdout(&["module", "list", "--json"]);
+    let (ru, en): (serde_json::Value, serde_json::Value) = (
+        serde_json::from_str(&json_ru).unwrap(),
+        serde_json::from_str(&json_en).unwrap(),
+    );
+    // same ids and keys; only the human titles differ
+    assert_eq!(ru["modules"][0]["id"], en["modules"][0]["id"]);
+    assert_eq!(ru["modules"][0]["title"], "Продуктивность и цели");
+    assert_eq!(en["modules"][0]["title"], "Productivity and goals");
 }

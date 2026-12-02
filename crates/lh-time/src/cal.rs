@@ -2,30 +2,9 @@
 
 use jiff::ToSpan;
 use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
 
-/// Language of display strings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Lang {
-    #[default]
-    Ru,
-    En,
-}
-
-impl Lang {
-    /// Russian when the text has Cyrillic letters, otherwise English.
-    pub fn detect(text: &str) -> Lang {
-        if text
-            .chars()
-            .any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'))
-        {
-            Lang::Ru
-        } else {
-            Lang::En
-        }
-    }
-}
+/// Language of display strings (defined in `lh-core`, shared with the message catalog).
+pub use lh_core::i18n::Lang;
 
 pub const WD_CODES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 pub const RRULE_DAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];

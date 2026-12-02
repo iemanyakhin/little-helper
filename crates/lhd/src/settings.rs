@@ -64,6 +64,17 @@ pub struct SettingsFile {
     /// Telegram bot (spec: telegram-bot).
     #[serde(default)]
     pub telegram: TelegramSettings,
+    /// User interface (spec: localization).
+    #[serde(default)]
+    pub ui: UiSettings,
+}
+
+/// `ui:` section.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    /// Language of the texts the daemon writes for people (`ru` or `en`, default `ru`).
+    pub language: lh_core::i18n::Lang,
 }
 
 /// `telegram:` section. The bot token is the secret `telegram`, the owner chat is in `lh.db`.
@@ -816,6 +827,11 @@ impl Settings {
     /// The effective settings document.
     pub fn effective(&self) -> Value {
         to_doc(&self.current())
+    }
+
+    /// `ui.language`: the language of user-facing texts (spec: localization).
+    pub fn lang(&self) -> lh_core::i18n::Lang {
+        self.current().ui.language
     }
 
     pub fn default_model(&self) -> Option<String> {

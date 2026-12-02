@@ -3,6 +3,7 @@
 //! with its old and new value and, for a module toggle, what turns on or off. Keys that widen
 //! the agent's own permissions are refused before anyone is asked.
 
+use lh_core::i18n::{Lang, t};
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -114,9 +115,9 @@ fn pairs(args: &Value) -> Result<Vec<(String, Value)>, String> {
         .collect()
 }
 
-fn show(v: &Value) -> String {
+fn show(v: &Value, lang: Lang) -> String {
     match v {
-        Value::Null => "(not set)".into(),
+        Value::Null => t(lang, "value.not_set").into(),
         Value::String(s) => s.clone(),
         v => v.to_string(),
     }
@@ -133,7 +134,7 @@ impl SettingsTools {
         Ok(patch)
     }
 
-    fn describe(&self, args: &Value) -> Result<String, String> {
+    fn describe(&self, args: &Value, lang: Lang) -> Result<String, String> {
         let patch = self.patch(args)?;
         let extra = self.extra.clone();
         let p = self
@@ -143,21 +144,21 @@ impl SettingsTools {
         if p.changes.is_empty() {
             return Err("nothing to change: the settings already have these values".into());
         }
-        let mut out = String::from("Change settings:");
+        let mut out = String::from(t(lang, "approval.settings"));
         for c in &p.changes {
             out.push_str(&format!(
                 "\n- {}: {} → {}",
                 c.key,
-                show(&c.old),
-                show(&c.new)
+                show(&c.old, lang),
+                show(&c.new, lang)
             ));
         }
         for c in &p.changes {
             if let Some((m, part)) = self.modules.toggle_of(&c.key) {
                 let verb = if c.new == Value::Bool(true) {
-                    "Turns on"
+                    t(lang, "approval.turns_on")
                 } else {
-                    "Turns off"
+                    t(lang, "approval.turns_off")
                 };
                 out.push_str(&format!(
                     "\n\n{verb}: {}",
@@ -165,6 +166,7 @@ impl SettingsTools {
                         m,
                         part,
                         self.scoped.get().map(Vec::as_slice).unwrap_or_default(),
+                        lang,
                     )
                 ));
             }
@@ -256,7 +258,11 @@ impl Tool for SettingsChange {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
-        self.0.describe(args).map(Some)
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
+        self.0.describe(args, ctx.lang).map(Some)
     }
 
     fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {

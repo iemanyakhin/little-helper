@@ -1,5 +1,7 @@
 //! Shared domain types for Little Helper. Grows with later changes (threads, facts, items…).
 
+pub mod i18n;
+
 /// Version of the Little Helper workspace (all crates share it).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

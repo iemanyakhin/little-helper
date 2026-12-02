@@ -75,14 +75,22 @@ fn capture_text() {
         .args(["capture", "купить", "молоко", "завтра"])
         .assert()
         .success()
-        .stdout(contains("Captured to Inbox"))
-        .stdout(contains("suggested date:"))
+        .stdout(contains("Сохранено во «Входящие»"))
+        .stdout(contains("предполагаемый срок:"))
         .stdout(contains("(\"завтра\")"));
     let items = e.items(&[]);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].text, "купить молоко завтра");
     assert_eq!(items[0].source.channel, "cli");
     assert!(items[0].suggested_due.is_some());
+    // ui.language en (here through LH_LANG): the same output in English
+    e.lh()
+        .env("LH_LANG", "en")
+        .args(["capture", "купить", "хлеб", "завтра"])
+        .assert()
+        .success()
+        .stdout(contains("Captured to Inbox"))
+        .stdout(contains("suggested date:"));
 }
 
 /// cli-capture "Capture from stdin".
@@ -130,7 +138,7 @@ fn capture_with_a_file() {
         .assert()
         .success()
         .stdout(contains("скан договора"))
-        .stdout(contains("attached: договор.pdf"));
+        .stdout(contains("вложение: договор.pdf"));
     // a missing file fails before anything is sent
     e.lh()
         .args(["capture", "x", "--file", "/nonexistent/file.txt"])

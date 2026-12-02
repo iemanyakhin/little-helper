@@ -248,7 +248,7 @@ async fn task_defaults_to_the_thread_project() {
         })
         .unwrap();
     assert!(
-        details.contains("project: Запустить сайт (the thread's project)"),
+        details.contains("проект: Запустить сайт (проект этого чата)"),
         "{details}"
     );
     assert_eq!(h.approve(&t.id, "c1", "allow").await, 200);

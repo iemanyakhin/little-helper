@@ -9,6 +9,8 @@ use lh_client::{Daemon, Error as Failure};
 use lh_proto::{InboxItem, InboxSource, NewAttachment, NewInboxItem};
 
 use crate::chat::report;
+use crate::lang::{Lang, t};
+use lh_core::tr;
 
 /// Text of a capture: the words, or stdin when there are none (or only `-`) and stdin is not a
 /// terminal.
@@ -25,11 +27,11 @@ fn capture_text(words: &[String]) -> std::io::Result<String> {
     Ok(s)
 }
 
-fn describe_due(it: &InboxItem) -> Option<String> {
+fn describe_due(it: &InboxItem, l: Lang) -> Option<String> {
     let s = it.suggested_due.as_ref()?;
     let what = match (&s.display, s.candidates.is_empty()) {
         (Some(d), _) => d.clone(),
-        (None, false) => format!("one of {} (to clarify)", s.candidates.join(", ")),
+        (None, false) => tr!(l, "value.one_of_to_clarify", list = s.candidates.join(", ")),
         (None, true) => return None,
     };
     Some(format!("{what} (\"{}\")", s.text))
@@ -78,20 +80,24 @@ pub async fn capture(base: &str, words: &[String], files: &[PathBuf], json: bool
             println!("{}", serde_json::to_string_pretty(&it).expect("json"));
             return Ok(ExitCode::SUCCESS);
         }
-        println!("Captured to Inbox: {}", it.id);
-        if let Some(due) = describe_due(&it) {
-            println!("suggested date: {due}");
+        let l = crate::lang::get(&d).await;
+        println!("{}", tr!(l, "cli.capture.done", id = it.id));
+        if let Some(due) = describe_due(&it, l) {
+            println!("{}", tr!(l, "cli.capture.suggested", due = due));
         }
         for a in &it.attachments {
-            println!("attached: {} ({} bytes)", a.name, a.size);
+            println!(
+                "{}",
+                tr!(l, "cli.capture.attached", name = a.name, size = a.size)
+            );
         }
         // a hint only: a failure to read modules does not fail the capture
         if let Ok(m) = d.modules().await
-            && m.modules.iter().any(|m| m.id == "productivity" && !m.enabled)
+            && m.modules
+                .iter()
+                .any(|m| m.id == "productivity" && !m.enabled)
         {
-            println!(
-                "The productivity module is off: the item is kept as a note. Turn it on to clarify Inbox items: lh module enable productivity"
-            );
+            println!("{}", t(l, "cli.capture.module_off"));
         }
         Ok::<_, Failure>(ExitCode::SUCCESS)
     }
@@ -119,8 +125,9 @@ pub async fn list(base: &str, status: &str, json: bool) -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(l) => {
+            let lang = crate::lang::get(&d).await;
             if l.items.is_empty() {
-                println!("Inbox is empty.");
+                println!("{}", t(lang, "cli.inbox.empty"));
             }
             let tz = crate::localtime::user_zone(&d).await;
             for it in &l.items {
@@ -129,7 +136,7 @@ pub async fn list(base: &str, status: &str, json: bool) -> ExitCode {
                     extra.push_str(&format!("  [{v}]"));
                 }
                 if !it.attachments.is_empty() {
-                    extra.push_str(&format!("  +{} file(s)", it.attachments.len()));
+                    extra.push_str(&tr!(lang, "cli.inbox.files", n = it.attachments.len()));
                 }
                 let status = if status == "inbox" {
                     String::new()
@@ -157,32 +164,33 @@ pub async fn show(base: &str, id: &str, json: bool) -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(it) => {
+            let l = crate::lang::get(&d).await;
             println!("{}", it.text);
             println!();
             println!("id: {}", it.id);
-            println!("status: {}", it.status);
+            println!("{}: {}", t(l, "cli.inbox.status"), it.status);
             let src = match &it.source.reference {
                 Some(r) => format!("{} ({r})", it.source.channel),
                 None => it.source.channel.clone(),
             };
-            println!("source: {src}");
+            println!("{}: {src}", t(l, "cli.inbox.source"));
             let tz = crate::localtime::user_zone(&d).await;
             println!(
-                "captured: {}",
+                "{}: {}",
+                t(l, "cli.inbox.captured"),
                 crate::localtime::minutes(&it.created_at, &tz)
             );
-            if let Some(due) = describe_due(&it) {
-                println!("suggested date: {due}");
+            if let Some(due) = describe_due(&it, l) {
+                println!("{}", tr!(l, "cli.capture.suggested", due = due));
             }
             if let Some(u) = &it.uncovered {
-                println!("time phrase to clarify: \"{u}\"");
+                println!("{}", tr!(l, "cli.inbox.uncovered", phrase = u));
             }
             let data = lh_platform::paths::current().data;
             for a in &it.attachments {
                 println!(
-                    "attached: {} ({} bytes) {}",
-                    a.name,
-                    a.size,
+                    "{} {}",
+                    tr!(l, "cli.capture.attached", name = a.name, size = a.size),
                     data.join(&a.path).display()
                 );
             }
@@ -196,7 +204,10 @@ pub async fn rm(base: &str, id: &str) -> ExitCode {
     let d = Daemon::from_env(base);
     match d.delete_inbox_item(id).await {
         Ok(_) => {
-            println!("Deleted {id}");
+            println!(
+                "{}",
+                tr!(crate::lang::get(&d).await, "cli.inbox.deleted", id = id)
+            );
             ExitCode::SUCCESS
         }
         Err(f) => report(f, d.base()),

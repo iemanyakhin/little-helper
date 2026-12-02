@@ -11,6 +11,7 @@ mod clarify;
 mod doctor;
 mod eval;
 mod goals;
+mod lang;
 mod localtime;
 mod mcp;
 mod memory;

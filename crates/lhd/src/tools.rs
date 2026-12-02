@@ -88,6 +88,8 @@ pub struct ToolCtx {
     /// Task project the thread is linked to (spec: composer-context): task tools default new
     /// tasks to it.
     pub project_id: Option<String>,
+    /// Language of texts for the user, such as approval descriptions (`ui.language`).
+    pub lang: lh_core::i18n::Lang,
 }
 
 /// One tool. `call` returns the text for the model, or an error message.

@@ -100,10 +100,10 @@ fn status_and_pairing() {
     let e = Env::start();
     let s = e.stdout(&["telegram", "status"]);
     assert!(
-        s.contains("@little_helper_test_bot") && s.contains("not paired"),
+        s.contains("@little_helper_test_bot") && s.contains("не привязан"),
         "{s}"
     );
-    assert!(s.contains("Telegram: off"), "{s}");
+    assert!(s.contains("Telegram: выключен"), "{s}");
     let p = e.stdout(&["telegram", "pair", "--no-wait"]);
     assert!(p.contains("t.me/little_helper_test_bot?start="), "{p}");
     let code = p
@@ -126,18 +126,18 @@ fn status_and_pairing() {
         );
     });
     let s = e.stdout(&["telegram", "status"]);
-    assert!(s.contains("Owner: @user1001 (chat 1001"), "{s}");
+    assert!(s.contains("Владелец: @user1001 (чат 1001"), "{s}");
     assert!(
-        s.contains("Telegram: on") && s.contains("Polling: running"),
+        s.contains("Telegram: включён") && s.contains("Опрос: работает"),
         "{s}"
     );
     let t = e.stdout(&["telegram", "test"]);
-    assert!(t.contains("chat 1001"), "{t}");
+    assert!(t.contains("чат 1001"), "{t}");
     let sent = e.mock.sent_to(OWNER);
     assert!(sent[1]["text"].as_str().unwrap().contains("проверочное"));
     let u = e.stdout(&["telegram", "unpair"]);
-    assert!(u.contains("Unpaired"), "{u}");
-    assert!(e.stdout(&["telegram", "status"]).contains("not paired"));
+    assert!(u.contains("Отвязано"), "{u}");
+    assert!(e.stdout(&["telegram", "status"]).contains("не привязан"));
     e.rt.block_on(e.daemon.shutdown());
 }
 

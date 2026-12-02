@@ -1,6 +1,7 @@
 //! `inbox_add` (spec: tasks-capture, "Agent capture tool"): risk `write`, scoped to the
 //! `productivity` module; the approval shows the exact text and the suggested date.
 
+use lh_core::tr;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -53,14 +54,25 @@ impl Tool for InboxAdd {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
+        let lang = ctx.lang;
         let text = text_arg(args)?;
-        let mut d = format!("Add to Inbox: {text}");
+        let mut d = tr!(lang, "approval.inbox_add", text = text);
         // Rules only, at the current time and default preferences: a preview for the card.
         let (s, _) = suggest_at(&text, &self.0.now(), &lh_time::Prefs::default());
         if let Some(s) = s
             && let Some(disp) = s.display
         {
-            d.push_str(&format!("\nsuggested date: {disp} (\"{}\")", s.text));
+            d.push('\n');
+            d.push_str(&tr!(
+                lang,
+                "approval.suggested_date",
+                date = disp,
+                phrase = s.text
+            ));
         }
         Ok(Some(d))
     }

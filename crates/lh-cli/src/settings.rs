@@ -8,6 +8,8 @@ use lh_proto::ModuleInfo;
 use serde_json::{Map, Value};
 
 use crate::chat::report;
+use crate::lang::{Lang, t};
+use lh_core::tr;
 
 fn get_path<'a>(doc: &'a Value, key: &str) -> Option<&'a Value> {
     key.split('.').try_fold(doc, |v, k| v.as_object()?.get(k))
@@ -83,9 +85,18 @@ async fn apply(d: &Daemon, key: &str, value: Value) -> Result<ExitCode, Failure>
         print_value(now);
     }
     if !v.restart_required.is_empty() {
+        // the language after this change (`lh settings set ui.language en` answers in English)
+        let l = get_path(&v.values, "ui.language")
+            .and_then(Value::as_str)
+            .and_then(Lang::parse)
+            .unwrap_or_else(crate::lang::cached);
         println!(
-            "Restart the daemon to apply: {} (lh service restart)",
-            v.restart_required.join(", ")
+            "{}",
+            tr!(
+                l,
+                "cli.settings.restart",
+                keys = v.restart_required.join(", ")
+            )
         );
     }
     Ok(ExitCode::SUCCESS)
@@ -107,38 +118,42 @@ pub async fn reset(base: &str, key: &str) -> ExitCode {
     done(&d, r)
 }
 
-fn on(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
+fn on(b: bool, l: Lang) -> &'static str {
+    if b {
+        t(l, "cli.module.on")
+    } else {
+        t(l, "cli.module.off")
+    }
 }
 
-fn print_module(m: &ModuleInfo) {
-    println!("{}  {}  ({})", m.id, on(m.enabled), m.title);
+fn print_module(m: &ModuleInfo, l: Lang) {
+    println!("{}  {}  ({})", m.id, on(m.enabled, l), m.title);
     if !m.parts.is_empty() {
         let parts: Vec<String> = m
             .parts
             .iter()
-            .map(|p| format!("{} {}", p.id, on(p.enabled)))
+            .map(|p| format!("{} {}", p.id, on(p.enabled, l)))
             .collect();
-        println!("  parts:   {}", parts.join(", "));
+        println!("  {} {}", t(l, "cli.module.parts"), parts.join(", "));
     }
     let items = |v: &[lh_proto::ModuleItem]| -> String {
         if v.is_empty() {
-            return "none".into();
+            return t(l, "value.none").into();
         }
         v.iter()
             .map(|i| {
                 if i.active {
                     i.id.clone()
                 } else {
-                    format!("{} (inactive)", i.id)
+                    tr!(l, "cli.module.inactive", id = i.id)
                 }
             })
             .collect::<Vec<_>>()
             .join(", ")
     };
-    println!("  screens: {}", items(&m.screens));
-    println!("  jobs:    {}", items(&m.jobs));
-    println!("  tools:   {}", items(&m.tools));
+    println!("  {} {}", t(l, "cli.module.screens"), items(&m.screens));
+    println!("  {} {}", t(l, "cli.module.jobs"), items(&m.jobs));
+    println!("  {} {}", t(l, "cli.module.tools"), items(&m.tools));
 }
 
 pub async fn module_list(base: &str, json: bool) -> ExitCode {
@@ -148,8 +163,9 @@ pub async fn module_list(base: &str, json: bool) -> ExitCode {
         if json {
             println!("{}", serde_json::to_string_pretty(&list).expect("json"));
         } else {
+            let l = crate::lang::get(&d).await;
             for m in &list.modules {
-                print_module(m);
+                print_module(m, l);
             }
         }
         Ok(ExitCode::SUCCESS)
@@ -187,14 +203,21 @@ pub async fn module_switch(base: &str, id: &str, part: Option<&str>, enable: boo
         d.patch_settings(&nested(&key, Value::Bool(enable))).await?;
         let list = d.modules().await?;
         let m = list.modules.iter().find(|m| m.id == id).expect("module");
-        match (part, enable) {
-            (None, true) => println!("Turned on: {} — {}", m.title, m.description),
-            (None, false) => println!("Turned off: {} (its data is kept)", m.title),
-            (Some(p), true) => println!("Turned on part `{p}` of {}", m.title),
-            (Some(p), false) => println!("Turned off part `{p}` of {} (its data is kept)", m.title),
-        }
+        let l = crate::lang::get(&d).await;
+        let msg = match (part, enable) {
+            (None, true) => tr!(
+                l,
+                "cli.module.turned_on",
+                title = m.title,
+                description = m.description
+            ),
+            (None, false) => tr!(l, "cli.module.turned_off", title = m.title),
+            (Some(p), true) => tr!(l, "cli.module.part_on", part = p, title = m.title),
+            (Some(p), false) => tr!(l, "cli.module.part_off", part = p, title = m.title),
+        };
+        println!("{msg}");
         if enable {
-            print_module(m);
+            print_module(m, l);
         }
         Ok(ExitCode::SUCCESS)
     }

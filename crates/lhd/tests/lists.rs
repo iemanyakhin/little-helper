@@ -762,7 +762,7 @@ async fn complete_through_the_agent() {
             _ => None,
         })
         .unwrap_or_default();
-    assert_eq!(details, "Complete task: Позвонить Олегу");
+    assert_eq!(details, "Завершить задачу: Позвонить Олегу");
     let still: TaskItem = get(&h, &format!("/v1/tasks/{}", it.id)).await;
     assert_eq!(still.status, "next");
     assert_eq!(h.approve(&t.id, "u1", "allow").await, 200);
@@ -801,8 +801,11 @@ async fn add_through_the_agent_shows_the_date() {
             _ => None,
         })
         .unwrap_or_default();
-    assert!(details.contains("Add task: Купить подарок"), "{details}");
-    assert!(details.contains("context: @город"), "{details}");
+    assert!(
+        details.contains("Добавить задачу: Купить подарок"),
+        "{details}"
+    );
+    assert!(details.contains("контекст: @город"), "{details}");
     assert!(details.contains("4 дек 2026"), "{details}");
     assert_eq!(h.approve(&t.id, "a1", "allow").await, 200);
     let c = h.calls.next().await;
@@ -820,4 +823,82 @@ async fn add_through_the_agent_shows_the_date() {
     h.wait_until(&t.id, is_end).await;
     let l: lh_proto::TaskList = get(&h, "/v1/tasks?status=next&context=@город").await;
     assert_eq!(due(&l.items[0]), Some("2026-12-04"));
+}
+
+/// localization "Approval cards in the UI language": with `ui.language: en` the same approval
+/// is in English; the language is read at every use, so a PATCH switches it back at once.
+#[tokio::test]
+async fn approval_texts_follow_the_language() {
+    let h = start_at(&format!("{ON}ui:\n  language: en\n"), tuesday())
+        .await
+        .0;
+    let it = titled(&h, "Позвонить Олегу").await;
+    let t = h.create().await;
+    h.say(&t.id, "отметь звонок Олегу выполненным", Some(M))
+        .await;
+    let details = |evs: &[lh_proto::ThreadEvent], id: &str| {
+        evs.iter()
+            .find_map(|e| match &e.kind {
+                EventKind::ApprovalRequested {
+                    details, call_id, ..
+                } if call_id == id => details.clone(),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    h.calls
+        .next()
+        .await
+        .call_tools(&[("u1", "task_update", json!({"id": it.id, "done": true}))]);
+    let evs = h
+        .wait_event(
+            &t.id,
+            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "u1"),
+        )
+        .await;
+    assert_eq!(details(&evs, "u1"), "Complete task: Позвонить Олегу");
+    let r = patch(&h, "/v1/settings", json!({"ui": {"language": "ru"}})).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(h.approve(&t.id, "u1", "deny").await, 200);
+    h.calls.next().await.call_tools(&[(
+        "a1",
+        "task_add",
+        json!({"title": "Купить подарок", "estimate_min": 30}),
+    )]);
+    let evs = h
+        .wait_event(
+            &t.id,
+            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "a1"),
+        )
+        .await;
+    assert_eq!(
+        details(&evs, "a1"),
+        "Добавить задачу: Купить подарок\nсписок: Следующие действия\nоценка: 30 мин"
+    );
+}
+
+/// localization "Error hints in the UI language": the code stays `module_disabled`, the
+/// message follows `ui.language`.
+#[tokio::test]
+async fn error_hints_follow_the_language() {
+    let h = start_at(OFF, tuesday()).await.0;
+    let r = post(&h, "/v1/tasks", json!({"title": "x"})).await;
+    let (s, code, msg) = error_code(r).await;
+    assert_eq!((s, code.as_str()), (409, "module_disabled"));
+    assert!(
+        msg.starts_with("Модуль «Продуктивность и цели» или нужная его часть выключены"),
+        "{msg}"
+    );
+    let r = patch(&h, "/v1/settings", json!({"ui": {"language": "en"}})).await;
+    assert_eq!(r.status(), 200);
+    let r = post(&h, "/v1/tasks", json!({"title": "x"})).await;
+    let (_, code, msg) = error_code(r).await;
+    assert_eq!(code, "module_disabled");
+    assert!(
+        msg.starts_with("The «Productivity and goals» module or the needed part of it is off"),
+        "{msg}"
+    );
+    // an unknown language is refused and changes nothing
+    let r = patch(&h, "/v1/settings", json!({"ui": {"language": "de"}})).await;
+    assert_eq!(r.status(), 400);
 }

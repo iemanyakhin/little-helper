@@ -2,6 +2,7 @@
 //! module: `tasks_now` and `tasks_list` (risk `read`), `task_add` and `task_update` (risk
 //! `write`; the approval shows the exact item or change, dates computed by code).
 
+use lh_core::{i18n, tr};
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -27,6 +28,16 @@ fn estimate_arg(args: &Value) -> Option<u32> {
     args.get("estimate_min")
         .and_then(Value::as_u64)
         .map(|n| n.min(1440) as u32)
+}
+
+/// A list id (`next`, `waiting`, …) as the user sees it; unknown ids as they are.
+pub fn list_name(lang: i18n::Lang, id: &str) -> String {
+    match id {
+        "next" | "waiting" | "someday" | "reference" => {
+            i18n::t(lang, &format!("list.{id}")).to_string()
+        }
+        _ => id.to_string(),
+    }
 }
 
 fn date_text(d: &SuggestedDate) -> String {
@@ -303,37 +314,54 @@ impl Tool for TaskAdd {
     }
 
     fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
+        let lang = ctx.lang;
+        let f = |k: &'static str| i18n::t(lang, k);
         let t = with_thread_project(new_task(args)?, ctx);
-        let mut out = vec![format!("Add task: {}", t.title.trim())];
-        out.push(format!("list: {}", t.list.as_deref().unwrap_or("next")));
+        let mut out = vec![tr!(lang, "approval.task_add", title = t.title.trim())];
+        out.push(format!(
+            "{}: {}",
+            f("field.list"),
+            list_name(lang, t.list.as_deref().unwrap_or("next"))
+        ));
         if !t.contexts.is_empty() {
-            out.push(format!("context: {}", t.contexts.join(", ")));
+            out.push(format!("{}: {}", f("field.context"), t.contexts.join(", ")));
         }
         if let Some(p) = &t.project {
-            out.push(format!("project: {p}"));
+            out.push(format!("{}: {p}", f("field.project")));
         } else if let Some(id) = &t.project_id {
             let outcome = self
                 .0
                 .get_project_sync(id)
                 .map(|p| p.outcome)
                 .map_err(|e| e.to_string())?;
-            out.push(format!("project: {outcome} (the thread's project)"));
+            out.push(format!(
+                "{}: {}",
+                f("field.project"),
+                tr!(lang, "approval.thread_project", outcome = outcome)
+            ));
         }
-        for (label, v) in [("due", &t.due), ("hidden until", &t.defer_until)] {
+        for (label, v) in [
+            ("field.due", &t.due),
+            ("field.hidden_until", &t.defer_until),
+        ] {
             if let Some(v) = v
                 && let Some(d) = self.0.preview_date(v).map_err(|e| e.to_string())?
             {
-                out.push(format!("{label}: {}", date_text(&d)));
+                out.push(format!("{}: {}", f(label), date_text(&d)));
             }
         }
         if let Some(w) = &t.waiting_on {
-            out.push(format!("waiting on: {w}"));
+            out.push(format!("{}: {w}", f("field.waiting_on")));
         }
         if let Some(e) = &t.energy {
-            out.push(format!("energy: {e}"));
+            out.push(format!("{}: {e}", f("field.energy")));
         }
         if let Some(m) = t.estimate_min {
-            out.push(format!("estimate: {m} min"));
+            out.push(format!(
+                "{}: {}",
+                f("field.estimate"),
+                tr!(lang, "value.minutes", n = m)
+            ));
         }
         Ok(Some(out.join("\n")))
     }
@@ -453,10 +481,16 @@ impl Tool for TaskUpdate {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
+        let lang = ctx.lang;
+        let f = |k: &'static str| i18n::t(lang, k);
         let id = id_arg(args)?;
         let it = self.0.get_sync(&id).map_err(|e| e.to_string())?;
         let what = match change(args)? {
-            Change::Complete => format!("Complete task: {}", it.title),
+            Change::Complete => tr!(lang, "approval.task_complete", title = it.title),
             Change::Move(m) => {
                 let who = m
                     .waiting_on
@@ -464,42 +498,60 @@ impl Tool for TaskUpdate {
                     .filter(|_| m.list == "waiting")
                     .map(|w| format!(" ({w})"))
                     .unwrap_or_default();
-                format!("Move task to {}{who}: {}", m.list, it.title)
+                tr!(
+                    lang,
+                    "approval.task_move",
+                    list = list_name(lang, &m.list),
+                    who = who,
+                    title = it.title
+                )
             }
             Change::Defer(d) => match self
                 .0
                 .preview_date(d.until.as_deref().unwrap_or(""))
                 .map_err(|e| e.to_string())?
             {
-                Some(d) => format!("Hide task until {}: {}", date_text(&d), it.title),
-                None => format!("Show task again (no defer date): {}", it.title),
+                Some(d) => tr!(
+                    lang,
+                    "approval.task_hide",
+                    date = date_text(&d),
+                    title = it.title
+                ),
+                None => tr!(lang, "approval.task_unhide", title = it.title),
             },
             Change::Edit(p, project) => {
-                let mut out = vec![format!("Edit task: {}", it.title)];
+                let mut out = vec![tr!(lang, "approval.task_edit", title = it.title)];
                 if let Some(v) = &p.title {
-                    out.push(format!("title → {v}"));
+                    out.push(format!("{} → {v}", f("field.title")));
                 }
                 if let Some(v) = &p.contexts {
-                    out.push(format!("context → {}", v.join(", ")));
+                    out.push(format!("{} → {}", f("field.context"), v.join(", ")));
                 }
                 if let Some(v) = &project {
-                    out.push(format!("project → {v}"));
+                    out.push(format!("{} → {v}", f("field.project")));
                 }
                 if let Some(v) = &p.due {
                     let d = self.0.preview_date(v).map_err(|e| e.to_string())?;
                     out.push(format!(
-                        "due → {}",
-                        d.as_ref().map(date_text).unwrap_or_else(|| "none".into())
+                        "{} → {}",
+                        f("field.due"),
+                        d.as_ref()
+                            .map(date_text)
+                            .unwrap_or_else(|| f("value.none").into())
                     ));
                 }
                 if let Some(v) = &p.energy {
-                    out.push(format!("energy → {v}"));
+                    out.push(format!("{} → {v}", f("field.energy")));
                 }
                 if let Some(v) = p.estimate_min {
-                    out.push(format!("estimate → {v} min"));
+                    out.push(format!(
+                        "{} → {}",
+                        f("field.estimate"),
+                        tr!(lang, "value.minutes", n = v)
+                    ));
                 }
                 if let Some(v) = &p.waiting_on {
-                    out.push(format!("waiting on → {v}"));
+                    out.push(format!("{} → {v}", f("field.waiting_on")));
                 }
                 out.join("\n")
             }

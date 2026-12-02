@@ -284,7 +284,7 @@ impl Threads {
                 .filter(|s| !s.is_empty());
             if project.is_some() && !self.active_modules().allows(composer::MODULE, None) {
                 return Err(ThreadsError::InvalidRequest(
-                    "projects belong to the productivity module, which is off".into(),
+                    lh_core::i18n::t(self.settings.lang(), "error.projects_module_off").into(),
                 ));
             }
             let key = id.to_string();
@@ -367,9 +367,10 @@ impl Threads {
         {
             Some(m) => m,
             None => self.settings.default_model().ok_or_else(|| {
-                ThreadsError::InvalidRequest(format!(
-                    "no model given and `default_model` is not set; pass a model (e.g. `lh chat -m chatgpt/gpt-6-luna`) or add `default_model: <provider>/<model>` to {}",
-                    self.settings.path().display()
+                ThreadsError::InvalidRequest(lh_core::tr!(
+                    self.settings.lang(),
+                    "error.chat_no_model",
+                    path = self.settings.path().display()
                 ))
             })?,
         };
@@ -797,7 +798,7 @@ impl Turn<'_> {
         let hints = self
             .threads
             .modules
-            .off_hints(&self.threads.active_modules());
+            .off_hints(&self.threads.active_modules(), self.threads.settings.lang());
         if !hints.is_empty() {
             system.push_str("\n\n");
             system.push_str(&hints);
@@ -931,6 +932,7 @@ impl Turn<'_> {
             event_seq: self.call_seqs.get(&call.id).copied().unwrap_or(0),
             model_local: self.local,
             project_id: self.project_id.clone(),
+            lang: self.threads.settings.lang(),
         }
     }
 

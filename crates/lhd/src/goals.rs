@@ -1356,7 +1356,12 @@ impl Goals {
 
     /// Describe a check-in for its approval: the goal, the key result, old → new value and
     /// progress computed by code. Validates without writing.
-    pub fn describe_checkin(&self, goal: &str, req: &NewCheckIn) -> Result<String> {
+    pub fn describe_checkin(
+        &self,
+        goal: &str,
+        req: &NewCheckIn,
+        lang: lh_core::i18n::Lang,
+    ) -> Result<String> {
         let g = self.resolve_sync(goal)?;
         let krs = self.store.db().goal_key_results(&g.id)?;
         let pick = |k: Option<&str>| -> Result<KeyResult> {
@@ -1393,9 +1398,9 @@ impl Goals {
                         .unwrap_or_default()
                 )
             } else if k.done {
-                "done".into()
+                lh_core::i18n::t(lang, "approval.kr_done").into()
             } else {
-                "open".into()
+                lh_core::i18n::t(lang, "approval.kr_open").into()
             }
         };
         let goal_pct = |k: &KeyResult| {
@@ -1407,14 +1412,23 @@ impl Goals {
             (!fr.is_empty()).then(|| pct(fr.iter().sum::<f64>() / fr.len() as f64))
         };
         let mut out = vec![
-            format!("Goal check-in: {}", g.title),
+            lh_core::tr!(lang, "approval.goal_checkin", title = g.title),
             format!("{}: {} → {}", new.title, show(&old), show(&new)),
         ];
         if let (Some(a), Some(b)) = (goal_pct(&old), goal_pct(&new)) {
-            out.push(format!("goal progress (computed): {a}% → {b}%"));
+            out.push(lh_core::tr!(
+                lang,
+                "approval.goal_progress",
+                from = a,
+                to = b
+            ));
         }
         if let Some(n) = req.note.as_deref().filter(|n| !n.trim().is_empty()) {
-            out.push(format!("note: {}", n.trim()));
+            out.push(format!(
+                "{}: {}",
+                lh_core::i18n::t(lang, "field.note"),
+                n.trim()
+            ));
         }
         Ok(out.join("\n"))
     }
@@ -2272,7 +2286,8 @@ pub fn reflection_facts(d: &GoalDetail, answers: &[QuestionAnswer]) -> String {
 }
 
 /// One line of the brief about goals (Russian), or `None`.
-pub fn brief_line(goals: &[BriefGoal]) -> Option<String> {
+pub fn brief_line(goals: &[BriefGoal], lang: lh_core::i18n::Lang) -> Option<String> {
+    use lh_core::{i18n::t, tr};
     if goals.is_empty() {
         return None;
     }
@@ -2282,22 +2297,28 @@ pub fn brief_line(goals: &[BriefGoal]) -> Option<String> {
             let mut why = Vec::new();
             if g.behind {
                 match (g.percent, g.expected_percent) {
-                    (Some(p), Some(e)) => why.push(format!("отстаёт: {p}% при плане {e}%")),
-                    _ => why.push("отстаёт".into()),
+                    (Some(p), Some(e)) => {
+                        why.push(tr!(lang, "brief.goal_behind_pct", pct = p, plan = e))
+                    }
+                    _ => why.push(t(lang, "brief.goal_behind").into()),
                 }
             }
             if g.stalled {
-                why.push(format!("без движения {} дн.", g.days_without_movement));
+                why.push(tr!(
+                    lang,
+                    "brief.goal_stalled",
+                    days = g.days_without_movement
+                ));
             }
             if g.reflection_due {
-                why.push("пора рефлексии".into());
+                why.push(t(lang, "brief.goal_reflection").into());
             }
             format!("«{}» — {}", g.title, why.join(", "))
         })
         .collect();
     let s = parts.join("; ");
     let end = if s.ends_with('.') { "" } else { "." };
-    Some(format!("Цели: {s}{end}"))
+    Some(tr!(lang, "brief.goals", list = format!("{s}{end}")))
 }
 
 /// Distinct ids (keeps order).
@@ -2687,7 +2708,7 @@ mod tests {
 
     #[test]
     fn brief_line_names_the_reasons() {
-        let l = brief_line(&[BriefGoal {
+        let g = [BriefGoal {
             id: "g".into(),
             title: "Полумарафон".into(),
             percent: Some(10),
@@ -2696,13 +2717,17 @@ mod tests {
             stalled: true,
             days_without_movement: 9,
             reflection_due: false,
-        }])
-        .unwrap();
+        }];
+        let l = brief_line(&g, lh_core::i18n::Lang::Ru).unwrap();
         assert_eq!(
             l,
             "Цели: «Полумарафон» — отстаёт: 10% при плане 41%, без движения 9 дн."
         );
-        assert!(brief_line(&[]).is_none());
+        assert_eq!(
+            brief_line(&g, lh_core::i18n::Lang::En).unwrap(),
+            "Goals: «Полумарафон» — behind: 10% against a plan of 41%, no movement for 9 days."
+        );
+        assert!(brief_line(&[], lh_core::i18n::Lang::Ru).is_none());
     }
 
     #[test]

@@ -16,9 +16,6 @@ use lh_proto::ApiError;
 
 use crate::telegram::{Telegram, TelegramError};
 
-/// Text of `POST /v1/telegram/test`.
-pub const TEST_TEXT: &str = "Little Helper на связи. Это проверочное сообщение.";
-
 pub fn routes() -> Router<Arc<Telegram>> {
     Router::new()
         .route("/v1/telegram", get(status))
@@ -60,7 +57,8 @@ async fn unpair(State(t): State<Arc<Telegram>>) -> Response {
 }
 
 async fn test(State(t): State<Arc<Telegram>>) -> Response {
-    match t.send_to_owner(TEST_TEXT).await {
+    let text = lh_core::i18n::t(t.lang(), "telegram.test_message");
+    match t.send_to_owner(text).await {
         Ok(s) => Json(s).into_response(),
         Err(e) => e.into_response(),
     }

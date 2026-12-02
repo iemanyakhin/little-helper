@@ -172,8 +172,16 @@ fn stalled_project_marked() {
         .arg("projects")
         .assert()
         .success()
-        .stdout(contains("Ремонт на кухне  (0 next)  ! no next action"))
-        .stdout(contains("Отпуск  (1 next)\n"));
+        .stdout(contains(
+            "Ремонт на кухне  (следующих: 0)  ! нет следующего действия",
+        ))
+        .stdout(contains("Отпуск  (следующих: 1)\n"));
+    e.lh()
+        .env("LH_LANG", "en")
+        .arg("projects")
+        .assert()
+        .success()
+        .stdout(contains("Ремонт на кухне  (0 next)  ! no next action"));
 }
 
 /// cli-tasks "Waiting and someday".
@@ -192,8 +200,8 @@ fn waiting_and_someday() {
         .arg("waiting")
         .assert()
         .success()
-        .stdout(contains("Олег: Прислать договор  follow up 2026-12-04"))
-        .stdout(contains("overdue").not());
+        .stdout(contains("Олег: Прислать договор  напомнить 2026-12-04"))
+        .stdout(contains("просрочено").not());
     e.lh()
         .arg("someday")
         .assert()
@@ -211,8 +219,10 @@ fn done() {
         .args(["done", id])
         .assert()
         .success()
-        .stdout(contains("Done: Позвонить мастеру"))
-        .stdout(contains("Project «Ремонт на кухне» has no next action"));
+        .stdout(contains("Готово: Позвонить мастеру"))
+        .stdout(contains(
+            "У проекта «Ремонт на кухне» теперь нет следующего действия",
+        ));
     assert_eq!(e.task(id).status, "done");
 }
 

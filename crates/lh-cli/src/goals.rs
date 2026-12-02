@@ -1,5 +1,7 @@
 //! `lh goals list|show|add|checkin|analyze|accept|reject|reflect|delete` (spec: cli-goals).
 
+use crate::lang::t;
+use lh_core::tr;
 use std::process::ExitCode;
 
 use clap::Subcommand;
@@ -378,13 +380,14 @@ fn parse_metric(s: &str) -> Result<NewKeyResult, String> {
 
 pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
     let d = Daemon::from_env(base);
+    let lang = crate::lang::get(&d).await;
     let r = match cmd {
         GoalsCommand::List { all, json: j } => {
             d.goals(if all { "all" } else { "active" }).await.map(|l| {
                 if j {
                     json(&l);
                 } else if l.goals.is_empty() {
-                    println!("No goals yet. Add one: lh goals add \"…\" --framework smart --target «к маю»");
+                    println!("{}", t(lang, "cli.goals.none"));
                 } else {
                     for s in &l.goals {
                         for line in summary_lines(s) {
@@ -394,13 +397,10 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                 }
             })
         }
-        GoalsCommand::Show { id, json: j } => d.goal(&id).await.map(|g| {
-            if j {
-                json(&g)
-            } else {
-                print_detail(&g)
-            }
-        }),
+        GoalsCommand::Show { id, json: j } => d
+            .goal(&id)
+            .await
+            .map(|g| if j { json(&g) } else { print_detail(&g) }),
         GoalsCommand::Add {
             title,
             framework,
@@ -441,7 +441,7 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                 if j {
                     json(&g)
                 } else {
-                    println!("Added goal {}", g.goal.id);
+                    println!("{}", tr!(lang, "cli.goals.added", id = g.goal.id));
                     print_detail(&g);
                 }
             })
@@ -460,7 +460,7 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                 x => match x.replace(',', ".").parse::<f64>() {
                     Ok(n) => (Some(n), None),
                     Err(_) => {
-                        eprintln!("error: `{x}` is not a number, done or undone");
+                        eprintln!("error: {}", tr!(lang, "cli.goals.bad_value", value = x));
                         return ExitCode::from(2);
                     }
                 },
@@ -472,24 +472,21 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                 date,
                 note,
             };
-            d.goal_checkin(&id, &c).await.map(|o| {
-                if j {
-                    json(&o)
-                } else {
-                    print_detail(&o.detail)
-                }
-            })
+            d.goal_checkin(&id, &c)
+                .await
+                .map(|o| if j { json(&o) } else { print_detail(&o.detail) })
         }
-        GoalsCommand::Analyze { id, model, json: j } => {
-            d.analyze_goal(&id, &AnalyzeRequest { model }).await.map(|a| {
+        GoalsCommand::Analyze { id, model, json: j } => d
+            .analyze_goal(&id, &AnalyzeRequest { model })
+            .await
+            .map(|a| {
                 if j {
                     json(&a)
                 } else {
                     print_analysis(&a);
-                    println!("\nAccept: lh goals accept {id}   Reject: lh goals reject {id}");
+                    println!("\n{}", tr!(lang, "cli.goals.accept_hint", id = id));
                 }
-            })
-        }
+            }),
         GoalsCommand::Accept {
             id,
             analysis,
@@ -508,7 +505,7 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                     if j {
                         json(&g)
                     } else {
-                        println!("Accepted.");
+                        println!("{}", t(lang, "cli.goals.accepted"));
                         print_detail(&g);
                     }
                 })
@@ -516,7 +513,7 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
         GoalsCommand::Reject { id, analysis } => d
             .reject_analysis(&id, analysis.as_deref())
             .await
-            .map(|_| println!("Rejected.")),
+            .map(|_| println!("{}", t(lang, "cli.goals.rejected"))),
         GoalsCommand::Reflect {
             id,
             answers,
@@ -528,11 +525,11 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                 Err(e) => return report(e, d.base()),
             };
             if answers.is_empty() {
-                println!("Questions:");
+                println!("{}", t(lang, "cli.goals.questions"));
                 for (i, q) in g.reflection_questions.iter().enumerate() {
                     println!("  {}. {q}", i + 1);
                 }
-                println!("Answer with: lh goals reflect {id} -a \"…\" -a \"…\"");
+                println!("{}", tr!(lang, "cli.goals.answer_hint", id = id));
                 return ExitCode::SUCCESS;
             }
             let qa = answers
@@ -557,15 +554,20 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
                     json(&o)
                 } else {
                     println!(
-                        "Reflection saved ({}). {}",
-                        o.reflection.date,
-                        o.reflection.summary.as_deref().unwrap_or("")
+                        "{}",
+                        tr!(
+                            lang,
+                            "cli.goals.reflection_saved",
+                            date = o.reflection.date,
+                            summary = o.reflection.summary.as_deref().unwrap_or("")
+                        )
+                        .trim_end()
                     );
                     for w in &o.reflection.warnings {
                         println!("Внимание: {w}");
                     }
                     if let Some(n) = &o.detail.progress.next_reflection {
-                        println!("Next reflection: {n}");
+                        println!("{}", tr!(lang, "cli.goals.next_reflection", date = n));
                     }
                 }
             })
@@ -573,7 +575,7 @@ pub async fn run(base: &str, cmd: GoalsCommand) -> ExitCode {
         GoalsCommand::Delete { id } => d
             .delete_goal(&id)
             .await
-            .map(|x| println!("Deleted goal {}", x.id)),
+            .map(|x| println!("{}", tr!(lang, "cli.goals.deleted", id = x.id))),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,

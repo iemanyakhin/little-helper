@@ -120,7 +120,7 @@ fn add_check_in_and_list() {
         .args(["goals", "list"])
         .assert()
         .success()
-        .stdout(contains("No goals yet"));
+        .stdout(contains("Целей пока нет"));
 }
 
 /// cli-goals "Analyze from the command line".
@@ -157,5 +157,5 @@ fn part_off() {
         .args(["goals", "add", "x"])
         .assert()
         .failure()
-        .stderr(contains("modules.productivity.goals"));
+        .stderr(contains("modules.productivity"));
 }

@@ -2,6 +2,7 @@
 //! module: `inbox_list` and `inbox_clarify` (risk `read`), `inbox_process` (risk `write`; the
 //! approval shows exactly what will be created).
 
+use lh_core::i18n::Lang;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -15,12 +16,12 @@ use crate::clarify::{Clarify, describe};
 fn card_text(s: &lh_proto::ClarifySuggestion) -> String {
     let parts = s.all_parts();
     if parts.len() == 1 {
-        return describe(&parts[0].fields, false);
+        return describe(&parts[0].fields, false, Lang::En);
     }
     parts
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("Part {}:\n{}", i + 1, describe(&p.fields, false)))
+        .map(|(i, p)| format!("Part {}:\n{}", i + 1, describe(&p.fields, false, Lang::En)))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -233,10 +234,14 @@ impl Tool for InboxProcess {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
         let id = id_arg(args)?;
         let req = request_arg(args)?;
         self.0
-            .preview(&id, &req)
+            .preview(&id, &req, ctx.lang)
             .map(Some)
             .map_err(|e| e.to_string())
     }

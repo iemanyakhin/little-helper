@@ -150,13 +150,9 @@ pub(crate) fn suggestion(text: &str, res: &Resolution, lang: Lang) -> Option<Sug
             s.rrule = Some(rrule.clone());
             s.display = Some(first.display(lang));
         }
-        Resolution::Ambiguous {
-            candidates,
-            question,
-            ..
-        } => {
+        Resolution::Ambiguous { candidates, .. } => {
             s.candidates = candidates.iter().filter_map(Resolution::primary).collect();
-            s.question = Some(question.clone());
+            s.question = res.question(lang);
         }
         // an amount of time ("30 минут") is an estimate, not a date
         Resolution::Duration { .. } => return None,

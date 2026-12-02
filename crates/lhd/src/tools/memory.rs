@@ -3,6 +3,7 @@
 //! shows the exact fact text. Neither can erase. `memory_search` (risk `read`; spec:
 //! memory-retrieval, "Search tool") looks facts up, with history on request.
 
+use lh_core::tr;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -84,13 +85,26 @@ impl Tool for Remember {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
+        let lang = ctx.lang;
         let text = text_arg(args)?;
         let kind =
             parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
         let ents = lh_memory::normalize_entities(&entities_arg(args));
-        let mut d = format!("Remember: {text}\nkind: {}", kind.as_str());
+        let mut d = format!(
+            "{}\n{}",
+            tr!(lang, "approval.remember", text = text),
+            tr!(lang, "approval.remember_kind", kind = kind.as_str())
+        );
         if !ents.is_empty() {
-            d.push_str(&format!("; about: {}", ents.join(", ")));
+            d.push_str(&tr!(
+                lang,
+                "approval.remember_about",
+                list = ents.join(", ")
+            ));
         }
         Ok(Some(d))
     }
@@ -155,9 +169,13 @@ impl Tool for Forget {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
         let id = args["fact_id"].as_str().unwrap_or("");
         match self.memory.get_now(id).map_err(|e| e.to_string())? {
-            Some(f) if f.is_current() => Ok(Some(format!("Forget: {}", f.text))),
+            Some(f) if f.is_current() => Ok(Some(tr!(ctx.lang, "approval.forget", text = f.text))),
             Some(_) => Err(format!("fact {id} is not current")),
             None => Err(format!("fact {id} not found")),
         }

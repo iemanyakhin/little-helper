@@ -485,10 +485,10 @@ async fn tool_adds_an_approved_item() {
         })
         .unwrap_or_default();
     assert!(
-        details.contains("Add to Inbox: позвонить Олегу насчёт договора завтра"),
+        details.contains("Добавить во «Входящие»: позвонить Олегу насчёт договора завтра"),
         "{details}"
     );
-    assert!(details.contains("suggested date"), "{details}");
+    assert!(details.contains("предполагаемый срок"), "{details}");
     // nothing stored before the answer
     assert!(list(&h, "").await.is_empty());
     assert_eq!(h.approve(&t.id, "i1", "allow").await, 200);

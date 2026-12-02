@@ -143,7 +143,9 @@ pub enum Resolution {
     },
     Ambiguous {
         candidates: Vec<Resolution>,
-        question: String,
+        /// Catalog key of the question to ask (`lh_core::i18n`), e.g. `time.q.morning_or_evening`;
+        /// [`Resolution::question`] gives the text.
+        question_key: &'static str,
         rule: Option<RuleChoice>,
     },
 }
@@ -157,6 +159,16 @@ impl Resolution {
             Resolution::Recurrence { first, .. } => Some(first.value()),
             Resolution::Duration { iso, .. } => Some(iso.clone()),
             Resolution::Ambiguous { .. } => None,
+        }
+    }
+
+    /// The clarifying question of an ambiguous resolution, in `lang`.
+    pub fn question(&self, lang: Lang) -> Option<String> {
+        match self {
+            Resolution::Ambiguous { question_key, .. } => {
+                Some(lh_core::i18n::t(lang, question_key).to_string())
+            }
+            _ => None,
         }
     }
 
@@ -201,12 +213,12 @@ impl Resolution {
             }
             Resolution::Ambiguous {
                 candidates,
-                question,
+                question_key,
                 rule,
             } => {
                 let mut v = json!({
                     "ambiguous": candidates.iter().map(|c| c.to_json(lang)).collect::<Vec<_>>(),
-                    "question": question,
+                    "question": lh_core::i18n::t(lang, question_key),
                 });
                 if let Some(r) = rule {
                     v["rule"] = json!({"key": r.key, "values": r.values});
@@ -357,13 +369,17 @@ fn time_candidates(e: &TemporalExpr, ctx: &Ctx) -> R<Option<Times>> {
     }))
 }
 
-fn one_or_many(points: Vec<Resolution>, question: &str, rule: Option<RuleChoice>) -> Resolution {
+fn one_or_many(
+    points: Vec<Resolution>,
+    question: &'static str,
+    rule: Option<RuleChoice>,
+) -> Resolution {
     if points.len() == 1 {
         points.into_iter().next().expect("one")
     } else {
         Resolution::Ambiguous {
             candidates: points,
-            question: question.to_string(),
+            question_key: question,
             rule,
         }
     }
@@ -375,7 +391,7 @@ fn combine(
     times: &Option<Times>,
     ctx: &Ctx,
     notes: &[String],
-    question: &str,
+    question: &'static str,
     rule: Option<RuleChoice>,
 ) -> R<Resolution> {
     let mut points = Vec::new();
@@ -396,7 +412,7 @@ fn combine(
     Ok(one_or_many(
         points,
         if question.is_empty() {
-            "Which one did you mean?"
+            "time.q.which_one"
         } else {
             question
         },
@@ -435,7 +451,7 @@ fn resolve_absolute(e: &TemporalExpr, ctx: &Ctx) -> R<Resolution> {
             .into_iter()
             .map(|(z, n)| Resolution::Point(ctx.at(z, t.gran(), n)))
             .collect();
-        return Ok(one_or_many(points, "Morning or evening?", None));
+        return Ok(one_or_many(points, "time.q.morning_or_evening", None));
     };
     let (year, month, day) = match spec {
         DateSpec::Iso(s) => {
@@ -615,7 +631,7 @@ fn resolve_weekday(e: &TemporalExpr, ctx: &Ctx) -> R<Resolution> {
                     &times,
                     ctx,
                     &[],
-                    "Today or a week from today?",
+                    "time.q.today_or_week",
                     None,
                 );
             }
@@ -636,7 +652,7 @@ fn resolve_weekday(e: &TemporalExpr, ctx: &Ctx) -> R<Resolution> {
                     &times,
                     ctx,
                     &[],
-                    "The day that already passed this week, or the coming one?",
+                    "time.q.passed_or_coming",
                     None,
                 );
             }
@@ -655,7 +671,7 @@ fn resolve_weekday(e: &TemporalExpr, ctx: &Ctx) -> R<Resolution> {
                 &times,
                 ctx,
                 &[],
-                "This coming one or the one in next calendar week?",
+                "time.q.coming_or_next_week",
                 next_rule_choice(),
             )
         }
@@ -672,7 +688,7 @@ fn resolve_weekday(e: &TemporalExpr, ctx: &Ctx) -> R<Resolution> {
                 &times,
                 ctx,
                 &[],
-                "The most recent one or the one in last calendar week?",
+                "time.q.recent_or_last_week",
                 next_rule_choice(),
             )
         }
@@ -792,7 +808,7 @@ fn period_range(period: Period, ctx: &Ctx) -> R<(Vec<(Date, Date)>, &'static str
                 opts.into_iter()
                     .map(|o| span(o, 1))
                     .collect::<R<Vec<_>>>()?,
-                "This coming weekend or the one after?",
+                "time.q.weekend_or_after",
             )
         }
         Period::ThisMonth | Period::NextMonth => {
@@ -945,7 +961,7 @@ fn resolve_recurrence(e: &TemporalExpr, ctx: &Ctx) -> R<Resolution> {
             one.part_of_day = None;
             cands.push(resolve_recurrence(&one, ctx)?);
         }
-        return Ok(one_or_many(cands, "Morning or evening?", None));
+        return Ok(one_or_many(cands, "time.q.morning_or_evening", None));
     }
     let freq = e.freq.ok_or("recurrence needs freq")?;
     let interval = e.interval.unwrap_or(1);
@@ -1263,6 +1279,42 @@ mod tests {
 
     const NOW: &str = "2026-12-01T09:48:00+03:00";
     const MSK: &str = "Europe/Moscow";
+
+    #[test]
+    fn ambiguity_questions_in_both_languages() {
+        // localization "Clarify questions in the UI language"
+        let r = at(
+            NOW,
+            MSK,
+            json!({"kind": "weekday", "weekday": "thu", "which": "next"}),
+        );
+        assert_eq!(
+            r.question(Lang::Ru).as_deref(),
+            Some("Ближайший или тот, что на следующей календарной неделе?")
+        );
+        assert_eq!(
+            r.question(Lang::En).as_deref(),
+            Some("This coming one or the one in next calendar week?")
+        );
+        assert_eq!(
+            r.to_json(Lang::Ru)["question"],
+            r.question(Lang::Ru).unwrap()
+        );
+        let r = at(NOW, MSK, json!({"kind": "weekday", "weekday": "tue"}));
+        assert_eq!(
+            r.question(Lang::Ru).as_deref(),
+            Some("Сегодня или через неделю?")
+        );
+        assert_eq!(
+            r.to_json(Lang::En)["question"],
+            "Today or a week from today?"
+        );
+        assert!(
+            at(NOW, MSK, json!({"kind": "relative", "offset": {"days": 1}}))
+                .question(Lang::Ru)
+                .is_none()
+        );
+    }
 
     #[test]
     fn dst_change() {

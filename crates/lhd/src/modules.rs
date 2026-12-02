@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lh_core::i18n::{Lang, t};
+use lh_core::tr;
 use lh_proto::{ModuleInfo, ModuleItem, ModulePart};
 use serde_json::Value;
 
@@ -17,7 +19,8 @@ use crate::settings::{SettingsFile, get_path, to_doc};
 /// Directory of a module's data inside the data directory.
 pub const DATA_DIR: &str = "modules";
 
-/// A screen or scheduler job a module contributes, optionally tied to a part.
+/// A screen or scheduler job a module contributes, optionally tied to a part. Titles and
+/// descriptions are catalog keys (`lh_core::i18n`), shown in the UI language.
 #[derive(Debug, Clone)]
 pub struct ItemDecl {
     pub id: &'static str,
@@ -117,15 +120,19 @@ impl ModuleRegistry {
 
     /// One system-prompt line per module that is off, so the assistant knows the module exists
     /// and suggests enabling it instead of improvising (no tools are added). Empty when every
-    /// module is on.
-    pub fn off_hints(&self, active: &Active) -> String {
+    /// module is on. The instruction is for the model (English); the module title and the
+    /// enabling phrase are in the UI language, as the user sees them.
+    pub fn off_hints(&self, active: &Active, lang: Lang) -> String {
         self.modules
             .iter()
             .filter(|m| !active.allows(m.id, None))
             .map(|m| {
                 format!(
                     "Module «{}» is off: {} are unavailable. If the user asks for any of it, do not improvise with other tools; say the module is off and suggest enabling it (Settings → Modules, or the phrase «{}», which you can apply with settings_change `modules.{}.enabled` = true after the user confirms).",
-                    m.title, m.description, m.enable_phrase, m.id
+                    t(lang, m.title),
+                    t(lang, m.description),
+                    t(lang, m.enable_phrase),
+                    m.id
                 )
             })
             .collect::<Vec<_>>()
@@ -140,12 +147,13 @@ impl ModuleRegistry {
         tools: &[(String, String, Option<String>)],
     ) -> Vec<ModuleInfo> {
         let doc = to_doc(s);
+        let lang = s.ui.language;
         let active = self.active(s);
         let items = |m: &ModuleDecl, list: &[ItemDecl]| -> Vec<ModuleItem> {
             list.iter()
                 .map(|i| ModuleItem {
                     id: i.id.to_string(),
-                    title: i.title.to_string(),
+                    title: t(lang, i.title).to_string(),
                     part: i.part.map(str::to_string),
                     active: active.allows(m.id, i.part),
                 })
@@ -155,15 +163,15 @@ impl ModuleRegistry {
             .iter()
             .map(|m| ModuleInfo {
                 id: m.id.to_string(),
-                title: m.title.to_string(),
-                description: m.description.to_string(),
+                title: t(lang, m.title).to_string(),
+                description: t(lang, m.description).to_string(),
                 enabled: active.allows(m.id, None),
                 parts: m
                     .parts
                     .iter()
                     .map(|p| ModulePart {
                         id: p.id.to_string(),
-                        title: p.title.to_string(),
+                        title: t(lang, p.title).to_string(),
                         enabled: flag(&doc, &format!("modules.{}.{}", m.id, p.id), true),
                     })
                     .collect(),
@@ -201,11 +209,12 @@ impl ModuleRegistry {
         m: &ModuleDecl,
         part: Option<&PartDecl>,
         tools: &[(String, String, Option<String>)],
+        lang: Lang,
     ) -> String {
         let pick = |list: &[ItemDecl]| -> Vec<&'static str> {
             list.iter()
                 .filter(|i| part.is_none() || i.part == part.map(|p| p.id))
-                .map(|i| i.title)
+                .map(|i| t(lang, i.title))
                 .collect()
         };
         let screens = pick(&m.screens);
@@ -219,21 +228,34 @@ impl ModuleRegistry {
             .collect();
         let none = |v: &[&str]| {
             if v.is_empty() {
-                "none yet".to_string()
+                t(lang, "module.items_none").to_string()
             } else {
                 v.join(", ")
             }
         };
+        let module = t(lang, m.title);
         let head = match part {
-            None => format!("{}: {}", m.title, m.description),
-            Some(p) => format!("{} — part «{}»", m.title, p.title),
+            None => tr!(
+                lang,
+                "module.head",
+                module = module,
+                description = t(lang, m.description)
+            ),
+            Some(p) => tr!(
+                lang,
+                "module.part_head",
+                module = module,
+                part = t(lang, p.title)
+            ),
         };
-        format!(
-            "{head}\nScreens: {}. Scheduled jobs: {}. Tools for the assistant: {}. Turning it off keeps all its data.",
-            none(&screens),
-            none(&jobs),
-            none(&tools)
-        )
+        let items = tr!(
+            lang,
+            "module.items",
+            screens = none(&screens),
+            jobs = none(&jobs),
+            tools = none(&tools)
+        );
+        format!("{head}\n{items}")
     }
 }
 
@@ -247,29 +269,41 @@ fn flag(doc: &Value, key: &str, default: bool) -> bool {
 fn productivity() -> ModuleDecl {
     ModuleDecl {
         id: "productivity",
-        title: "Productivity and goals",
-        description: "inbox capture, clarifying, next actions, projects, goals, the morning brief and reviews",
-        enable_phrase: "включи модуль продуктивности",
+        title: "module.productivity.title",
+        description: "module.productivity.description",
+        enable_phrase: "module.productivity.enable_phrase",
         parts: vec![
             PartDecl {
                 id: "goals",
-                title: "Goals",
+                title: "module.productivity.part.goals",
             },
             PartDecl {
                 id: "weekly_review",
-                title: "Weekly review",
+                title: "module.productivity.part.weekly_review",
             },
         ],
         screens: vec![
-            item("today", "Today", None),
-            item("inbox", "Inbox", None),
-            item("actions", "Actions", None),
-            item("goals", "Goals", Some("goals")),
+            item("today", "module.productivity.screen.today", None),
+            item("inbox", "module.productivity.screen.inbox", None),
+            item("actions", "module.productivity.screen.actions", None),
+            item("goals", "module.productivity.screen.goals", Some("goals")),
         ],
         jobs: vec![
-            item("morning_brief", "Morning brief", None),
-            item("weekly_review", "Weekly review", Some("weekly_review")),
-            item("goal_nudges", "Goal reminders", Some("goals")),
+            item(
+                "morning_brief",
+                "module.productivity.job.morning_brief",
+                None,
+            ),
+            item(
+                "weekly_review",
+                "module.productivity.job.weekly_review",
+                Some("weekly_review"),
+            ),
+            item(
+                "goal_nudges",
+                "module.productivity.job.goal_nudges",
+                Some("goals"),
+            ),
         ],
     }
 }
@@ -312,9 +346,50 @@ mod tests {
         let (_, p) = r.toggle_of("modules.productivity.goals").unwrap();
         assert_eq!(p.unwrap().id, "goals");
         assert!(r.toggle_of("nudges.tone").is_none());
-        let d = r.describe(m, None, &[]);
+        let d = r.describe(m, None, &[], Lang::En);
         assert!(d.contains("Today, Inbox, Actions, Goals"), "{d}");
         assert!(d.contains("Morning brief"), "{d}");
         assert!(d.contains("keeps all its data"), "{d}");
+    }
+
+    #[test]
+    fn module_texts_in_russian_and_english() {
+        let r = ModuleRegistry::builtin();
+        let (m, _) = r.toggle_of("modules.productivity.enabled").unwrap();
+        let (_, goals) = r.toggle_of("modules.productivity.goals").unwrap();
+        let tools = [(
+            "goal_checkin".to_string(),
+            "productivity".to_string(),
+            Some("goals".to_string()),
+        )];
+        assert_eq!(
+            r.describe(m, goals, &tools, Lang::Ru),
+            "Продуктивность и цели — часть «Цели»\nЭкраны: Цели. Задачи по расписанию: Напоминания о целях. Инструменты ассистента: goal_checkin. При выключении все данные сохраняются."
+        );
+        assert_eq!(
+            r.describe(m, goals, &tools, Lang::En),
+            "Productivity and goals — part «Goals»\nScreens: Goals. Scheduled jobs: Goal reminders. Tools for the assistant: goal_checkin. Turning it off keeps all its data."
+        );
+        let ru = r.describe(m, None, &[], Lang::Ru);
+        assert!(
+            ru.starts_with("Продуктивность и цели: сбор во «Входящие»"),
+            "{ru}"
+        );
+        assert!(ru.contains("Инструменты ассистента: пока нет"), "{ru}");
+        let mut s = SettingsFile::default();
+        let v = r.view(&s, &[]);
+        assert_eq!(v[0].title, "Продуктивность и цели");
+        assert_eq!(v[0].parts[0].title, "Цели");
+        assert_eq!(v[0].screens[1].title, "Входящие");
+        s.ui.language = Lang::En;
+        let v = r.view(&s, &[]);
+        assert_eq!(v[0].title, "Productivity and goals");
+        assert_eq!(v[0].jobs[0].title, "Morning brief");
+        let hint = r.off_hints(&r.active(&SettingsFile::default()), Lang::Ru);
+        assert!(
+            hint.contains("«Продуктивность и цели» is off")
+                && hint.contains("«включи модуль продуктивности»"),
+            "{hint}"
+        );
     }
 }

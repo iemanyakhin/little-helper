@@ -422,7 +422,7 @@ async fn off_module_named_in_the_prompt() {
     let c = h.calls.next().await;
     let system = c.req.system.clone().unwrap_or_default();
     assert!(
-        system.contains("Module «Productivity and goals» is off"),
+        system.contains("Module «Продуктивность и цели» is off"),
         "{system}"
     );
     assert!(
@@ -577,11 +577,13 @@ async fn phrase_enables_the_module_after_confirmation() {
         d.contains("modules.productivity.enabled: false → true"),
         "{d}"
     );
-    assert!(d.contains("Today, Inbox, Actions, Goals"), "{d}");
-    assert!(d.contains("keeps all its data"), "{d}");
+    assert!(d.starts_with("Изменить настройки:"), "{d}");
+    assert!(d.contains("Включается: Продуктивность и цели"), "{d}");
+    assert!(d.contains("Сегодня, Входящие, Действия, Цели"), "{d}");
+    assert!(d.contains("При выключении все данные сохраняются"), "{d}");
     // module tools are registered after the settings tools; they must still be listed
     assert!(d.contains("inbox_add") && d.contains("tasks_now"), "{d}");
-    assert!(!d.contains("none yet"), "{d}");
+    assert!(!d.contains("пока нет"), "{d}");
     // nothing changed before the answer
     assert!(settings_file(&h).is_none());
     assert_eq!(h.approve(&t.id, "s1", "allow").await, 200);

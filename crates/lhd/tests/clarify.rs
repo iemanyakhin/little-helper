@@ -847,10 +847,10 @@ async fn process_an_item_through_the_agent() {
         })
         .unwrap_or_default();
     assert!(
-        details.contains("next action: Разобрать гардероб"),
+        details.contains("следующее действие: Разобрать гардероб"),
         "{details}"
     );
-    assert!(details.contains("context: @дом"), "{details}");
+    assert!(details.contains("контекст: @дом"), "{details}");
     assert!(tasks(&h, "all").await.is_empty());
     assert_eq!(h.approve(&t.id, "p1", "allow").await, 200);
     let c = h.calls.next().await;
@@ -1188,10 +1188,10 @@ async fn process_a_split_item_through_the_agent() {
         })
         .unwrap_or_default();
     assert!(
-        details.contains("Part 1:") && details.contains("Part 2:"),
+        details.contains("Часть 1:") && details.contains("Часть 2:"),
         "{details}"
     );
-    assert!(details.contains("context: @дом"), "{details}");
+    assert!(details.contains("контекст: @дом"), "{details}");
     assert_eq!(h.approve(&t.id, "p1", "allow").await, 200);
     let c = h.calls.next().await;
     let (out, err) = c.result("p1");

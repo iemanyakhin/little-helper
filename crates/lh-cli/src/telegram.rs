@@ -8,6 +8,8 @@ use lh_client::{Daemon, Error as Failure};
 use lh_proto::telegram::TelegramStatus;
 
 use crate::chat::report;
+use crate::lang::{Lang, t};
+use lh_core::tr;
 
 #[derive(Subcommand)]
 pub enum TelegramCommand {
@@ -32,50 +34,62 @@ pub enum TelegramCommand {
 /// How long `pair` waits (the code's lifetime).
 const PAIR_WAIT: Duration = Duration::from_secs(10 * 60);
 
-fn print_status(s: &TelegramStatus, zone: &jiff::tz::TimeZone) {
+fn print_status(s: &TelegramStatus, zone: &jiff::tz::TimeZone, l: Lang) {
     println!(
         "Telegram: {}",
         if s.enabled {
-            "on"
+            t(l, "cli.telegram.on")
         } else {
-            "off (lh telegram pair turns it on)"
+            t(l, "cli.telegram.off")
         }
     );
+    let bot = t(l, "cli.telegram.bot");
     match (&s.bot, &s.bot_error) {
-        (Some(b), _) => println!("Bot: @{}", b.username),
-        (None, Some(e)) => println!("Bot: unknown — {e}"),
-        (None, None) => println!("Bot: unknown"),
+        (Some(b), _) => println!("{bot}: @{}", b.username),
+        (None, Some(e)) => println!("{bot}: {} — {e}", t(l, "cli.telegram.unknown")),
+        (None, None) => println!("{bot}: {}", t(l, "cli.telegram.unknown")),
     }
+    let owner = t(l, "cli.telegram.owner");
     match &s.owner {
         Some(o) => println!(
-            "Owner: {} (chat {}, paired {})",
-            o.name,
-            o.chat_id,
-            crate::localtime::minutes(&o.paired_at, zone)
+            "{owner}: {}",
+            tr!(
+                l,
+                "cli.telegram.owner_line",
+                name = o.name,
+                chat = o.chat_id,
+                at = crate::localtime::minutes(&o.paired_at, zone)
+            )
         ),
         None if s.pairing_pending => {
-            println!("Owner: not paired (a pairing code is waiting for /start <code>)")
+            println!("{owner}: {}", t(l, "cli.telegram.not_paired_pending"))
         }
-        None => println!("Owner: not paired (lh telegram pair)"),
+        None => println!("{owner}: {}", t(l, "cli.telegram.not_paired")),
     }
     let polling = if s.polling {
-        "running".to_string()
+        t(l, "cli.telegram.running")
     } else if !s.enabled {
-        "stopped (Telegram is off)".to_string()
+        t(l, "cli.telegram.stopped_off")
     } else if !s.token_set {
-        "stopped (no bot token: lh secret set telegram)".to_string()
+        t(l, "cli.telegram.stopped_token")
     } else {
-        "starting".to_string()
+        t(l, "cli.telegram.starting")
     };
-    println!("Polling: {polling}");
+    println!("{}: {polling}", t(l, "cli.telegram.polling"));
     if let Some(e) = &s.last_error {
-        println!("Last error: {e}");
+        println!("{}: {e}", t(l, "cli.telegram.last_error"));
     }
 }
 
 pub async fn run(base: &str, cmd: TelegramCommand) -> ExitCode {
     let d = Daemon::from_env(base);
     let r: Result<ExitCode, Failure> = async {
+        let json_out = matches!(cmd, TelegramCommand::Status { json: true });
+        let l = if json_out {
+            Lang::default()
+        } else {
+            crate::lang::get(&d).await
+        };
         match cmd {
             TelegramCommand::Status { json } => {
                 let s = d.telegram_status().await?;
@@ -83,7 +97,7 @@ pub async fn run(base: &str, cmd: TelegramCommand) -> ExitCode {
                     println!("{}", serde_json::to_string_pretty(&s).expect("json"));
                 } else {
                     let zone = crate::localtime::user_zone(&d).await;
-                    print_status(&s, &zone);
+                    print_status(&s, &zone, l);
                 }
                 Ok(ExitCode::SUCCESS)
             }
@@ -91,43 +105,49 @@ pub async fn run(base: &str, cmd: TelegramCommand) -> ExitCode {
                 let p = d.telegram_pair().await?;
                 match &p.bot_username {
                     Some(u) => {
-                        println!("Open https://t.me/{u}?start={} and press Start,", p.code);
-                        println!("or send this to @{u}: /start {}", p.code);
+                        println!(
+                            "{}",
+                            tr!(l, "cli.telegram.open_link", bot = u, code = p.code)
+                        );
+                        println!("{}", tr!(l, "cli.telegram.or_send", bot = u, code = p.code));
                     }
-                    None => println!("Send this to your bot: /start {}", p.code),
+                    None => println!("{}", tr!(l, "cli.telegram.send", code = p.code)),
                 }
-                println!("The code works once, for 10 minutes.");
+                println!("{}", t(l, "cli.telegram.code_once"));
                 if no_wait {
                     return Ok(ExitCode::SUCCESS);
                 }
-                println!("Waiting for the message… (Ctrl-C to stop)");
+                println!("{}", t(l, "cli.telegram.waiting"));
                 let end = Instant::now() + PAIR_WAIT;
                 while Instant::now() < end {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                     let s = d.telegram_status().await?;
                     if let Some(o) = s.owner {
-                        println!("Paired with {} (chat {}).", o.name, o.chat_id);
+                        println!(
+                            "{}",
+                            tr!(l, "cli.telegram.paired", name = o.name, chat = o.chat_id)
+                        );
                         return Ok(ExitCode::SUCCESS);
                     }
                     if !s.pairing_pending {
-                        eprintln!("error: the code is no longer valid; run lh telegram pair again");
+                        eprintln!("error: {}", t(l, "cli.telegram.code_void"));
                         return Ok(ExitCode::from(1));
                     }
                 }
-                eprintln!("error: no /start <code> within 10 minutes; run lh telegram pair again");
+                eprintln!("error: {}", t(l, "cli.telegram.timeout"));
                 Ok(ExitCode::from(1))
             }
             TelegramCommand::Unpair => {
                 if d.telegram_unpair().await? {
-                    println!("Unpaired: the bot ignores every chat until you pair again.");
+                    println!("{}", t(l, "cli.telegram.unpaired"));
                 } else {
-                    println!("Nothing to unpair: no chat is paired.");
+                    println!("{}", t(l, "cli.telegram.nothing_to_unpair"));
                 }
                 Ok(ExitCode::SUCCESS)
             }
             TelegramCommand::Test => {
                 let s = d.telegram_test().await?;
-                println!("Test message sent to chat {}.", s.chat_id);
+                println!("{}", tr!(l, "cli.telegram.test_sent", chat = s.chat_id));
                 Ok(ExitCode::SUCCESS)
             }
         }

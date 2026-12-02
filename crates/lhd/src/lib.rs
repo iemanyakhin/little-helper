@@ -14,6 +14,7 @@ pub mod clarify_api;
 pub mod composer;
 pub mod goals;
 pub mod goals_api;
+pub mod hints;
 pub mod inbox;
 pub mod inbox_api;
 pub mod lists;
@@ -467,6 +468,10 @@ impl Daemon {
             )
             .merge(health)
             .fallback(not_found)
+            .layer(axum::middleware::from_fn_with_state(
+                self.threads.settings().clone(),
+                hints::localize,
+            ))
             .layer(axum::middleware::from_fn_with_state(
                 self.token.clone(),
                 auth::middleware,

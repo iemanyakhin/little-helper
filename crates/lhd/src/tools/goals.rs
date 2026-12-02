@@ -150,9 +150,13 @@ impl Tool for GoalCheckin {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
         let goal = goal_arg(args)?;
         self.0
-            .describe_checkin(&goal, &checkin_req(args))
+            .describe_checkin(&goal, &checkin_req(args), ctx.lang)
             .map(Some)
             .map_err(|e| e.to_string())
     }
@@ -264,6 +268,10 @@ impl Tool for GoalReflect {
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(args, &ToolCtx::default())
+    }
+
+    fn prepare_in(&self, args: &Value, ctx: &ToolCtx) -> Result<Option<String>, String> {
         let g = self
             .0
             .resolve_sync(&goal_arg(args)?)
@@ -272,7 +280,11 @@ impl Tool for GoalReflect {
         if a.is_empty() {
             return Err("pass the user's answers".into());
         }
-        let mut out = vec![format!("Save a reflection on «{}»:", g.title)];
+        let mut out = vec![lh_core::tr!(
+            ctx.lang,
+            "approval.goal_reflection",
+            title = g.title
+        )];
         for qa in a {
             out.push(format!("— {} {}", qa.question.trim(), qa.answer.trim()));
         }

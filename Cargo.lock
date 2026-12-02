@@ -3273,6 +3273,8 @@ dependencies = [
 name = "lh-core"
 version = "0.0.1"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -3378,6 +3380,7 @@ name = "lh-time"
 version = "0.0.1"
 dependencies = [
  "jiff 1.0.3",
+ "lh-core",
  "serde",
  "serde_json",
 ]

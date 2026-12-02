@@ -92,7 +92,7 @@ fn build_now() {
         .stdout(contains("Сводка на вторник, 1 декабря."))
         .stdout(contains("Оплатить счёт — срок был 30 ноября"))
         .stdout(contains("1. Позвонить в банк"))
-        .stdout(contains("(plain text: no model is set"));
+        .stdout(contains("(текст без модели: no model is set"));
     // shown again without --now, from storage
     e.lh()
         .arg("brief")

@@ -2,6 +2,7 @@
 //! structured suggestion, code validates it and computes the due date with the temporal engine
 //! against the capture time; the user accepts (with edits), rejects, or works in batches.
 
+use lh_core::tr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -604,37 +605,43 @@ pub fn apply_edit(
 }
 
 /// One line per field of a card, for approvals and the CLI.
-pub fn describe(f: &ClarifyFields, done: bool) -> String {
+pub fn describe(f: &ClarifyFields, done: bool, lang: Lang) -> String {
+    let l = |k: &'static str| lh_core::i18n::t(lang, k);
     let mut out = vec![format!(
-        "kind: {}{}",
+        "{}: {}{}",
+        l("field.kind"),
         f.kind,
-        if done { " (done now)" } else { "" }
+        if done { l("value.done_now") } else { "" }
     )];
     if let Some(v) = &f.next_action {
-        out.push(format!("next action: {v}"));
+        out.push(format!("{}: {v}", l("field.next_action")));
     }
     if let Some(v) = &f.project {
-        out.push(format!("project: {v}"));
+        out.push(format!("{}: {v}", l("field.project")));
     }
     if let Some(v) = &f.context {
-        out.push(format!("context: {v}"));
+        out.push(format!("{}: {v}", l("field.context")));
     }
     if let Some(d) = &f.due {
         let what = d
             .display
             .clone()
             .or_else(|| d.value.clone())
-            .unwrap_or_else(|| format!("one of {}", d.candidates.join(", ")));
-        out.push(format!("due: {what} («{}»)", d.text));
+            .unwrap_or_else(|| tr!(lang, "value.one_of", list = d.candidates.join(", ")));
+        out.push(format!("{}: {what} («{}»)", l("field.due"), d.text));
     }
     if let Some(v) = &f.waiting_on {
-        out.push(format!("waiting on: {v}"));
+        out.push(format!("{}: {v}", l("field.waiting_on")));
     }
     if let Some(v) = &f.energy {
-        out.push(format!("energy: {v}"));
+        out.push(format!("{}: {v}", l("field.energy")));
     }
     if let Some(v) = f.estimate_min {
-        out.push(format!("estimate: {v} min"));
+        out.push(format!(
+            "{}: {}",
+            l("field.estimate"),
+            tr!(lang, "value.minutes", n = v)
+        ));
     }
     out.join("\n")
 }
@@ -1011,7 +1018,7 @@ impl Clarify {
     }
 
     /// What accepting `id` with these edits would create (sync, for the tool approval).
-    pub fn preview(&self, id: &str, req: &AcceptRequest) -> Result<String> {
+    pub fn preview(&self, id: &str, req: &AcceptRequest, lang: Lang) -> Result<String> {
         let db = self.store.db();
         let item = db
             .get_inbox(id)?
@@ -1034,17 +1041,18 @@ impl Clarify {
         let edits = part_edits(&parts, req)?;
         let now = self.time.now();
         let prefs = lh_time::Prefs::default();
-        let mut out = vec![format!(
-            "Process Inbox item: {}",
-            first_line(&item.text, 120)
+        let mut out = vec![tr!(
+            lang,
+            "approval.inbox_process",
+            text = first_line(&item.text, 120)
         )];
         for (i, (p, e)) in parts.iter().zip(&edits).enumerate() {
             let scope = p.text.as_deref().unwrap_or(&item.text);
             let (f, _) = apply_edit(&p.fields, &e.edit, scope, &now, &prefs)?;
             if parts.len() > 1 {
-                out.push(format!("Part {}:", i + 1));
+                out.push(tr!(lang, "approval.part", n = i + 1));
             }
-            out.push(describe(&f, e.done));
+            out.push(describe(&f, e.done, lang));
         }
         Ok(out.join("\n"))
     }

@@ -16,11 +16,13 @@ use futures::future::BoxFuture;
 use jiff::civil::Date;
 use jiff::{Timestamp, ZonedDateTime};
 use lh_calendar::{Range, day_start};
+use lh_core::i18n::{Lang, t};
+use lh_core::tr;
 use lh_models::{ChatRequest, Message, Reasoning};
 use lh_proto::brief::{Brief, BriefCalendar, BriefData, BriefDelivery, BriefList, BriefReady};
 use lh_proto::calendar::CalendarEvent;
 use lh_proto::{NowFilters, Project, TaskItem};
-use lh_time::cal::{RU_MON_GEN, WD_CODES, wd_index};
+use lh_time::cal::{EN_MON, EN_WD, RU_MON_GEN, WD_CODES, wd_index};
 use tokio::sync::broadcast;
 
 use crate::calendar::Calendar;
@@ -198,23 +200,31 @@ fn hhmm(t: Timestamp, now: &ZonedDateTime) -> (Date, String) {
     (z.date(), z.strftime("%H:%M").to_string())
 }
 
-/// A due or follow-up date as said in the brief.
-fn due_text(it: &TaskItem, now: &ZonedDateTime) -> Option<String> {
+/// `1 декабря` / `December 1`.
+fn day_text(d: Date, lang: Lang) -> String {
+    match lang {
+        Lang::Ru => ru_day(d),
+        Lang::En => format!("{} {}", EN_MON[d.month() as usize - 1], d.day()),
+    }
+}
+
+/// A due or follow-up date as said in the brief; `(text, today with a time)`.
+fn due_text(it: &TaskItem, now: &ZonedDateTime, lang: Lang) -> Option<(String, bool)> {
     let w = it.due.as_ref().and_then(lists::when)?;
     Some(match w {
-        When::Day(d) => ru_day(d),
-        When::At(t) => {
-            let (d, time) = hhmm(t, now);
+        When::Day(d) => (day_text(d, lang), false),
+        When::At(ts) => {
+            let (d, time) = hhmm(ts, now);
             if d == now.date() {
-                format!("до {time}")
+                (tr!(lang, "brief.until", time = time), true)
             } else {
-                format!("{} {time}", ru_day(d))
+                (format!("{} {time}", day_text(d, lang)), false)
             }
         }
     })
 }
 
-fn event_line(e: &CalendarEvent, now: &ZonedDateTime) -> String {
+fn event_line(e: &CalendarEvent, now: &ZonedDateTime, lang: Lang) -> String {
     let place = e
         .location
         .as_deref()
@@ -222,7 +232,7 @@ fn event_line(e: &CalendarEvent, now: &ZonedDateTime) -> String {
         .map(|l| format!(" ({l})"))
         .unwrap_or_default();
     if e.all_day {
-        return format!("• весь день — {}{place}", e.title);
+        return tr!(lang, "brief.all_day", title = e.title, place = place);
     }
     let side =
         |s: &str| -> Option<(Date, String)> { s.parse::<Timestamp>().ok().map(|t| hhmm(t, now)) };
@@ -238,10 +248,10 @@ fn event_line(e: &CalendarEvent, now: &ZonedDateTime) -> String {
     format!("• {from}–{to} {}{place}", e.title)
 }
 
-fn action_extra(it: &TaskItem) -> String {
+fn action_extra(it: &TaskItem, lang: Lang) -> String {
     let mut x: Vec<String> = it.contexts.clone();
     if let Some(m) = it.estimate_min {
-        x.push(format!("{m} мин"));
+        x.push(tr!(lang, "value.minutes", n = m));
     }
     if x.is_empty() {
         String::new()
@@ -250,7 +260,7 @@ fn action_extra(it: &TaskItem) -> String {
     }
 }
 
-fn section(out: &mut Vec<String>, title: &str, lines: Vec<String>) {
+fn section(out: &mut Vec<String>, title: &str, lines: Vec<String>, lang: Lang) {
     if lines.is_empty() {
         return;
     }
@@ -259,12 +269,12 @@ fn section(out: &mut Vec<String>, title: &str, lines: Vec<String>) {
     let n = lines.len();
     out.extend(lines.into_iter().take(SECTION_LINES));
     if n > SECTION_LINES {
-        out.push(format!("…и ещё {}", n - SECTION_LINES));
+        out.push(tr!(lang, "telegram.more", n = n - SECTION_LINES));
     }
 }
 
-/// The plain text of a brief, written by code (Russian, the user's language).
-pub fn render(d: &BriefData) -> String {
+/// The plain text of a brief, written by code in the UI language (`ui.language`).
+pub fn render(d: &BriefData, lang: Lang) -> String {
     let now: ZonedDateTime = d
         .as_of
         .parse::<Timestamp>()
@@ -273,57 +283,60 @@ pub fn render(d: &BriefData) -> String {
         .map(|(t, z)| t.to_zoned_datetime(z))
         .unwrap_or_else(ZonedDateTime::now);
     let date: Date = d.date.parse().unwrap_or(now.date());
-    let mut out = vec![format!(
-        "Сводка на {}, {}.",
-        RU_WD_ACC[wd_index(date)],
-        ru_day(date)
+    let weekday = match lang {
+        Lang::Ru => RU_WD_ACC[wd_index(date)],
+        Lang::En => EN_WD[wd_index(date)],
+    };
+    let mut out = vec![tr!(
+        lang,
+        "brief.head",
+        weekday = weekday,
+        date = day_text(date, lang)
     )];
     let mut cal: Vec<String> = d
         .calendar
         .events
         .iter()
-        .map(|e| event_line(e, &now))
+        .map(|e| event_line(e, &now, lang))
         .collect();
     if !d.calendar.connected {
-        cal.push("Календарь не подключён.".into());
+        cal.push(t(lang, "brief.calendar_off").into());
     } else if d.calendar.stale && cal.is_empty() {
         // a failed read is not an empty day
-        cal.push(
-            "Календарь сейчас не удалось прочитать, сохранённых событий на этот день нет.".into(),
-        );
+        cal.push(t(lang, "brief.calendar_unread").into());
     } else if cal.is_empty() {
-        cal.push("Событий нет.".into());
+        cal.push(t(lang, "brief.no_events").into());
     } else if d.calendar.stale {
-        cal.push("Часть календарей сейчас недоступна: показаны сохранённые события.".into());
+        cal.push(t(lang, "brief.calendar_partial").into());
     }
-    section(&mut out, "Календарь:", cal);
+    section(&mut out, t(lang, "brief.calendar"), cal, lang);
     section(
         &mut out,
-        "Просрочено:",
+        t(lang, "brief.overdue"),
         d.overdue
             .iter()
-            .map(|it| match due_text(it, &now) {
-                Some(w) => format!("• {} — срок был {w}", it.title),
+            .map(|it| match due_text(it, &now, lang) {
+                Some((w, _)) => tr!(lang, "brief.overdue_line", title = it.title, when = w),
                 None => format!("• {}", it.title),
             })
             .collect(),
+        lang,
     );
     section(
         &mut out,
-        "Срок сегодня:",
+        t(lang, "brief.due_today"),
         d.due_today
             .iter()
-            .map(
-                |it| match due_text(it, &now).filter(|w| w.starts_with("до ")) {
-                    Some(w) => format!("• {} — {w}", it.title),
-                    None => format!("• {}", it.title),
-                },
-            )
+            .map(|it| match due_text(it, &now, lang).filter(|(_, at)| *at) {
+                Some((w, _)) => format!("• {} — {w}", it.title),
+                None => format!("• {}", it.title),
+            })
             .collect(),
+        lang,
     );
     section(
         &mut out,
-        "Пора напомнить (ожидаю):",
+        t(lang, "brief.waiting"),
         d.waiting_due
             .iter()
             .map(|it| {
@@ -332,43 +345,46 @@ pub fn render(d: &BriefData) -> String {
                     .as_deref()
                     .map(|w| format!("{w}: "))
                     .unwrap_or_default();
-                let when = due_text(it, &now)
-                    .map(|w| format!(" — контроль {w}"))
+                let when = due_text(it, &now, lang)
+                    .map(|(w, _)| tr!(lang, "brief.follow_up", when = w))
                     .unwrap_or_default();
                 format!("• {who}{}{when}", it.title)
             })
             .collect(),
+        lang,
     );
     section(
         &mut out,
-        "Что можно сделать:",
+        t(lang, "brief.suggested"),
         d.suggested
             .iter()
             .enumerate()
-            .map(|(i, a)| format!("{}. {}{}", i + 1, a.item.title, action_extra(&a.item)))
+            .map(|(i, a)| format!("{}. {}{}", i + 1, a.item.title, action_extra(&a.item, lang)))
             .collect(),
+        lang,
     );
     section(
         &mut out,
-        "Проекты без следующего действия:",
+        t(lang, "brief.stalled_projects"),
         d.stalled_projects
             .iter()
             .map(|p| format!("• {}", p.outcome))
             .collect(),
+        lang,
     );
-    if let Some(line) = crate::goals::brief_line(&d.goals) {
+    if let Some(line) = crate::goals::brief_line(&d.goals, lang) {
         out.push(String::new());
         out.push(line);
     }
     let mut tail = Vec::new();
     if d.overdue.is_empty() && d.due_today.is_empty() && d.suggested.is_empty() {
-        tail.push("Дел со сроком на сегодня нет.".to_string());
+        tail.push(t(lang, "brief.nothing_due").to_string());
     }
     if d.inbox > 0 {
-        tail.push(format!("Во «Входящих» ждут разбора: {}.", d.inbox));
+        tail.push(tr!(lang, "brief.inbox", n = d.inbox));
     }
     if d.quiet_day {
-        tail.push("Сегодня тихий день: только эта сводка, без напоминаний.".into());
+        tail.push(t(lang, "brief.quiet_day").into());
     }
     if !tail.is_empty() {
         out.push(String::new());
@@ -403,13 +419,17 @@ pub fn tone_name(t: Tone) -> &'static str {
 }
 
 /// System prompt of the phrasing call.
-pub fn system_prompt(t: Tone) -> String {
+pub fn system_prompt(t: Tone, lang: Lang) -> String {
     format!(
         "You write the user's morning brief for Little Helper, a personal assistant. Rewrite the \
-         facts you are given as a short message in Russian. Tone — {}. Rules: use only the given \
+         facts you are given as a short message in {}. Tone — {}. Rules: use only the given \
          facts; keep every event, action, project and name; do not add, drop or change any date, \
          time or number and do not compute dates; never shame, guilt or pressure the user; plain \
          text without Markdown headings or tables; at most 20 lines. Answer with the message only.",
+        match lang {
+            Lang::Ru => "Russian",
+            Lang::En => "English",
+        },
         tone_style(t)
     )
 }
@@ -592,7 +612,12 @@ impl Briefs {
     }
 
     /// The model's phrasing of the plain text, or why there is none.
-    async fn phrase(&self, tone: Tone, facts: &str) -> (Option<String>, Result<String, String>) {
+    async fn phrase(
+        &self,
+        tone: Tone,
+        lang: Lang,
+        facts: &str,
+    ) -> (Option<String>, Result<String, String>) {
         let s = &self.time.settings;
         let Some(model) = s
             .current()
@@ -607,7 +632,7 @@ impl Briefs {
         };
         let req = ChatRequest {
             model: model.clone(),
-            system: Some(system_prompt(tone)),
+            system: Some(system_prompt(tone, lang)),
             messages: vec![Message::user(&format!(
                 "Facts of the brief (the plain version):\n<<<\n{facts}\n>>>"
             ))],
@@ -636,10 +661,10 @@ impl Briefs {
             return Err(BriefError::ModuleDisabled);
         }
         let data = self.data(date).await?;
-        let plain = render(&data);
         let settings = self.time.settings.current();
+        let plain = render(&data, settings.ui.language);
         let tone = settings.nudges.tone;
-        let (model, phrased) = self.phrase(tone, &plain).await;
+        let (model, phrased) = self.phrase(tone, settings.ui.language, &plain).await;
         let (source, text, fallback) = match phrased {
             Ok(t) => ("model", t, None),
             Err(why) => {
@@ -783,7 +808,7 @@ mod tests {
         let s: Vec<_> = d.suggested.iter().map(|a| a.item.id.as_str()).collect();
         assert_eq!(s, ["4", "3"], "not repeated from the dated sections");
         assert_eq!(d.weekday, "tue");
-        let text = render(&d);
+        let text = render(&d, Lang::Ru);
         assert!(text.starts_with("Сводка на вторник, 1 декабря."), "{text}");
         assert!(text.contains("Дело 1 — срок был 30 ноября"), "{text}");
         assert!(text.contains("Дело 2 — до 15:00"), "{text}");
@@ -805,7 +830,8 @@ mod tests {
             true,
         );
         assert_eq!(d.suggested.len(), 5);
-        assert!(render(&d).contains("тихий день"));
+        assert!(render(&d, Lang::Ru).contains("тихий день"));
+        assert!(render(&d, Lang::En).contains("a quiet day"));
     }
 
     #[test]
@@ -819,7 +845,7 @@ mod tests {
     #[test]
     fn every_tone_has_a_style_and_forbids_pressure() {
         for t in [Tone::Neutral, Tone::Supportive, Tone::Business, Tone::Coach] {
-            let p = system_prompt(t);
+            let p = system_prompt(t, Lang::Ru);
             assert!(p.contains(tone_name(t)), "{p}");
             assert!(p.contains("never shame"), "{p}");
         }
