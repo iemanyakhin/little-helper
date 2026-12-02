@@ -67,6 +67,9 @@ pub struct SettingsFile {
     /// Cost of model usage (spec: daemon-insights, "Usage report").
     #[serde(default)]
     pub usage: UsageSettings,
+    /// Telegram bot (spec: telegram-bot).
+    #[serde(default)]
+    pub telegram: TelegramSettings,
 }
 
 /// `ui:` section: how the desktop app shows itself.
@@ -138,6 +141,14 @@ fn parse_price(v: &serde_json::Value) -> Result<Price, String> {
         input: num("input")?,
         output: num("output")?,
     })
+}
+
+/// `telegram:` section. The bot token is the secret `telegram`, the owner chat is in `lh.db`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelegramSettings {
+    /// Poll the Bot API (`lh telegram pair` turns it on).
+    pub enabled: bool,
 }
 
 /// `modules:` section. Each module is `{enabled, <part>: bool...}` (read generically by

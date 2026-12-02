@@ -31,6 +31,8 @@ rmcp.workspace = true
 jiff.workspace = true
 
 [dev-dependencies]
+# the mock Telegram Bot API shared with lhd's tests (crates/lhd/tests/tg_mock)
+axum.workspace = true
 lh-calendar.workspace = true
 rmcp = { workspace = true, features = ["client"] }
 lhd.workspace = true

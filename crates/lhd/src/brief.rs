@@ -6,7 +6,7 @@
 //! text in the tone from settings; an answer that brings a number the facts do not have, an
 //! empty answer, no model or no connection gives the plain text instead. Briefs are stored in
 //! `lh.db`, announced over SSE (`brief_ready`) and sent to Telegram when that channel is on
-//! (the sender is a stub until the bot token exists).
+//! ([`crate::telegram::TelegramChannel`]).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -85,17 +85,6 @@ pub type Result<T, E = BriefError> = std::result::Result<T, E>;
 /// A channel a brief is sent to besides the app.
 pub trait BriefChannel: Send + Sync {
     fn send<'a>(&'a self, brief: &'a Brief) -> BoxFuture<'a, Result<(), String>>;
-}
-
-/// Telegram until the bot exists: every send fails with a clear reason.
-pub struct TelegramStub;
-
-impl BriefChannel for TelegramStub {
-    fn send<'a>(&'a self, _brief: &'a Brief) -> BoxFuture<'a, Result<(), String>> {
-        Box::pin(async {
-            Err("Telegram is not connected yet: the bot token is set up later (lh secret set telegram)".to_string())
-        })
-    }
 }
 
 /// What code gathered for a brief.
@@ -610,6 +599,12 @@ impl Briefs {
 
     /// Build, phrase, store and deliver a brief for `date` (default today).
     pub async fn generate(&self, date: Option<Date>, trigger: &str) -> Result<Brief> {
+        self.build(date, trigger, true).await
+    }
+
+    /// [`Briefs::generate`]; `deliver: false` skips the Telegram channel (the caller answers
+    /// with the text itself, e.g. `/brief` in Telegram).
+    pub async fn build(&self, date: Option<Date>, trigger: &str, deliver: bool) -> Result<Brief> {
         if !self.inbox.module_enabled() {
             return Err(BriefError::ModuleDisabled);
         }
@@ -642,7 +637,7 @@ impl Briefs {
                 error: None,
             }],
         };
-        if settings.nudges.channels.contains(&Channel::Telegram) {
+        if deliver && settings.nudges.channels.contains(&Channel::Telegram) {
             let r = self.telegram.send(&brief).await;
             if let Err(e) = &r {
                 tracing::warn!("brief: telegram delivery failed: {e}");
