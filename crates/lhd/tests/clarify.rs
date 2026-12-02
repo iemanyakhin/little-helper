@@ -862,3 +862,342 @@ async fn process_an_item_through_the_agent() {
     assert_eq!(l.len(), 1);
     assert_eq!(l[0].contexts, ["@дом"]);
 }
+
+// ---- add-clarify-split -------------------------------------------------------------------
+
+const SCENARIO_9: &str =
+    "купить подарок маме до пятницы, позвонить Олегу насчёт договора после обеда";
+
+/// 2026-12-02T09:00 Europe/Moscow (Wednesday).
+fn wednesday() -> i64 {
+    at("2026-12-02T06:00:00Z")
+}
+
+fn part_json(text: &str, next: &str, context: &str, due: Option<&str>) -> Value {
+    json!({
+        "text": text, "kind": "action", "next_action": next, "project": null,
+        "context": context, "due_phrase": due, "waiting_on": null, "energy": "low",
+        "estimate_min": 15, "reason": null,
+    })
+}
+
+fn gift_part() -> Value {
+    part_json(
+        "купить подарок маме до пятницы",
+        "Купить подарок маме",
+        "@город",
+        Some("до пятницы"),
+    )
+}
+
+fn oleg_part(due: &str) -> Value {
+    part_json(
+        "позвонить Олегу насчёт договора после обеда",
+        "Позвонить Олегу насчёт договора",
+        "@телефон",
+        Some(due),
+    )
+}
+
+fn split(parts: &[Value]) -> String {
+    json!({ "parts": parts }).to_string()
+}
+
+/// tasks-clarify "Two-part split".
+#[tokio::test]
+async fn two_part_split() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    let r = post_bg(&h, &format!("/v1/inbox/{}/clarify", it.id), json!({}));
+    let c = h.calls.next().await;
+    let schema = c.req.response_schema.clone().unwrap();
+    assert!(schema["properties"]["parts"]["items"]["properties"]["text"].is_object());
+    let system = c.req.system.clone().unwrap_or_default();
+    assert!(system.contains("Never drop content"), "{system}");
+    c.answer(&[&split(&[gift_part(), oleg_part("после обеда")])]);
+    let card: ClarifyCard = ok(r.await.unwrap()).await;
+    let s = &card.suggestion;
+    assert_eq!(s.parts.len(), 2);
+    assert_eq!(s.fields, s.parts[0].fields, "flat fields are part 1");
+    assert_eq!(s.parts[1].fields.context.as_deref(), Some("@телефон"));
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert!(!s.incomplete);
+    // the card list shows both parts too
+    let v: Value = h
+        .get("/v1/inbox/suggestions")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        v["cards"][0]["suggestion"]["parts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// tasks-clarify "Single item unchanged".
+#[tokio::test]
+async fn single_item_unchanged() {
+    let h = start().await;
+    let it = captured(&h, "позвонить Олегу насчёт договора до пятницы").await;
+    // the split shape with one part …
+    let r = post_bg(&h, &format!("/v1/inbox/{}/clarify", it.id), json!({}));
+    h.calls.next().await.answer(&[&split(&[part_json(
+        "позвонить Олегу насчёт договора до пятницы",
+        "Позвонить Олегу насчёт договора",
+        "@телефон",
+        Some("до пятницы"),
+    )])]);
+    let v: Value = ok(r.await.unwrap()).await;
+    let s = &v["suggestion"];
+    assert!(s.get("parts").is_none(), "{s}");
+    assert!(s.get("incomplete").is_none(), "{s}");
+    assert!(s.get("warnings").is_none(), "{s}");
+    assert_eq!(s["kind"], "action");
+    assert_eq!(s["context"], "@телефон");
+    assert_eq!(s["due"]["value"], "2026-12-04");
+    // … and the earlier single-object shape look the same
+    let card = clarify(&h, &it.id, &oleg()).await;
+    assert!(card.suggestion.parts.is_empty());
+    assert_eq!(
+        card.suggestion.fields.next_action.as_deref(),
+        Some("Позвонить Олегу насчёт договора")
+    );
+    let o: ClarifyOutcome = ok(accept(&h, &it.id, json!({})).await).await;
+    assert!(o.items.is_empty() && o.projects.is_empty());
+    assert!(o.item.is_some());
+}
+
+/// tasks-clarify "Part phrase not in its text dropped".
+#[tokio::test]
+async fn part_phrase_not_in_its_text_dropped() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    let card = clarify(&h, &it.id, &split(&[gift_part(), oleg_part("до пятницы")])).await;
+    let s = &card.suggestion;
+    assert_eq!(
+        s.parts[0].fields.due.as_ref().unwrap().value.as_deref(),
+        Some("2026-12-04")
+    );
+    assert_eq!(s.parts[1].fields.due, None);
+    assert_eq!(s.parts[1].fields.due_phrase, None);
+    assert!(
+        s.warnings
+            .iter()
+            .any(|w| w.starts_with("part 2:") && w.contains("до пятницы")),
+        "{:?}",
+        s.warnings
+    );
+}
+
+/// tasks-clarify "Dropped task flagged".
+#[tokio::test]
+async fn dropped_task_flagged() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    let card = clarify(&h, &it.id, &split(&[gift_part()])).await;
+    let s = &card.suggestion;
+    assert!(s.incomplete);
+    assert!(
+        s.warnings
+            .iter()
+            .any(|w| w.contains("«позвонить Олегу насчёт договора после обеда»")),
+        "{:?}",
+        s.warnings
+    );
+    let b: AcceptBatch = ok(h
+        .post("/v1/inbox/accept")
+        .json(&json!({"ids": [it.id]}))
+        .send()
+        .await
+        .unwrap())
+    .await;
+    assert!(b.outcomes.is_empty());
+    assert_eq!(b.errors[0].code, "conflict");
+    assert_eq!(inbox(&h, &it.id).await.status, "inbox");
+    assert!(tasks(&h, "all").await.is_empty());
+}
+
+/// tasks-clarify "Accept creates two tasks atomically".
+#[tokio::test]
+async fn accept_creates_two_tasks_atomically() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    clarify(&h, &it.id, &split(&[gift_part(), oleg_part("после обеда")])).await;
+    // a bad edit of part 2 writes nothing at all
+    let r = accept(
+        &h,
+        &it.id,
+        json!({"parts": [{"part": 2, "edit": {"energy": "huge"}}]}),
+    )
+    .await;
+    assert_eq!(error_code(r).await.0, 400);
+    assert!(tasks(&h, "all").await.is_empty());
+    assert_eq!(inbox(&h, &it.id).await.status, "inbox");
+    let r = accept(&h, &it.id, json!({"parts": [{"part": 3}]})).await;
+    assert_eq!(error_code(r).await.0, 400);
+    let o: ClarifyOutcome = ok(accept(&h, &it.id, json!({})).await).await;
+    assert_eq!(o.inbox.status, "processed");
+    assert_eq!(o.items.len(), 2);
+    let l = tasks(&h, "next").await;
+    assert_eq!(l.len(), 2);
+    assert!(
+        l.iter()
+            .all(|t| t.inbox_id.as_deref() == Some(it.id.as_str()))
+    );
+    // accepted once: a second accept is refused and creates nothing
+    let r = accept(&h, &it.id, json!({})).await;
+    assert_eq!(error_code(r).await.0, 409);
+    assert_eq!(tasks(&h, "all").await.len(), 2);
+}
+
+/// tasks-clarify "Reject one part".
+#[tokio::test]
+async fn reject_one_part() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    clarify(&h, &it.id, &split(&[gift_part(), oleg_part("до пятницы")])).await;
+    let r = h
+        .post(&format!("/v1/inbox/{}/reject", it.id))
+        .json(&json!({"part": 1}))
+        .send()
+        .await
+        .unwrap();
+    let v: Value = ok(r).await;
+    assert_eq!(v["part"], 1);
+    let c = cards(&h).await;
+    assert_eq!(c.len(), 1);
+    let s = &c[0].suggestion;
+    assert!(s.parts.is_empty(), "one part left");
+    assert_eq!(
+        s.fields.next_action.as_deref(),
+        Some("Позвонить Олегу насчёт договора")
+    );
+    // the warning of the rejected part's neighbour is now unprefixed
+    assert!(
+        s.warnings.iter().any(|w| w.starts_with("due phrase")),
+        "{:?}",
+        s.warnings
+    );
+    let r = h
+        .post(&format!("/v1/inbox/{}/reject", it.id))
+        .json(&json!({"part": 5}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(error_code(r).await.0, 400);
+    let o: ClarifyOutcome = ok(accept(&h, &it.id, json!({})).await).await;
+    assert_eq!(o.inbox.status, "processed");
+    let l = tasks(&h, "all").await;
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].title, "Позвонить Олегу насчёт договора");
+}
+
+/// tasks-clarify "Edit one part".
+#[tokio::test]
+async fn edit_one_part() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    clarify(&h, &it.id, &split(&[gift_part(), oleg_part("после обеда")])).await;
+    // part 1 twice (top level and `parts`) is refused
+    let r = accept(
+        &h,
+        &it.id,
+        json!({"edit": {"context": "@дом"}, "parts": [{"part": 1, "edit": {"context": "@дом"}}]}),
+    )
+    .await;
+    assert_eq!(error_code(r).await.0, 400);
+    let o: ClarifyOutcome = ok(accept(
+        &h,
+        &it.id,
+        json!({"parts": [{"part": 2, "edit": {"context": "@компьютер"}}]}),
+    )
+    .await)
+    .await;
+    assert!(o.example_saved);
+    let l = tasks(&h, "next").await;
+    let ctx = |title: &str| {
+        l.iter()
+            .find(|t| t.title == title)
+            .unwrap()
+            .contexts
+            .clone()
+    };
+    assert_eq!(ctx("Купить подарок маме"), ["@город"]);
+    assert_eq!(ctx("Позвонить Олегу насчёт договора"), ["@компьютер"]);
+}
+
+/// tasks-clarify "Scenario 9 end to end".
+#[tokio::test]
+async fn scenario_9_end_to_end() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    let card = clarify(&h, &it.id, &split(&[gift_part(), oleg_part("после обеда")])).await;
+    assert!(!card.suggestion.incomplete);
+    let o: ClarifyOutcome = ok(accept(&h, &it.id, json!({})).await).await;
+    assert_eq!(o.inbox.status, "processed");
+    let l = tasks(&h, "next").await;
+    assert_eq!(l.len(), 2);
+    let gift = l.iter().find(|t| t.title == "Купить подарок маме").unwrap();
+    assert_eq!(gift.contexts, ["@город"]);
+    assert_eq!(
+        gift.due.as_ref().unwrap().value.as_deref(),
+        Some("2026-12-04")
+    );
+    let oleg = l
+        .iter()
+        .find(|t| t.title == "Позвонить Олегу насчёт договора")
+        .unwrap();
+    assert_eq!(oleg.contexts, ["@телефон"]);
+    assert_eq!(
+        oleg.due.as_ref().unwrap().value.as_deref(),
+        Some("2026-12-02T14:00:00+03:00")
+    );
+}
+
+/// tasks-clarify "Accept all parts at once" through the agent tool, with a part edit.
+#[tokio::test]
+async fn process_a_split_item_through_the_agent() {
+    let (h, _) = start_at(ON, wednesday()).await;
+    let it = captured(&h, SCENARIO_9).await;
+    clarify(&h, &it.id, &split(&[gift_part(), oleg_part("после обеда")])).await;
+    let t = h.create().await;
+    h.say(&t.id, "разбери входящие", Some(M)).await;
+    let c = h.calls.next().await;
+    c.call_tools(&[(
+        "p1",
+        "inbox_process",
+        json!({"id": it.id, "parts": [{"part": 2, "context": "@дом"}]}),
+    )]);
+    let evs = h
+        .wait_event(
+            &t.id,
+            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "p1"),
+        )
+        .await;
+    let details = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::ApprovalRequested { details, .. } => details.clone(),
+            _ => None,
+        })
+        .unwrap_or_default();
+    assert!(
+        details.contains("Part 1:") && details.contains("Part 2:"),
+        "{details}"
+    );
+    assert!(details.contains("context: @дом"), "{details}");
+    assert_eq!(h.approve(&t.id, "p1", "allow").await, 200);
+    let c = h.calls.next().await;
+    let (out, err) = c.result("p1");
+    assert!(!err, "{out}");
+    assert!(out.contains("\"items\""), "{out}");
+    c.answer(&["Готово"]);
+    h.wait_until(&t.id, is_end).await;
+    assert_eq!(tasks(&h, "next").await.len(), 2);
+}

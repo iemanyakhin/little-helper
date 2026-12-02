@@ -565,6 +565,7 @@ impl Calendar {
                 Some((e, us(s), us(en)))
             })
             .collect();
+        tracing::debug!(account = %a.account.id, calendars = ids.len(), events = rows.len(), "calendar fetched");
         let id = a.account.id.clone();
         let now = us(self.now());
         self.store

@@ -7,30 +7,28 @@ use std::process::ExitCode;
 use lh_client::{Daemon, Error as Failure};
 use lh_proto::{
     AcceptRequest, BatchClarifyRequest, ClarifyCard, ClarifyEdit, ClarifyFields, ClarifyOutcome,
-    InboxItem,
+    ClarifyPart, InboxItem, PartEdit,
 };
 
 use crate::chat::report;
 
-/// Card lines: the item and the suggested fields.
-pub fn card_text(c: &ClarifyCard) -> String {
-    let s = &c.suggestion;
-    let f = &s.fields;
-    let mut out = vec![format!("«{}»", c.item.text.trim())];
-    out.push(format!("  kind: {}", f.kind));
+/// Lines of one part's fields, indented.
+fn part_lines(p: &ClarifyPart, indent: &str) -> Vec<String> {
+    let f = &p.fields;
+    let mut out = vec![format!("{indent}kind: {}", f.kind)];
     let mut field = |label: &str, v: Option<String>| {
         if let Some(v) = v {
-            out.push(format!("  {label}: {v}"));
+            out.push(format!("{indent}{label}: {v}"));
         }
     };
     field("next action", f.next_action.clone());
     field(
         "project",
-        f.project.as_ref().map(|p| {
-            if s.project_id.is_some() {
-                p.clone()
+        f.project.as_ref().map(|pr| {
+            if p.project_id.is_some() {
+                pr.clone()
             } else {
-                format!("{p} (new)")
+                format!("{pr} (new)")
             }
         }),
     );
@@ -52,20 +50,53 @@ pub fn card_text(c: &ClarifyCard) -> String {
     field("estimate", f.estimate_min.map(|m| format!("{m} min")));
     field(
         "two minutes or less",
-        s.two_minute.then(|| "do it now and answer d".to_string()),
+        p.two_minute.then(|| "do it now and answer d".to_string()),
     );
-    field("why", s.reason.clone());
+    field("why", p.reason.clone());
+    out
+}
+
+/// Card lines: the item and the suggested fields (every part of a split card).
+pub fn card_text(c: &ClarifyCard) -> String {
+    let s = &c.suggestion;
+    let parts = s.all_parts();
+    let mut out = vec![format!("«{}»", c.item.text.trim())];
+    if parts.len() == 1 {
+        out.extend(part_lines(&parts[0], "  "));
+    } else {
+        for (i, p) in parts.iter().enumerate() {
+            out.push(match &p.text {
+                Some(t) => format!("  part {} «{t}»:", i + 1),
+                None => format!("  part {}:", i + 1),
+            });
+            out.extend(part_lines(p, "    "));
+        }
+    }
     for w in &s.warnings {
-        field("note", Some(w.clone()));
+        out.push(format!("  note: {w}"));
     }
     out.join("\n")
 }
 
 fn outcome_text(o: &ClarifyOutcome) -> String {
-    match (&o.item, &o.project) {
-        (Some(i), Some(p)) => format!("→ {} «{}» in project «{}»", i.status, i.title, p.outcome),
-        (Some(i), None) => format!("→ {} «{}»", i.status, i.title),
-        (None, _) => format!("→ {}", o.inbox.status),
+    let one = |i: &lh_proto::TaskItem| {
+        let p = i.project_id.as_ref().and_then(|id| {
+            o.projects
+                .iter()
+                .chain(o.project.iter())
+                .find(|p| &p.id == id)
+        });
+        match p {
+            Some(p) => format!("→ {} «{}» in project «{}»", i.status, i.title, p.outcome),
+            None => format!("→ {} «{}»", i.status, i.title),
+        }
+    };
+    if !o.items.is_empty() {
+        return o.items.iter().map(one).collect::<Vec<_>>().join("\n");
+    }
+    match &o.item {
+        Some(i) => one(i),
+        None => format!("→ {}", o.inbox.status),
     }
 }
 
@@ -208,32 +239,62 @@ pub async fn clarify(base: &str, ids: &[String], json: bool) -> ExitCode {
             else {
                 break 'items;
             };
+            let parts = card.suggestion.all_parts();
+            // which part `d` and `e` apply to (asked only for a split card)
+            let pick = |answers: &mut Answers<_>| -> Option<usize> {
+                if parts.len() == 1 {
+                    return Some(1);
+                }
+                loop {
+                    let a = answers.ask(&format!("  which part [1-{}]: ", parts.len()))?;
+                    match a.parse::<usize>() {
+                        Ok(n) if (1..=parts.len()).contains(&n) => return Some(n),
+                        _ => continue,
+                    }
+                }
+            };
             let req = match a.as_str() {
                 "a" => AcceptRequest::default(),
-                "d" => AcceptRequest {
-                    done: true,
-                    ..AcceptRequest::default()
-                },
-                "e" => {
-                    let Some(edit) = answers.edit(&card.suggestion.fields) else {
+                "d" => {
+                    let Some(n) = pick(&mut answers) else {
                         break 'items;
                     };
-                    let chose = card
-                        .suggestion
+                    AcceptRequest {
+                        parts: vec![PartEdit {
+                            part: n,
+                            done: true,
+                            ..PartEdit::default()
+                        }],
+                        ..AcceptRequest::default()
+                    }
+                }
+                "e" => {
+                    let Some(n) = pick(&mut answers) else {
+                        break 'items;
+                    };
+                    let p = &parts[n - 1];
+                    let Some(edit) = answers.edit(&p.fields) else {
+                        break 'items;
+                    };
+                    let chose = p
                         .fields
                         .due
                         .as_ref()
                         .zip(edit.due.as_ref())
                         .is_some_and(|(d, v)| d.candidates.contains(v));
                     let remember = chose
-                        && !card.suggestion.rule_options.is_empty()
+                        && !p.rule_options.is_empty()
                         && answers
                             .ask("  remember this choice as a rule? [y/N]: ")
                             .is_some_and(|a| a.eq_ignore_ascii_case("y"));
                     AcceptRequest {
-                        edit,
-                        done: false,
-                        remember_rule: remember,
+                        parts: vec![PartEdit {
+                            part: n,
+                            edit,
+                            done: false,
+                            remember_rule: remember,
+                        }],
+                        ..AcceptRequest::default()
                     }
                 }
                 "r" => {
@@ -256,7 +317,7 @@ pub async fn clarify(base: &str, ids: &[String], json: bool) -> ExitCode {
                 "q" => break 'items,
                 _ => continue,
             };
-            let done = req.done;
+            let done = req.parts.iter().any(|p| p.done);
             match d.accept_card(&it.id, &req).await {
                 Ok(o) => {
                     println!("{}", outcome_text(&o));
@@ -287,15 +348,29 @@ pub struct AcceptArgs {
     pub edit: ClarifyEdit,
     pub done: bool,
     pub remember_rule: bool,
+    /// The part (1-based) the changes apply to; part 1 by default.
+    pub part: Option<usize>,
     pub json: bool,
 }
 
 pub async fn accept(base: &str, id: &str, a: AcceptArgs) -> ExitCode {
     let d = Daemon::from_env(base);
-    let req = AcceptRequest {
-        edit: a.edit,
-        done: a.done,
-        remember_rule: a.remember_rule,
+    let req = match a.part {
+        None => AcceptRequest {
+            edit: a.edit,
+            done: a.done,
+            remember_rule: a.remember_rule,
+            parts: Vec::new(),
+        },
+        Some(n) => AcceptRequest {
+            parts: vec![PartEdit {
+                part: n,
+                edit: a.edit,
+                done: a.done,
+                remember_rule: a.remember_rule,
+            }],
+            ..AcceptRequest::default()
+        },
     };
     match d.accept_card(id, &req).await {
         Ok(o) if a.json => {
@@ -313,9 +388,20 @@ pub async fn accept(base: &str, id: &str, a: AcceptArgs) -> ExitCode {
     }
 }
 
-pub async fn reject(base: &str, id: &str) -> ExitCode {
+pub async fn reject(base: &str, id: &str, part: Option<usize>) -> ExitCode {
     let d = Daemon::from_env(base);
-    match d.reject_card(id).await {
+    let r = match part {
+        Some(n) => d.reject_part(id, n).await,
+        None => d.reject_card(id).await,
+    };
+    match r {
+        Ok(_) if part.is_some() => {
+            println!(
+                "Rejected part {} of the suggestion; the other parts stay",
+                part.unwrap_or_default()
+            );
+            ExitCode::SUCCESS
+        }
         Ok(_) => {
             println!("Rejected the suggestion; {id} stays in the Inbox");
             ExitCode::SUCCESS

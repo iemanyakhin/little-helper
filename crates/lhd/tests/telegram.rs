@@ -465,7 +465,7 @@ async fn module_off_keeps_a_note() {
     env.daemon.shutdown().await;
 }
 
-/// telegram-bot "Inbox and brief commands".
+/// telegram-bot "Inbox and brief commands" and "Brief command builds a new brief".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn inbox_and_brief_commands() {
     let home = tempfile::tempdir().unwrap();
@@ -499,6 +499,14 @@ async fn inbox_and_brief_commands() {
     let sent = mock.wait_sent(OWNER, 7, WAIT).await;
     assert_eq!(text(&sent[6].body), h);
     assert_eq!(env.inbox().await.len(), 2, "commands are not captured");
+    // with a brief already stored today, `/brief` still builds a new one (current facts)
+    let (s, earlier) = env.post("/v1/briefs").await;
+    assert_eq!(s, 201);
+    mock.push_text(OWNER, "/brief");
+    mock.wait_sent(OWNER, 8, WAIT).await;
+    let today: Brief = env.get("/v1/briefs/today").await;
+    assert_eq!(today.trigger, "telegram");
+    assert_ne!(today.id, earlier["id"].as_str().unwrap());
     env.daemon.shutdown().await;
 }
 

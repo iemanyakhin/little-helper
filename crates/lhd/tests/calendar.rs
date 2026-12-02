@@ -264,6 +264,44 @@ async fn reading_never_asks() {
     assert_eq!(e.ek.requests(), 0);
 }
 
+/// calendar-read "Store that sees no calendars".
+#[tokio::test]
+async fn store_that_sees_no_calendars() {
+    let e = env_with(
+        FakeEventStore::new(Access::FullAccess, Access::FullAccess)
+            .with_calendar("ek-home", "Home")
+            .with_event(EkEvent {
+                calendar_id: "ek-home".into(),
+                uid: "gym@icloud".into(),
+                title: "Спортзал".into(),
+                location: None,
+                start: ts("2026-12-02T15:00:00Z").as_second() as f64,
+                end: ts("2026-12-02T16:00:00Z").as_second() as f64,
+                all_day: false,
+                tz: Some("Europe/Moscow".into()),
+                status: EkStatus::Confirmed,
+                availability: EkAvailability::Busy,
+                recurring: false,
+            }),
+    )
+    .await;
+    assert_eq!(
+        connect(&e.h, json!({"kind": "eventkit"})).await.status(),
+        201
+    );
+    let v = events(&e.h, "?from=2026-12-02").await;
+    assert_eq!(v.events.len(), 1);
+    assert!(!v.stale);
+    e.clock
+        .store(now_us() + 16 * 60 * 1_000_000, Ordering::SeqCst);
+    e.ek.set_blind(true);
+    let v = events(&e.h, "?from=2026-12-02").await;
+    assert!(v.stale);
+    assert_eq!(v.issues[0].code, "unavailable");
+    let t: Vec<&str> = v.events.iter().map(|x| x.title.as_str()).collect();
+    assert_eq!(t, ["Спортзал"]);
+}
+
 /// calendar-read "Not on Linux".
 #[tokio::test]
 async fn not_on_linux() {

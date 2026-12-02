@@ -73,11 +73,16 @@ A brief SHALL be built for a local date from facts gathered by code: the day's c
 - **THEN** the brief for 2026-12-01 (`tue`) lists only "Планёрка" in the calendar, the first action as overdue, the second as due today, the waiting item to follow up, the undated action as suggested and the project as stalled
 
 ### Requirement: Plain text
-Code SHALL write a plain Russian text of the facts, with dates and times in the user's zone; it SHALL say when no calendar is connected or a calendar source is unavailable.
+Code SHALL write a plain Russian text of the facts, with dates and times in the user's zone; it SHALL say when no calendar is connected or a calendar source is unavailable, and an unreadable calendar with nothing cached for the day SHALL be reported as unreadable, never as a day without events.
 
 #### Scenario: Plain text without a model
 - **WHEN** no model is set and a brief is built for the facts above
 - **THEN** `source` is `template`, `fallback` says no model is set, and the text starts with "Сводка на вторник, 1 декабря." and has "Отправить отчёт — до 18:00", "Олег: Прислать смету — контроль 29 ноября" and "Календарь не подключён."
+
+#### Scenario: Unreadable calendar is not an empty day
+- **GIVEN** a connected EventKit calendar with a meeting at 13:00 that a brief at 08:41 showed
+- **WHEN** the scheduled brief runs at 09:00, after the cache expired, while the system store sees no calendars
+- **THEN** the brief shows the cached meeting with `stale: true` and says some calendars are unavailable; for a day with nothing cached it says the calendar could not be read instead of «Событий нет»
 
 ### Requirement: Brief for another date
 A brief for a date other than today SHALL be computed as of the brief time of that date. A date SHALL be `YYYY-MM-DD`; anything else SHALL get 400 `invalid_request`.

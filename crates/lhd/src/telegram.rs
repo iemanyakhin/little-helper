@@ -824,24 +824,21 @@ impl Telegram {
         self.reply(token, chat, &answer, Some(m.message_id)).await;
     }
 
-    /// The text for `/brief`: today's newest brief, else a new one.
+    /// The text for `/brief`: a brief built now (stored like any other), so it shows the
+    /// calendar and the lists as they are, not as they were at the morning brief.
     async fn brief_text(&self) -> String {
         let Some(b) = self.briefs.get().and_then(Weak::upgrade) else {
             return "Сводка недоступна.".into();
         };
-        match b.today().await {
+        match b.build(None, "telegram", false).await {
             Ok(brief) => brief.text,
-            Err(BriefError::NotFound(_)) => match b.build(None, "telegram", false).await {
-                Ok(brief) => brief.text,
-                Err(BriefError::ModuleDisabled) => {
-                    "Сводка — часть модуля «Продуктивность», он выключен. Включить: lh module enable productivity".into()
-                }
-                Err(e) => {
-                    tracing::warn!("telegram: /brief: {e}");
-                    format!("Сводка не собралась: {e}")
-                }
-            },
-            Err(e) => format!("Сводка недоступна: {e}"),
+            Err(BriefError::ModuleDisabled) => {
+                "Сводка — часть модуля «Продуктивность», он выключен. Включить: lh module enable productivity".into()
+            }
+            Err(e) => {
+                tracing::warn!("telegram: /brief: {e}");
+                format!("Сводка не собралась: {e}")
+            }
         }
     }
 

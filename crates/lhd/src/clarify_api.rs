@@ -14,7 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lh_proto::{
-    AcceptRequest, ApiError, BatchAcceptRequest, BatchClarifyRequest, CardList, Rejected,
+    AcceptRequest, ApiError, BatchAcceptRequest, BatchClarifyRequest, CardList, RejectRequest,
+    Rejected,
 };
 use serde::de::DeserializeOwned;
 
@@ -75,8 +76,17 @@ async fn accept_one(State(c): State<Arc<Clarify>>, Path(id): Path<String>, b: By
     reply(c.accept(&id, req).await)
 }
 
-async fn reject_one(State(c): State<Arc<Clarify>>, Path(id): Path<String>) -> Response {
-    reply(c.reject(&id).await.map(|()| Rejected { id }))
+/// Body (optional): `{"part": N}` rejects only part N of a split card.
+async fn reject_one(State(c): State<Arc<Clarify>>, Path(id): Path<String>, b: Bytes) -> Response {
+    let req: RejectRequest = match body(&b) {
+        Ok(r) => r,
+        Err(e) => return e.into_response(),
+    };
+    reply(
+        c.reject(&id, req.part)
+            .await
+            .map(|()| Rejected { id, part: req.part }),
+    )
 }
 
 async fn clarify_batch(State(c): State<Arc<Clarify>>, b: Bytes) -> Response {

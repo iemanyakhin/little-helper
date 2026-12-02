@@ -6,7 +6,7 @@
 //! can show the system permission dialog; callers use it on an explicit user action.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[cfg(target_os = "macos")]
 mod eventkit_macos;
@@ -132,6 +132,33 @@ pub trait EventStore: Send + Sync {
     ) -> Result<Vec<EkEvent>, EventStoreError>;
 }
 
+/// Indexes of the `visible` calendars to read for `wanted` ids (all when `wanted` is empty).
+///
+/// EventKit does not fail when a store cannot see its calendars (the store is not connected to
+/// the calendar daemon yet): it answers with no calendars and no events. Reading then would
+/// report an empty day, and the daemon would cache it as fresh. So asking for calendars and
+/// seeing none of them is an error, not an empty result (add-daily-brief, live fix 2026-12-02).
+/// Some of them missing is normal: a calendar was deleted.
+pub fn pick_calendars(
+    visible: &[String],
+    wanted: &[String],
+) -> Result<Vec<usize>, EventStoreError> {
+    let picked: Vec<usize> = visible
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| wanted.is_empty() || wanted.contains(id))
+        .map(|(i, _)| i)
+        .collect();
+    if picked.is_empty() && !wanted.is_empty() {
+        return Err(EventStoreError::Other(format!(
+            "the system calendar store sees none of the {} connected calendars ({} visible); not read",
+            wanted.len(),
+            visible.len()
+        )));
+    }
+    Ok(picked)
+}
+
 /// The store of this system: EventKit on macOS, [`Unsupported`] elsewhere. Creating it does not
 /// touch EventKit; the first call does.
 pub fn system() -> std::sync::Arc<dyn EventStore> {
@@ -177,6 +204,8 @@ pub struct FakeEventStore {
     events: Mutex<Vec<EkEvent>>,
     requests: AtomicUsize,
     reads: AtomicUsize,
+    /// Sees no calendars, as an EventKit store not connected to its daemon.
+    blind: AtomicBool,
 }
 
 impl FakeEventStore {
@@ -188,6 +217,7 @@ impl FakeEventStore {
             events: Mutex::new(Vec::new()),
             requests: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            blind: AtomicBool::new(false),
         }
     }
 
@@ -208,6 +238,20 @@ impl FakeEventStore {
     /// Change the status (the user revoked or granted access in System Settings).
     pub fn set_status(&self, a: Access) {
         *self.status.lock().expect("fake") = a;
+    }
+
+    /// See no calendars (and so no events) while access stays `FullAccess`, as EventKit does
+    /// when its store is not connected to the calendar daemon.
+    pub fn set_blind(&self, blind: bool) {
+        self.blind.store(blind, Ordering::SeqCst);
+    }
+
+    fn visible(&self) -> Vec<EkCalendar> {
+        if self.blind.load(Ordering::SeqCst) {
+            Vec::new()
+        } else {
+            self.calendars.clone()
+        }
     }
 
     /// How many times access was requested.
@@ -244,7 +288,7 @@ impl EventStore for FakeEventStore {
 
     fn calendars(&self) -> Result<Vec<EkCalendar>, EventStoreError> {
         self.check()?;
-        Ok(self.calendars.clone())
+        Ok(self.visible())
     }
 
     fn events(
@@ -255,13 +299,18 @@ impl EventStore for FakeEventStore {
     ) -> Result<Vec<EkEvent>, EventStoreError> {
         self.check()?;
         self.reads.fetch_add(1, Ordering::SeqCst);
+        let visible: Vec<String> = self.visible().into_iter().map(|c| c.id).collect();
+        let chosen: Vec<String> = pick_calendars(&visible, calendar_ids)?
+            .into_iter()
+            .map(|i| visible[i].clone())
+            .collect();
         Ok(self
             .events
             .lock()
             .expect("fake")
             .iter()
             .filter(|e| e.start < end && (e.end > start || e.end == e.start && e.start >= start))
-            .filter(|e| calendar_ids.is_empty() || calendar_ids.contains(&e.calendar_id))
+            .filter(|e| chosen.contains(&e.calendar_id))
             .cloned()
             .collect())
     }
@@ -277,6 +326,25 @@ mod tests {
         assert!(!s.supported());
         assert_eq!(s.request_access(), Err(EventStoreError::Unsupported));
         assert_eq!(s.calendars(), Err(EventStoreError::Unsupported));
+    }
+
+    #[test]
+    fn none_of_the_wanted_calendars_visible_is_an_error() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            pick_calendars(&v(&["a", "b"]), &v(&["b", "c"])),
+            Ok(vec![1])
+        );
+        assert_eq!(pick_calendars(&v(&["a", "b"]), &[]), Ok(vec![0, 1]));
+        assert_eq!(pick_calendars(&[], &[]), Ok(vec![]));
+        assert!(matches!(
+            pick_calendars(&[], &v(&["a"])),
+            Err(EventStoreError::Other(_))
+        ));
+        assert!(matches!(
+            pick_calendars(&v(&["x"]), &v(&["a"])),
+            Err(EventStoreError::Other(_))
+        ));
     }
 
     #[test]
