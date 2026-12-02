@@ -510,6 +510,9 @@ async fn phrase_enables_the_module_after_confirmation() {
     );
     assert!(d.contains("Today, Inbox, Actions, Goals"), "{d}");
     assert!(d.contains("keeps all its data"), "{d}");
+    // module tools are registered after the settings tools; they must still be listed
+    assert!(d.contains("inbox_add") && d.contains("tasks_now"), "{d}");
+    assert!(!d.contains("none yet"), "{d}");
     // nothing changed before the answer
     assert!(settings_file(&h).is_none());
     assert_eq!(h.approve(&t.id, "s1", "allow").await, 200);

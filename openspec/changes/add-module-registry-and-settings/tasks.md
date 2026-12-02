@@ -37,6 +37,9 @@
   6. `lh module disable productivity`; `lh settings get modules` → enabled false. Optional: edit `settings.yaml` by hand and watch `curl -N -H "Authorization: Bearer $(cat ~/Library/Application\ Support/Little\ Helper/api-token)" http://127.0.0.1:38470/v1/settings/events` print `settings_changed` with source `file`.
   7. Desktop app: the default-model picker still works (settings endpoint is additive).
 
+  Result 2026-12-02 (MacBook Pro, signed dev build, chatgpt/gpt-6-luna): steps 1–6 pass.
+  3: approval `modules.productivity.enabled: false → true` with screens/jobs; after allow the module is on and `settings.yaml` gained only the `modules:` block. 4: "напоминай реже" — the model saw `stalled_frequency` already at the rarest value (`review_only`) and answered that nothing needs changing (no card); a separate phrase "в напоминаниях используй поддерживающий тон" showed `nudges.tone: neutral → supportive`, denied → tone stays `neutral`. 5: `tools.shell.network` refused without a card. 6: CLI disable → `settings_changed` source `api`; a hand edit → source `file`. Found and fixed: the approval said "Tools for the assistant: none yet" because the settings tools snapshotted the module tools before they were registered (now filled after the registry is built; asserted in `phrase_enables_the_module_after_confirmation`). Step 7 (desktop app) left for the UI branch check.
+
 ## 7. Review fixes (2026-12-01, docs/reviews/2026-12-01-night.md)
 
 - [x] 7.1 `settings_change` checks every path of the patch: a parent key (`memory: {engine: …}`, `tools: null`) cannot reach a protected key (`protected_key_behind_a_parent_refused`)
