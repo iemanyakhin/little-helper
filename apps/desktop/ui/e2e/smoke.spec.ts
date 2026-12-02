@@ -47,7 +47,9 @@ test('UI under the app CSP', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Стереть всю память?' })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Показать тост' }).click()
-  await expect(page.getByText('Факт сохранён')).toBeVisible()
+  // exact: Radix also puts the toast text into a screen-reader announcement (role=status,
+  // "Уведомления Факт сохранён…") for about a second, and a substring match then sees two elements
+  await expect(page.getByText('Факт сохранён', { exact: true })).toBeVisible()
 
   // visible focus ring (text fields always match :focus-visible; WebKit skips buttons on Tab by default)
   await page.getByLabel('Имя').focus()
