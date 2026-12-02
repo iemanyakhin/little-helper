@@ -51,14 +51,114 @@ pub struct JobDef {
     pub kind: Kind,
 }
 
-/// Jobs with an implementation. The registry declares more (`weekly_review`, `goal_nudges`);
-/// they join here when they are built.
-pub const JOBS: &[JobDef] = &[JobDef {
-    id: "morning_brief",
-    module: "productivity",
-    part: None,
-    kind: Kind::Brief,
-}];
+/// Jobs with an implementation. The registry declares `goal_nudges` too; it joins here when
+/// it is built.
+pub const JOBS: &[JobDef] = &[
+    JobDef {
+        id: "morning_brief",
+        module: "productivity",
+        part: None,
+        kind: Kind::Brief,
+    },
+    JobDef {
+        id: "weekly_review",
+        module: "productivity",
+        part: Some("weekly_review"),
+        kind: Kind::Brief,
+    },
+];
+
+/// When a job recurs, in the user's zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    Daily(Time),
+    /// On this weekday.
+    Weekly(jiff::civil::Weekday, Time),
+}
+
+impl Plan {
+    pub fn time(&self) -> Time {
+        match *self {
+            Plan::Daily(t) | Plan::Weekly(_, t) => t,
+        }
+    }
+
+    fn fits(&self, d: Date) -> bool {
+        match *self {
+            Plan::Daily(_) => true,
+            Plan::Weekly(w, _) => d.weekday() == w,
+        }
+    }
+
+    /// The first occurrence strictly after `after`.
+    pub fn next_after(&self, after: Timestamp, zone: &TimeZone) -> Timestamp {
+        let mut d = date_of(after, zone);
+        for _ in 0..9 {
+            if self.fits(d) {
+                let c = at(d, self.time(), zone);
+                if c > after {
+                    return c;
+                }
+            }
+            d = d.tomorrow().unwrap_or(d);
+        }
+        Timestamp::MAX
+    }
+
+    /// The last occurrence at or before `now`.
+    pub fn latest_at_or_before(&self, now: Timestamp, zone: &TimeZone) -> Timestamp {
+        let mut d = date_of(now, zone);
+        for _ in 0..9 {
+            if self.fits(d) {
+                let c = at(d, self.time(), zone);
+                if c <= now {
+                    return c;
+                }
+            }
+            d = d.yesterday().unwrap_or(d);
+        }
+        Timestamp::MIN
+    }
+
+    /// Key the next run was planned from, e.g. `daily 09:00 Europe/Moscow`.
+    pub fn key(&self, zone: &TimeZone) -> String {
+        let z = zone.iana_name().unwrap_or("UTC");
+        match *self {
+            Plan::Daily(t) => format!("daily {} {z}", t.strftime("%H:%M")),
+            Plan::Weekly(w, t) => format!(
+                "weekly {} {} {z}",
+                WD_NAMES[w.to_monday_zero_offset() as usize],
+                t.strftime("%H:%M")
+            ),
+        }
+    }
+}
+
+const WD_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// The settings weekday as a jiff weekday.
+pub fn civil_weekday(w: Weekday) -> jiff::civil::Weekday {
+    use jiff::civil::Weekday as J;
+    match w {
+        Weekday::Mon => J::Monday,
+        Weekday::Tue => J::Tuesday,
+        Weekday::Wed => J::Wednesday,
+        Weekday::Thu => J::Thursday,
+        Weekday::Fri => J::Friday,
+        Weekday::Sat => J::Saturday,
+        Weekday::Sun => J::Sunday,
+    }
+}
+
+/// Day and local time of the weekly review: `modules.productivity.review_day` and
+/// `review_time`; a time inside the quiet hours moves to their end.
+pub fn review_plan(s: &SettingsFile) -> Plan {
+    let (from, to) = quiet(&s.nudges);
+    let p = &s.modules.productivity;
+    let t = parse_hhmm(&p.review_time).unwrap_or(Time::constant(18, 0, 0, 0));
+    let t = if in_quiet(t, from, to) { to } else { t };
+    Plan::Weekly(civil_weekday(p.review_day), t)
+}
 
 /// `HH:MM`.
 pub fn parse_hhmm(s: &str) -> Option<Time> {
@@ -153,10 +253,22 @@ pub fn decide(
     zone: &TimeZone,
     cutoff: Time,
 ) -> Decision {
+    decide_plan(next_run, now, &Plan::Daily(t), zone, cutoff)
+}
+
+/// [`decide`] for any [`Plan`].
+pub fn decide_plan(
+    next_run: Timestamp,
+    now: Timestamp,
+    plan: &Plan,
+    zone: &TimeZone,
+    cutoff: Time,
+) -> Decision {
     if now < next_run {
         return Decision::Wait;
     }
-    let occ = latest_at_or_before(now, t, zone);
+    let t = plan.time();
+    let occ = plan.latest_at_or_before(now, zone);
     if now.as_microsecond() - occ.as_microsecond() <= GRACE_US {
         return Decision::Run(occ);
     }
@@ -213,6 +325,8 @@ pub struct Scheduler {
     time: Arc<TimeCtx>,
     modules: Arc<ModuleRegistry>,
     briefs: Arc<Briefs>,
+    /// The weekly review (set once the service exists).
+    reviews: std::sync::OnceLock<Arc<crate::review::Reviews>>,
     /// One tick at a time.
     busy: Mutex<()>,
 }
@@ -240,22 +354,25 @@ impl Scheduler {
             time,
             modules,
             briefs,
+            reviews: std::sync::OnceLock::new(),
             busy: Mutex::new(()),
         }
     }
 
-    /// Local time, zone and schedule key of a job under the current settings.
-    fn schedule(&self, def: &JobDef, s: &SettingsFile) -> (Time, TimeZone, String) {
+    /// The weekly review job's service.
+    pub fn set_reviews(&self, r: &Arc<crate::review::Reviews>) {
+        let _ = self.reviews.set(r.clone());
+    }
+
+    /// Plan, zone and schedule key of a job under the current settings.
+    fn schedule(&self, def: &JobDef, s: &SettingsFile) -> (Plan, TimeZone, String) {
         let zone = self.time.zone();
-        let t = match def.kind {
-            Kind::Brief | Kind::Reminder => brief_time(s),
+        let plan = match def.id {
+            "weekly_review" => review_plan(s),
+            _ => Plan::Daily(brief_time(s)),
         };
-        let key = format!(
-            "daily {} {}",
-            t.strftime("%H:%M"),
-            zone.iana_name().unwrap_or("UTC")
-        );
-        (t, zone, key)
+        let key = plan.key(&zone);
+        (plan, zone, key)
     }
 
     fn active(&self, def: &JobDef, s: &SettingsFile) -> bool {
@@ -279,7 +396,7 @@ impl Scheduler {
 
     async fn tick_job(&self, def: &JobDef) -> Result<Option<String>, String> {
         let s = self.time.settings.current();
-        let (t, zone, key) = self.schedule(def, &s);
+        let (plan, zone, key) = self.schedule(def, &s);
         let now = ts((self.time.clock)());
         let id = def.id.to_string();
         let row = self
@@ -300,13 +417,13 @@ impl Scheduler {
                     last_error: None,
                 });
                 r.schedule = key;
-                r.next_run_us = next_after(now, t, &zone).as_microsecond();
+                r.next_run_us = plan.next_after(now, &zone).as_microsecond();
                 self.put(r).await?;
                 return Ok(None);
             }
         };
         let (from, _) = quiet(&s.nudges);
-        let status = match decide(ts(row.next_run_us), now, t, &zone, from) {
+        let status = match decide_plan(ts(row.next_run_us), now, &plan, &zone, from) {
             Decision::Wait => return Ok(None),
             Decision::Skip(occ) => {
                 tracing::info!(job = def.id, missed = %occ, "scheduler: missed run skipped");
@@ -331,7 +448,7 @@ impl Scheduler {
         };
         row.last_run_us = Some(now.as_microsecond());
         row.last_status = Some(status.to_string());
-        row.next_run_us = next_after(now, t, &zone).as_microsecond();
+        row.next_run_us = plan.next_after(now, &zone).as_microsecond();
         self.put(row).await?;
         Ok(Some(status.to_string()))
     }
@@ -351,6 +468,10 @@ impl Scheduler {
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
+            "weekly_review" => match self.reviews.get() {
+                Some(r) => r.scheduled().await.map(|_| ()).map_err(|e| e.to_string()),
+                None => Err("the weekly review is not set up".into()),
+            },
             other => Err(format!("no implementation for job {other}")),
         }
     }
@@ -520,6 +641,67 @@ mod tests {
         assert_eq!(
             decide(nine, t("2026-12-04T05:00:00Z"), hm(9, 0), &z, cutoff),
             Decision::Skip(t("2026-12-03T06:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn weekly_review_plan() {
+        let z = moscow();
+        let mut s = SettingsFile::default();
+        let p = review_plan(&s);
+        assert_eq!(p, Plan::Weekly(jiff::civil::Weekday::Sunday, hm(18, 0)));
+        assert_eq!(p.key(&z), "weekly sun 18:00 Europe/Moscow");
+        // Tuesday 2026-12-01 → Sunday 2026-12-06 18:00 MSK = 15:00Z.
+        let next = p.next_after(t("2026-12-01T05:00:00Z"), &z);
+        assert_eq!(next, t("2026-12-06T15:00:00Z"));
+        // At the run itself: the next week.
+        assert_eq!(p.next_after(next, &z), t("2026-12-13T15:00:00Z"));
+        // Latest occurrence on Wednesday is last Sunday.
+        assert_eq!(
+            p.latest_at_or_before(t("2026-12-09T10:00:00Z"), &z),
+            t("2026-12-06T15:00:00Z")
+        );
+        // Friday 17:00 per settings; a time inside the quiet hours moves to their end.
+        s.modules.productivity.review_day = Weekday::Fri;
+        s.modules.productivity.review_time = "17:00".into();
+        assert_eq!(
+            review_plan(&s),
+            Plan::Weekly(jiff::civil::Weekday::Friday, hm(17, 0))
+        );
+        s.modules.productivity.review_time = "22:30".into();
+        assert_eq!(review_plan(&s).time(), hm(9, 0));
+    }
+
+    #[test]
+    fn weekly_missed_run_policy_and_dst() {
+        let z = moscow();
+        let p = Plan::Weekly(jiff::civil::Weekday::Sunday, hm(18, 0));
+        let sun = t("2026-12-06T15:00:00Z");
+        let cutoff = hm(21, 0);
+        assert_eq!(
+            decide_plan(sun, t("2026-12-06T14:59:00Z"), &p, &z, cutoff),
+            Decision::Wait
+        );
+        // Woke at 20:00 Sunday: late run the same evening.
+        assert_eq!(
+            decide_plan(sun, t("2026-12-06T17:00:00Z"), &p, &z, cutoff),
+            Decision::Run(sun)
+        );
+        // Woke on Monday: skipped, next Sunday planned.
+        assert_eq!(
+            decide_plan(sun, t("2026-12-07T07:00:00Z"), &p, &z, cutoff),
+            Decision::Skip(sun)
+        );
+        // Berlin, Sunday 2026-03-29 (DST starts 02:00 → 03:00): 18:00 CEST = 16:00Z.
+        let b = TimeZone::get("Europe/Berlin").unwrap();
+        assert_eq!(
+            p.next_after(t("2026-03-27T12:00:00Z"), &b),
+            t("2026-03-29T16:00:00Z")
+        );
+        // Sunday 2026-10-25 (DST ends): 18:00 CET = 17:00Z.
+        assert_eq!(
+            p.next_after(t("2026-10-23T12:00:00Z"), &b),
+            t("2026-10-25T17:00:00Z")
         );
     }
 

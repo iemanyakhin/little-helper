@@ -358,6 +358,218 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "пора рефлексии",
         "time for a reflection",
     ),
+    // ---- weekly review (plain texts by code; the model only rephrases the intro)
+    ("review.step.inbox", "Входящие", "Inbox"),
+    (
+        "review.step.actions",
+        "Действия: просрочено и срок на неделе",
+        "Actions: overdue and due this week",
+    ),
+    ("review.step.waiting", "Ожидаю", "Waiting for"),
+    (
+        "review.step.projects",
+        "Проекты без следующего действия",
+        "Projects without a next action",
+    ),
+    ("review.step.someday", "Когда-нибудь", "Someday"),
+    (
+        "review.step.calendar",
+        "Календарь на неделю вперёд",
+        "Calendar for the coming week",
+    ),
+    ("review.step.goals", "Цели", "Goals"),
+    (
+        "review.q.inbox",
+        "Разберём «Входящие» до нуля?",
+        "Shall we clear the Inbox to zero?",
+    ),
+    (
+        "review.q.inbox_empty",
+        "«Входящие» пусты.",
+        "The Inbox is empty.",
+    ),
+    (
+        "review.q.actions",
+        "Что из этого сделано, что перенести, что снять?",
+        "What is done, what moves, what goes?",
+    ),
+    (
+        "review.q.waiting",
+        "От кого пора получить ответ?",
+        "Whom is it time to follow up with?",
+    ),
+    (
+        "review.q.projects",
+        "Какое следующее действие у каждого проекта?",
+        "What is the next action of each project?",
+    ),
+    (
+        "review.q.someday",
+        "Что из этого пора начать, а что уже не нужно?",
+        "What is it time to start, and what is no longer needed?",
+    ),
+    (
+        "review.q.calendar",
+        "Что на неделе требует подготовки?",
+        "What in the coming week needs preparation?",
+    ),
+    (
+        "review.q.goals",
+        "Как идут цели и что следующее по каждой?",
+        "How are the goals going and what is next for each?",
+    ),
+    (
+        "review.q.nothing",
+        "Здесь всё в порядке.",
+        "Nothing to do here.",
+    ),
+    (
+        "review.note.inbox",
+        "Во «Входящих» {n}, самому старому {days} дн.",
+        "{n} in the Inbox, the oldest is {days} days old",
+    ),
+    (
+        "review.note.calendar_off",
+        "Календарь не подключён.",
+        "No calendar is connected.",
+    ),
+    (
+        "review.note.calendar_unread",
+        "Календарь сейчас не прочитать; показаны сохранённые события.",
+        "The calendar cannot be read now; saved events are shown.",
+    ),
+    ("review.p.complete", "Сделано", "Done"),
+    ("review.p.received", "Получено", "Received"),
+    ("review.p.defer", "Перенести на {date}", "Move to {date}"),
+    ("review.p.drop", "Снять", "Drop"),
+    (
+        "review.p.next_action",
+        "Задать следующее действие",
+        "Set the next action",
+    ),
+    (
+        "review.p.activate",
+        "Сделать следующим действием",
+        "Make it a next action",
+    ),
+    (
+        "review.p.project_someday",
+        "Отложить в «Когда-нибудь»",
+        "Move to Someday",
+    ),
+    (
+        "review.d.overdue",
+        "просрочено, срок {date}",
+        "overdue, due {date}",
+    ),
+    ("review.d.due", "срок {date}", "due {date}"),
+    ("review.d.follow_up", "контроль {date}", "follow up {date}"),
+    ("review.d.waiting_on", "ждём: {who}", "waiting on {who}"),
+    ("review.d.progress", "{pct}%", "{pct}%"),
+    (
+        "review.d.progress_plan",
+        "{pct}% при плане {plan}%",
+        "{pct}% against a plan of {plan}%",
+    ),
+    (
+        "review.d.stalled",
+        "без движения {days} дн.",
+        "no movement for {days} days",
+    ),
+    (
+        "review.d.reflection",
+        "пора рефлексии",
+        "time for a reflection",
+    ),
+    (
+        "review.d.no_next",
+        "нет следующего действия",
+        "no next action",
+    ),
+    (
+        "review.intro.head",
+        "Еженедельный обзор, {date}.",
+        "Weekly review, {date}.",
+    ),
+    ("review.intro.inbox", "Во «Входящих»: {n}.", "Inbox: {n}."),
+    (
+        "review.intro.actions",
+        "Просрочено: {overdue}, срок на неделе: {soon}.",
+        "Overdue: {overdue}, due this week: {soon}.",
+    ),
+    (
+        "review.intro.waiting",
+        "Ожидаю: {n}, из них пора напомнить: {due}.",
+        "Waiting for: {n}, due for a follow-up: {due}.",
+    ),
+    (
+        "review.intro.projects",
+        "Проектов без следующего действия: {n}.",
+        "Projects without a next action: {n}.",
+    ),
+    (
+        "review.intro.someday",
+        "В «Когда-нибудь»: {n}.",
+        "Someday: {n}.",
+    ),
+    (
+        "review.intro.calendar",
+        "Событий на неделе: {n}.",
+        "Events in the coming week: {n}.",
+    ),
+    (
+        "review.intro.goals",
+        "Активных целей: {n}, отстают: {behind}, без движения: {stalled}, пора рефлексии: {due}.",
+        "Active goals: {n}, behind: {behind}, stalled: {stalled}, due for a reflection: {due}.",
+    ),
+    (
+        "review.intro.questions",
+        "Вопросы обзора:",
+        "Review questions:",
+    ),
+    (
+        "review.telegram",
+        "Пора еженедельного обзора.\n{summary}\nОткройте Little Helper → «Обзор» или выполните lh review.",
+        "Time for the weekly review.\n{summary}\nOpen Little Helper → «Review» or run lh review.",
+    ),
+    (
+        "review.telegram.summary",
+        "Входящие: {inbox} · просрочено: {overdue} · ожидаю: {waiting} · проекты без действия: {projects}",
+        "Inbox: {inbox} · overdue: {overdue} · waiting: {waiting} · projects without an action: {projects}",
+    ),
+    // ---- lh review
+    ("cli.review.proposal", "[{id}] {label}", "[{id}] {label}"),
+    (
+        "cli.review.hint",
+        "Принять: lh review accept <номер> [--title …] [--date …]   Пропустить: lh review skip <номер>   Шаг пройден: lh review step <шаг>   Завершить: lh review finish",
+        "Accept: lh review accept <number> [--title …] [--date …]   Skip: lh review skip <number>   Step gone through: lh review step <step>   Finish: lh review finish",
+    ),
+    (
+        "cli.review.none",
+        "Открытого обзора нет. Начать: lh review",
+        "No open review. Start one: lh review",
+    ),
+    (
+        "cli.review.accepted",
+        "Принято: {label}",
+        "Accepted: {label}",
+    ),
+    (
+        "cli.review.skipped",
+        "Пропущено: {label}",
+        "Skipped: {label}",
+    ),
+    (
+        "cli.review.finished",
+        "Обзор завершён: принято {accepted}, пропущено {skipped}.",
+        "Review finished: {accepted} accepted, {skipped} skipped.",
+    ),
+    (
+        "cli.review.step_done",
+        "Шаг «{step}» пройден.",
+        "Step «{step}» gone through.",
+    ),
+    ("cli.review.done_mark", "(пройден)", "(gone through)"),
     // ---- module registry
     (
         "module.productivity.title",

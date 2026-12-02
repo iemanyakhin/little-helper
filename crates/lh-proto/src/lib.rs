@@ -8,6 +8,7 @@ pub mod composer;
 pub mod goals;
 pub mod inbox;
 pub mod lists;
+pub mod review;
 pub mod secrets;
 pub mod sse;
 pub mod tasks;

@@ -23,6 +23,8 @@ pub mod memory;
 pub mod memory_api;
 pub mod models;
 pub mod modules;
+pub mod review;
+pub mod review_api;
 pub mod scheduler;
 pub mod secrets_api;
 pub mod settings;
@@ -153,6 +155,7 @@ pub struct Daemon {
     briefs: Arc<brief::Briefs>,
     scheduler: Arc<scheduler::Scheduler>,
     telegram: Arc<telegram::Telegram>,
+    reviews: Arc<review::Reviews>,
 }
 
 impl Daemon {
@@ -224,14 +227,16 @@ impl Daemon {
             settings.clone(),
             inbox.clone(),
         ));
+        let channel: Arc<dyn brief::BriefChannel> = o
+            .brief_telegram
+            .clone()
+            .unwrap_or_else(|| Arc::new(telegram::TelegramChannel(telegram.clone())));
         let briefs = Arc::new(brief::Briefs::new(
             store.clone(),
             time.clone(),
             inbox.clone(),
             calendar.clone(),
-            o.brief_telegram
-                .clone()
-                .unwrap_or_else(|| Arc::new(telegram::TelegramChannel(telegram.clone()))),
+            channel.clone(),
         ));
         telegram.set_briefs(&briefs);
         let goals = Arc::new(goals::Goals::new(
@@ -241,12 +246,24 @@ impl Daemon {
             tasks.clone(),
         ));
         briefs.set_goals(&goals);
+        let reviews = Arc::new(review::Reviews::new(
+            store.clone(),
+            time.clone(),
+            modules.clone(),
+            review::Parts {
+                tasks: tasks.clone(),
+                calendar: calendar.clone(),
+                goals: goals.clone(),
+                telegram: channel.clone(),
+            },
+        ));
         let scheduler = Arc::new(scheduler::Scheduler::new(
             store.clone(),
             time.clone(),
             modules.clone(),
             briefs.clone(),
         ));
+        scheduler.set_reviews(&reviews);
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -375,6 +392,7 @@ impl Daemon {
             }
         }
         Ok(Daemon {
+            reviews,
             telegram,
             briefs,
             scheduler,
@@ -435,6 +453,10 @@ impl Daemon {
         &self.telegram
     }
 
+    pub fn reviews(&self) -> &Arc<review::Reviews> {
+        &self.reviews
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         self.telegram.stop();
@@ -462,6 +484,7 @@ impl Daemon {
                 scheduler: self.scheduler.clone(),
             }))
             .merge(telegram_api::routes().with_state(self.telegram.clone()))
+            .merge(review_api::routes().with_state(self.reviews.clone()))
             .merge(
                 secrets_api::routes()
                     .with_state(secrets_api::SecretsState::new(self.telegram.clone())),

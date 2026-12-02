@@ -115,6 +115,11 @@ pub struct ProductivitySettings {
     // serialized as null so the key exists in the schema (PATCH / `lh settings set`)
     #[serde(default)]
     pub brief_model: Option<String>,
+    /// Day of the weekly review (add-tasks-weekly-review).
+    pub review_day: Weekday,
+    /// Local time `HH:MM` of the weekly review; a time inside the quiet hours moves to their
+    /// end.
+    pub review_time: String,
 }
 
 impl Default for ProductivitySettings {
@@ -126,6 +131,8 @@ impl Default for ProductivitySettings {
             clarify_model: None,
             brief_time: None,
             brief_model: None,
+            review_day: Weekday::Sun,
+            review_time: "18:00".into(),
         }
     }
 }
@@ -753,6 +760,13 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
             format!("bad time `{t}`, expected HH:MM (00:00-23:59)"),
         );
     }
+    let rt = &s.modules.productivity.review_time;
+    if !hhmm(rt) {
+        bad(
+            "modules.productivity.review_time",
+            format!("bad time `{rt}`, expected HH:MM (00:00-23:59)"),
+        );
+    }
     let c = n.reflection.cadence.trim();
     if c != "framework" && !c.starts_with("FREQ=") {
         bad(
@@ -1331,6 +1345,33 @@ mod tests {
         .unwrap();
         let q = s.current().nudges.quiet_hours;
         assert_eq!((q.from.as_str(), q.to.as_str()), ("21:00", "07:30"));
+    }
+
+    /// weekly-review "Weekly review job": review day and time are settings.
+    #[test]
+    fn review_day_and_time() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        let p = s.current().modules.productivity;
+        assert_eq!(
+            (p.review_day, p.review_time.as_str()),
+            (Weekday::Sun, "18:00")
+        );
+        let m = invalid(
+            &s,
+            serde_json::json!({"modules": {"productivity": {"review_time": "18"}}}),
+        );
+        assert!(m.contains("modules.productivity.review_time"), "{m}");
+        s.patch(
+            &serde_json::json!({"modules": {"productivity": {"review_day": "fri", "review_time": "17:00"}}}),
+            &ok,
+        )
+        .unwrap();
+        let p = s.current().modules.productivity;
+        assert_eq!(
+            (p.review_day, p.review_time.as_str()),
+            (Weekday::Fri, "17:00")
+        );
     }
 
     /// settings "Reset to default".

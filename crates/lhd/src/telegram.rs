@@ -1018,6 +1018,16 @@ impl BriefChannel for TelegramChannel {
                 .map_err(|e| e.to_string())
         })
     }
+
+    fn send_text<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.0
+                .send_to_owner(text)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    }
 }
 
 #[cfg(test)]

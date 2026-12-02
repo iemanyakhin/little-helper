@@ -16,6 +16,7 @@ mod localtime;
 mod mcp;
 mod memory;
 mod models;
+mod review;
 mod secrets;
 mod service;
 mod settings;
@@ -244,6 +245,17 @@ enum Command {
         /// The day, YYYY-MM-DD (default today).
         #[arg(long)]
         date: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The weekly review: start or continue it and print its steps; accept, skip, step, finish.
+    Review {
+        #[command(subcommand)]
+        command: Option<review::ReviewCommand>,
+        /// Start a new review even when one is open.
+        #[arg(long)]
+        fresh: bool,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -822,6 +834,11 @@ async fn main() -> ExitCode {
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
         Command::Goals { command } => goals::run(&cli.daemon, command).await,
         Command::Brief { now, date, json } => brief::run(&cli.daemon, now, date, json).await,
+        Command::Review {
+            command,
+            fresh,
+            json,
+        } => review::run(&cli.daemon, command, fresh, json).await,
         Command::Telegram { command } => telegram::run(&cli.daemon, command).await,
         Command::Calendar { command } => calendar::run(&cli.daemon, command).await,
         Command::Backup { command } => match command {

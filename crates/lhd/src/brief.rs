@@ -87,6 +87,12 @@ pub type Result<T, E = BriefError> = std::result::Result<T, E>;
 /// A channel a brief is sent to besides the app.
 pub trait BriefChannel: Send + Sync {
     fn send<'a>(&'a self, brief: &'a Brief) -> BoxFuture<'a, Result<(), String>>;
+
+    /// Send a short text (the weekly review prompt, a reminder). Channels that only carry
+    /// briefs refuse it.
+    fn send_text<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Err("this channel only carries briefs".to_string()) })
+    }
 }
 
 /// What code gathered for a brief.
@@ -195,13 +201,14 @@ pub fn ru_day(d: Date) -> String {
     format!("{} {}", d.day(), RU_MON_GEN[d.month() as usize - 1])
 }
 
-fn hhmm(t: Timestamp, now: &ZonedDateTime) -> (Date, String) {
+/// Local day and `HH:MM` of an instant in the zone of `now`.
+pub fn hhmm(t: Timestamp, now: &ZonedDateTime) -> (Date, String) {
     let z = t.to_zoned_datetime(now.time_zone().clone());
     (z.date(), z.strftime("%H:%M").to_string())
 }
 
 /// `1 декабря` / `December 1`.
-fn day_text(d: Date, lang: Lang) -> String {
+pub fn day_text(d: Date, lang: Lang) -> String {
     match lang {
         Lang::Ru => ru_day(d),
         Lang::En => format!("{} {}", EN_MON[d.month() as usize - 1], d.day()),
@@ -471,6 +478,86 @@ pub fn check(answer: &str, facts: &str) -> Result<String, String> {
     Ok(text.to_string())
 }
 
+/// Events from the start of `from` to the start of `to` (the calendar cache; a source that
+/// fails gives the cached events and `stale`; not connected gives an empty, unconnected view).
+pub async fn range_calendar(
+    calendar: &Calendar,
+    time: &TimeCtx,
+    from: Date,
+    to: Date,
+) -> BriefCalendar {
+    let zone = time.zone();
+    match calendar.connected().await {
+        Ok(false) => return BriefCalendar::default(),
+        Ok(true) => {}
+        Err(e) => {
+            tracing::warn!("calendar accounts unreadable: {e}");
+            return BriefCalendar {
+                connected: true,
+                stale: true,
+                events: vec![],
+            };
+        }
+    }
+    let range = Range::new(day_start(from, &zone), day_start(to, &zone));
+    let got = match calendar.events(&range, &[], false).await {
+        Ok(g) => calendar.events_view(&range, g).await,
+        Err(e) => Err(e),
+    };
+    match got {
+        Ok(v) => BriefCalendar {
+            connected: true,
+            stale: v.stale,
+            events: v.events,
+        },
+        Err(e) => {
+            tracing::warn!("calendar unreadable: {e}");
+            BriefCalendar {
+                connected: true,
+                stale: true,
+                events: vec![],
+            }
+        }
+    }
+}
+
+/// Rewrite `facts` with the brief model (`modules.productivity.brief_model`, else
+/// `default_model`) under `system`; the answer passes [`check`] or the reason is returned.
+/// Used by the brief, the weekly review and goal reminders: the model only phrases.
+pub async fn phrase_with(
+    time: &TimeCtx,
+    system: &str,
+    facts: &str,
+) -> (Option<String>, Result<String, String>) {
+    let s = &time.settings;
+    let Some(model) = s
+        .current()
+        .modules
+        .productivity
+        .brief_model
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .or_else(|| s.default_model())
+    else {
+        return (None, Err("no model is set (default_model)".into()));
+    };
+    let req = ChatRequest {
+        model: model.clone(),
+        system: Some(system.to_string()),
+        messages: vec![Message::user(&format!(
+            "Facts (the plain version):\n<<<\n{facts}\n>>>"
+        ))],
+        reasoning: Some(Reasoning::Off),
+        ..ChatRequest::default()
+    };
+    let r = match tokio::time::timeout(MODEL_TIMEOUT, collect(time.models.stream(req))).await {
+        Err(_) => Err(format!("no answer from {model} within {MODEL_TIMEOUT:?}")),
+        Ok(Err(e)) => Err(format!("{model}: {e}")),
+        Ok(Ok(text)) => check(&text, facts),
+    };
+    (Some(model), r)
+}
+
 /// Briefs: build, phrase, store, deliver, read.
 pub struct Briefs {
     store: Store,
@@ -538,42 +625,13 @@ impl Briefs {
     }
 
     async fn day_calendar(&self, date: Date) -> BriefCalendar {
-        let zone = self.time.zone();
-        match self.calendar.connected().await {
-            Ok(false) => return BriefCalendar::default(),
-            Ok(true) => {}
-            Err(e) => {
-                tracing::warn!("brief: calendar accounts unreadable: {e}");
-                return BriefCalendar {
-                    connected: true,
-                    stale: true,
-                    events: vec![],
-                };
-            }
-        }
-        let range = Range::new(
-            day_start(date, &zone),
-            day_start(date.tomorrow().unwrap_or(date), &zone),
-        );
-        let got = match self.calendar.events(&range, &[], false).await {
-            Ok(g) => self.calendar.events_view(&range, g).await,
-            Err(e) => Err(e),
-        };
-        match got {
-            Ok(v) => BriefCalendar {
-                connected: true,
-                stale: v.stale,
-                events: v.events,
-            },
-            Err(e) => {
-                tracing::warn!("brief: calendar unreadable: {e}");
-                BriefCalendar {
-                    connected: true,
-                    stale: true,
-                    events: vec![],
-                }
-            }
-        }
+        range_calendar(
+            &self.calendar,
+            &self.time,
+            date,
+            date.tomorrow().unwrap_or(date),
+        )
+        .await
     }
 
     /// The facts for `date` (default today) without storing anything.
@@ -618,35 +676,7 @@ impl Briefs {
         lang: Lang,
         facts: &str,
     ) -> (Option<String>, Result<String, String>) {
-        let s = &self.time.settings;
-        let Some(model) = s
-            .current()
-            .modules
-            .productivity
-            .brief_model
-            .map(|m| m.trim().to_string())
-            .filter(|m| !m.is_empty())
-            .or_else(|| s.default_model())
-        else {
-            return (None, Err("no model is set (default_model)".into()));
-        };
-        let req = ChatRequest {
-            model: model.clone(),
-            system: Some(system_prompt(tone, lang)),
-            messages: vec![Message::user(&format!(
-                "Facts of the brief (the plain version):\n<<<\n{facts}\n>>>"
-            ))],
-            reasoning: Some(Reasoning::Off),
-            ..ChatRequest::default()
-        };
-        let r = match tokio::time::timeout(MODEL_TIMEOUT, collect(self.time.models.stream(req)))
-            .await
-        {
-            Err(_) => Err(format!("no answer from {model} within {MODEL_TIMEOUT:?}")),
-            Ok(Err(e)) => Err(format!("{model}: {e}")),
-            Ok(Ok(text)) => check(&text, facts),
-        };
-        (Some(model), r)
+        phrase_with(&self.time, &system_prompt(tone, lang), facts).await
     }
 
     /// Build, phrase, store and deliver a brief for `date` (default today).
