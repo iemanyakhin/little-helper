@@ -5,7 +5,7 @@ import type { WireDecision } from '@/lib/api'
 import { rememberCard } from '@/lib/memory'
 import type { Approval, ApprovalStatus, Decision, ToolCall, ToolStatus } from '@/lib/types'
 import { t } from '@/strings'
-import { compactArgs, parseDiff, truncate } from './format'
+import { compactArgs, parseDiff, parseOfficeDiff, truncate } from './format'
 import type { ApprovalEntry, ApprovalState, ToolEntry, ToolState } from './stream'
 
 const TOOL_STATUS: Record<ToolState, ToolStatus> = {
@@ -73,6 +73,11 @@ export function approval(e: ApprovalEntry): Approval {
   if (e.tool === 'memory_remember') {
     const r = rememberCard(e.args)
     return { ...base, title: `${t.rememberTitle} (${r.kind})`, quote: r.text }
+  }
+  const office = e.tool === 'office_edit' ? parseOfficeDiff(e.details) : null
+  if (office) {
+    const name = office.path.split('/').pop() ?? office.path
+    return { ...base, reason: e.reason ?? undefined, title: `${t.toolDoing.office_edit} ${name}`, office, path: office.path, reversible: true }
   }
   const diff = parseDiff(e.details) ?? undefined
   const path = (e.args as { path?: unknown } | null)?.path

@@ -21,6 +21,23 @@ export interface ToolCall {
 
 export type DiffKind = 'add' | 'del' | 'ctx'
 
+/** One change of an office edit: where, before, after (empty = none). */
+export interface OfficeChange {
+  where: string
+  before: string
+  after: string
+}
+
+/** What `office_edit` will change (spec: office-edit, «Approval card shows the diff»). */
+export interface OfficeDiff {
+  path: string
+  /** All changes, also those not listed. */
+  total: number
+  changes: OfficeChange[]
+  /** Before/after preview images (paths), when LibreOffice rendered them. */
+  previews?: { before: string; after: string }
+}
+
 export interface DiffLine {
   kind: DiffKind
   text: string
@@ -44,6 +61,8 @@ export interface Approval {
   quote?: string
   path?: string
   diff?: DiffLine[]
+  /** Cell/paragraph changes of an office document edit (`office_edit`). */
+  office?: OfficeDiff
   /** Raw tool arguments (JSON text), shown in Extended mode. */
   args?: string
   /** Why it asks although «Allow for this thread» was given (`approval_requested.reason`). */
