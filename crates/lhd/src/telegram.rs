@@ -583,6 +583,19 @@ impl Telegram {
         *self.token.lock().expect("token") = None;
     }
 
+    /// The daemon's secret store (the one holding the bot token; `main` passes the OS store).
+    pub fn secrets(&self) -> Arc<dyn SecretStore> {
+        self.cfg.secrets.clone()
+    }
+
+    /// A secret was written or deleted through the daemon (spec: daemon-secrets): the next
+    /// poll reads the token again when it was this one.
+    pub fn secret_changed(&self, account: &str) {
+        if account == ACCOUNT {
+            self.forget_token();
+        }
+    }
+
     async fn owner(&self) -> Option<OwnerRow> {
         match self.store.call(|db| db.telegram_owner()).await {
             Ok(o) => o,

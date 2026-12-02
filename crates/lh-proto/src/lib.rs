@@ -9,6 +9,7 @@ pub mod goals;
 pub mod inbox;
 pub mod insights;
 pub mod lists;
+pub mod secrets;
 pub mod sse;
 pub mod tasks;
 pub mod telegram;
