@@ -40,4 +40,4 @@
 - [x] 7.1 Tauri commands (`workspaces_*`, `templates_list`, `set_thread_workspace`, `workspace_open` via `lh_platform::open`) and permissions
 - [x] 7.2 «Проекты» in the sidebar, list page, project page, «Новый проект» and «Добавить папку» dialogs
 - [x] 7.3 Vitest `projects list`, `project page overview`, `create from the dialog`, `add folder shows the plan first`; Playwright + axe both themes (`projects screens are accessible in both themes`)
-- [ ] 7.4 App built from main and copied to `~/Applications/LittleHelperPreview/lh-desktop`
+- [x] 7.4 App built from main and copied to `~/Applications/LittleHelperPreview/lh-desktop`
