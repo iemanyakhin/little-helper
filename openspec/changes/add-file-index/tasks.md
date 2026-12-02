@@ -21,7 +21,7 @@
 
 ## 4. Checks and live check
 
-- [ ] 4.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
+- [x] 4.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict` (clean worktree at 160b3a5)
 - [x] 4.2 Live: scratch daemon (temp `LH_HOME`, memory secret store, mock model) with a temp project of generated files; «итоговый бюджет» answered with citations; recorded below
 
 ### Live check (2026-12-02 21:42 MSK, MacBook Pro M4, debug build)
