@@ -213,7 +213,8 @@ impl Core {
         let lhd = service::first_executable(&self.lhd_candidates)
             .map_err(|e| CmdError::new("lhd_not_found", e.to_string()))?;
         let factory = self.service.clone();
-        tokio::task::spawn_blocking(move || service::install(&factory(), &lhd))
+        // Copies lhd to the pinned location; on macOS an ad-hoc build is refused (install_failed).
+        tokio::task::spawn_blocking(move || service::install(&factory(), &lhd, false))
             .await
             .map_err(|e| CmdError::new("failed", e.to_string()))?
             .map_err(|e| CmdError::new("install_failed", format!("{e:#}")))?;

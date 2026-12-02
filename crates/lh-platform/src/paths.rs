@@ -121,6 +121,15 @@ pub fn service_dir(os: Os, env: &Env) -> PathBuf {
     }
 }
 
+/// Pinned copy of `lhd` the service runs (spec: service-autostart, "Pinned service binary"):
+/// `<data>/bin/lhd` — `~/Library/Application Support/Little Helper/bin/lhd` on macOS,
+/// `$XDG_DATA_HOME/little-helper/bin/lhd` (fallback `~/.local/share/...`) on Linux,
+/// `$LH_HOME/data/bin/lhd` with `LH_HOME`. Builds never write there, only `lh service
+/// install|update` does.
+pub fn service_binary(paths: &Paths) -> PathBuf {
+    paths.data.join("bin").join("lhd")
+}
+
 /// Home directory of the current user.
 pub fn home() -> PathBuf {
     Env::from_process().home
@@ -217,6 +226,32 @@ mod tests {
         Env {
             home: PathBuf::from(home),
             ..Env::default()
+        }
+    }
+
+    /// service-autostart "Pinned binary location".
+    #[test]
+    fn pinned_binary_location() {
+        assert_eq!(
+            service_binary(&resolve(Os::Macos, &env("/Users/u"))),
+            PathBuf::from("/Users/u/Library/Application Support/Little Helper/bin/lhd")
+        );
+        assert_eq!(
+            service_binary(&resolve(Os::Linux, &env("/home/u"))),
+            PathBuf::from("/home/u/.local/share/little-helper/bin/lhd")
+        );
+        let mut e = env("/home/u");
+        e.xdg_data_home = Some("/xdg".into());
+        assert_eq!(
+            service_binary(&resolve(Os::Linux, &e)),
+            PathBuf::from("/xdg/little-helper/bin/lhd")
+        );
+        e.lh_home = Some("/tmp/h1".into());
+        for os in [Os::Macos, Os::Linux] {
+            assert_eq!(
+                service_binary(&resolve(os, &e)),
+                PathBuf::from("/tmp/h1/data/bin/lhd")
+            );
         }
     }
 

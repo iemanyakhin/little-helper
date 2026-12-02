@@ -24,6 +24,17 @@ fn lh_paths(home: &Path) -> Paths {
     }
 }
 
+/// Every binary looks dev-signed (the fake `lhd` here is a shell script).
+fn dev_signed(_: Os, p: &Path) -> lh_platform::signing::BinaryInfo {
+    lh_platform::signing::BinaryInfo {
+        version: Some("lhd test".into()),
+        signature: Some(Ok(lh_platform::signing::Signature::Certificate {
+            identifier: "dev.littlehelper.lhd".into(),
+        })),
+        code_hash: lh_platform::signing::content_hash(p).ok(),
+    }
+}
+
 /// A service manager whose "service" is an in-process daemon on `addr` over `home`.
 struct FakeService {
     home: PathBuf,
@@ -109,6 +120,7 @@ impl Env {
                         running: running.clone(),
                         loaded: loaded.clone(),
                     }),
+                    probe: dev_signed,
                 }
             })
         };
@@ -282,8 +294,14 @@ async fn daemon_down_then_installed() {
     let loaded = e.loaded.lock().unwrap().clone();
     assert_eq!(loaded.len(), 1);
     let def = std::fs::read_to_string(&loaded[0]).unwrap();
-    let lhd = e.home.path().join("app/lhd").canonicalize().unwrap();
-    assert!(def.contains(&lhd.display().to_string()), "{def}");
+    // service-autostart "Install pins a copy": the definition runs the copy in the data dir.
+    let pinned = paths::service_binary(&lh_paths(e.home.path()));
+    assert!(def.contains(&pinned.display().to_string()), "{def}");
+    let lhd = e.home.path().join("app/lhd");
+    assert_eq!(
+        std::fs::read(&pinned).unwrap(),
+        std::fs::read(&lhd).unwrap()
+    );
     assert!(e.core.health().await.running);
     // the token appeared when the service first started; the main window works now
     assert_eq!(e.core.list_threads().await.unwrap(), vec![]);

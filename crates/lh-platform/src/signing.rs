@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use crate::paths::Os;
+
 /// What kind of signature a binary has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Signature {
@@ -45,10 +47,20 @@ pub fn parse_codesign_display(output: &str) -> Signature {
     Signature::Certificate { identifier }
 }
 
-/// Run `/usr/bin/codesign -d -v` on `path` and parse it (macOS only).
-pub fn inspect(path: &Path) -> Result<Signature, String> {
+/// The code directory hash from `codesign -d -vvv` output (`CDHash=<hex>`): what a macOS
+/// Keychain partition list records for code without a Team ID (`cdhash:<hex>`).
+pub fn parse_cdhash(output: &str) -> Option<String> {
+    output
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("CDHash="))
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+}
+
+/// Run `/usr/bin/codesign -d -vvv` on `path`: the signature kind and the cdhash (macOS only).
+pub fn inspect_full(path: &Path) -> Result<(Signature, Option<String>), String> {
     let out = std::process::Command::new("/usr/bin/codesign")
-        .args(["-d", "-v"])
+        .args(["-d", "-vvv"])
         .arg(path)
         .output()
         .map_err(|e| format!("cannot run codesign: {e}"))?;
@@ -65,7 +77,86 @@ pub fn inspect(path: &Path) -> Result<Signature, String> {
             text.trim()
         ));
     }
-    Ok(sig)
+    Ok((sig, parse_cdhash(&text)))
+}
+
+/// Run `/usr/bin/codesign -d -vvv` on `path` and parse the signature kind (macOS only).
+pub fn inspect(path: &Path) -> Result<Signature, String> {
+    inspect_full(path).map(|(s, _)| s)
+}
+
+/// What `lh service install|update|status` shows about an `lhd` binary
+/// (spec: service-autostart, "Pinned service binary").
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BinaryInfo {
+    /// First line of `<binary> --version`, e.g. `lhd 0.0.1`.
+    pub version: Option<String>,
+    /// macOS only: the signature kind, or why it could not be read. `None` on Linux.
+    pub signature: Option<Result<Signature, String>>,
+    /// `cdhash:<hex>` on macOS (what the Keychain partition list records), else
+    /// `content:<hex>` (a hash of the file bytes; identifies a build, not cryptographic).
+    pub code_hash: Option<String>,
+}
+
+impl BinaryInfo {
+    /// `lhd 0.0.1, cdhash:5249…` (or `unknown version`).
+    pub fn summary(&self) -> String {
+        format!(
+            "{}, {}",
+            self.version.as_deref().unwrap_or("unknown version"),
+            self.code_hash.as_deref().unwrap_or("unknown code hash")
+        )
+    }
+}
+
+/// Hash of the file bytes (std SipHash with fixed keys: stable across runs of one toolchain).
+pub fn content_hash(path: &Path) -> std::io::Result<String> {
+    use std::hash::Hasher;
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = std::hash::DefaultHasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.write(&buf[..n]);
+    }
+    Ok(format!("{:016x}", h.finish()))
+}
+
+/// Version, signature and code hash of `path`. Runs `<path> --version` (clap prints and exits
+/// before the daemon touches anything) and, on macOS, `codesign -d -vvv`.
+pub fn describe(os: Os, path: &Path) -> BinaryInfo {
+    let version = std::process::Command::new(path)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .map(|l| l.trim().to_string())
+        })
+        .filter(|v| !v.is_empty());
+    let (signature, cdhash) = match os {
+        Os::Macos => match inspect_full(path) {
+            Ok((s, h)) => (Some(Ok(s)), h),
+            Err(e) => (Some(Err(e)), None),
+        },
+        Os::Linux => (None, None),
+    };
+    let code_hash = cdhash
+        .map(|h| format!("cdhash:{h}"))
+        .or_else(|| content_hash(path).ok().map(|h| format!("content:{h}")));
+    BinaryInfo {
+        version,
+        signature,
+        code_hash,
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +202,13 @@ Internal requirements count=1 size=96
             parse_codesign_display("/x/lhd: code object is not signed at all"),
             Signature::Unsigned
         );
+        assert_eq!(
+            parse_cdhash(
+                "Hash type=sha256 size=32\nCDHash=5249c6336f79661b23f1c9e0f12bda9ee9ef03f1\n"
+            ),
+            Some("5249c6336f79661b23f1c9e0f12bda9ee9ef03f1".into())
+        );
+        assert_eq!(parse_cdhash(ADHOC), None);
         assert!(Signature::AdHoc.changes_on_rebuild());
         assert!(!parse_codesign_display(DEV_SIGNED).changes_on_rebuild());
     }
@@ -122,5 +220,23 @@ Internal requirements count=1 size=96
         // unsigned. Either way never a certificate.
         let exe = std::env::current_exe().unwrap();
         assert!(inspect(&exe).unwrap().changes_on_rebuild());
+        let (_, cdhash) = inspect_full(&exe).unwrap();
+        assert!(cdhash.is_some_and(|h| h.len() >= 40));
+    }
+
+    #[test]
+    fn content_hash_identifies_bytes() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b, c) = (t.path().join("a"), t.path().join("b"), t.path().join("c"));
+        std::fs::write(&a, "one").unwrap();
+        std::fs::write(&b, "one").unwrap();
+        std::fs::write(&c, "two").unwrap();
+        assert_eq!(content_hash(&a).unwrap(), content_hash(&b).unwrap());
+        assert_ne!(content_hash(&a).unwrap(), content_hash(&c).unwrap());
+        // Linux: no codesign; a file that is not a program has no version but a content hash.
+        let info = describe(Os::Linux, &a);
+        assert_eq!(info.signature, None);
+        assert_eq!(info.version, None);
+        assert!(info.code_hash.unwrap().starts_with("content:"));
     }
 }
