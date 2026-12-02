@@ -6,6 +6,7 @@ import { invoke, type TaskItem } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
 import { localDate, reasonText, urgencyOf } from '@/lib/tasks'
 import { t } from '@/strings'
+import { RemindButton, RemindersSection } from './reminders'
 import { BriefSection, CalendarSection, calendarView } from './today-calendar'
 
 /** How many ranked actions Today shows. */
@@ -102,6 +103,7 @@ export function TodayPage() {
               </ul>
             </Section>
           )}
+          <RemindersSection />
           <Section title={t.todayWaiting}>
             {!data.waiting.length ? (
               <p className="m-0 text-fg-2">{t.todayNoWaiting}</p>
@@ -210,6 +212,7 @@ export function ActionRow({
         {!urgency && i.due?.display && <span className="chip due">{t.dueLabel(i.due.display)}</span>}
         {i.estimate_min ? <span className="tabular">{t.minutes(i.estimate_min)}</span> : null}
       </span>
+      {!done && <RemindButton title={i.title} />}
       {why && (
         <Extended>
           <span className="why">{t.todayWhy(why)}</span>

@@ -7,6 +7,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/settings', '#/components'
 //   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
 //   '#/goals', '#/goals/<id>'                                  (add-goals: list, goal page)
+//   '#/review'                                                 (weekly review)
 //   '#/activity', '#/models', '#/permissions', '#/mcp', '#/memdebug'   (Extended screens)
 export const SIMPLE_PAGES = ['today', 'inbox', 'actions'] as const
 export const EXTENDED_PAGES = ['activity', 'models', 'permissions', 'mcp', 'memdebug'] as const
@@ -18,10 +19,11 @@ export type Page =
   | 'components'
   | 'goals'
   | 'goal'
+  | 'review'
   | (typeof SIMPLE_PAGES)[number]
   | ExtendedPage
 
-const PLAIN: readonly string[] = ['settings', 'components', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
+const PLAIN: readonly string[] = ['settings', 'components', 'review', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
 
 export interface Route {
   page: Page

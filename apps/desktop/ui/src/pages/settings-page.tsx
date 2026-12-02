@@ -10,6 +10,17 @@ import { Switch } from '@/components/ui/switch'
 import { invoke, type ModuleInfo, type ShortcutStatus } from '@/lib/api'
 import { commandError, modelOptions } from '@/lib/chat/format'
 import { t } from '@/strings'
+import { productivityOf } from '@/lib/reminders'
+import {
+  BackupSection,
+  ErrorLine,
+  LanguageRow,
+  McpSection,
+  NudgesSection,
+  Row,
+  ScheduleRows,
+  TelegramSection,
+} from './settings-sections'
 
 /**
  * Settings, basic page: the default model and providers, the quick ask shortcut (as the
@@ -49,6 +60,7 @@ export function SettingsPage() {
 
   const general = (
     <>
+      <LanguageRow />
       <View />
       <Row title={t.settingsShortcut} hint={t.settingsShortcutHint}>
         <form
@@ -124,7 +136,11 @@ export function SettingsPage() {
   const SECTIONS: [string, string, ReactNode][] = [
     ['general', t.settingsGeneral, general],
     ['modules', t.settingsModules, <Modules key="m" />],
+    ['reminders', t.setReminders, <NudgesSection key="r" />],
     ['models', t.settingsModels, modelsBody],
+    ['telegram', t.setTelegram, <TelegramSection key="tg" />],
+    ['backup', t.setBackup, <BackupSection key="b" />],
+    ['mcp', t.setMcp, <McpSection key="mcp" />],
   ]
   const current = SECTIONS.find((x) => x[0] === section) ?? SECTIONS[0]
 
@@ -155,7 +171,7 @@ export function SettingsPage() {
 }
 
 function Modules() {
-  const { setSettings } = useData()
+  const { settings, setSettings } = useData()
   const [modules, setModules] = useState<ModuleInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [restart, setRestart] = useState<string[]>([])
@@ -209,6 +225,7 @@ function Modules() {
           )}
         </div>
       ))}
+      {productivityOf(settings).enabled && <ScheduleRows />}
     </section>
   )
 }
@@ -239,25 +256,5 @@ function View() {
         </div>
       </Row>
     </>
-  )
-}
-
-function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <div className="setting">
-      <div className="txt">
-        <b>{title}</b>
-        {hint && <span className="hint">{hint}</span>}
-      </div>
-      <div className="ctl">{children}</div>
-    </div>
-  )
-}
-
-function ErrorLine({ text }: { text: string }) {
-  return (
-    <p role="alert" className="m-0 py-1 text-small text-danger-fg">
-      {text}
-    </p>
   )
 }

@@ -975,3 +975,123 @@ async fn composer_commands_reach_the_daemon() {
         .unwrap_err();
     assert_eq!(err.code, "invalid_request");
 }
+
+/// add-tasks-weekly-review 4.1 and add-reminders 5.1–5.4 (command side): the review, reminder,
+/// goal-nudge and settings commands reach the daemon; the settings write accepts only the keys
+/// of the Settings screen; the reminder stream is subscribed.
+#[tokio::test(flavor = "multi_thread")]
+async fn review_reminder_and_settings_commands() {
+    let e = Env::running().await;
+    // explicit reminders work with the module off; the review does not
+    let r = e
+        .core
+        .reminder_add("позвонить Олегу", Some("завтра в 10".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        (r.kind.as_str(), r.status.as_str()),
+        ("explicit", "scheduled")
+    );
+    let up = e
+        .core
+        .reminders_list(Some("scheduled,held,folded".into()), 50)
+        .await
+        .unwrap();
+    assert_eq!(up.len(), 1);
+    let c = e.core.reminder_cancel(&r.id).await.unwrap();
+    assert_eq!(c.status, "cancelled");
+    assert!(e.core.reminder_add("  ", None).await.is_err());
+    assert_eq!(
+        e.core.review_start(false).await.unwrap_err().code,
+        "module_disabled"
+    );
+
+    // settings: only the screen's keys
+    let err = e
+        .core
+        .set_setting("tools.fs.roots", serde_json::json!(["/"]))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+    let v = e
+        .core
+        .set_setting("nudges.daily_limit", serde_json::json!(5))
+        .await
+        .unwrap();
+    assert_eq!(v.values["nudges"]["daily_limit"], 5);
+    let v = e
+        .core
+        .set_setting("nudges.quiet_hours.from", serde_json::json!("22:00"))
+        .await
+        .unwrap();
+    assert_eq!(v.values["nudges"]["quiet_hours"]["from"], "22:00");
+    assert_eq!(v.values["nudges"]["quiet_hours"]["to"], "09:00");
+    let v = e
+        .core
+        .set_setting("modules.productivity.review_day", serde_json::json!("fri"))
+        .await
+        .unwrap();
+    assert_eq!(v.values["modules"]["productivity"]["review_day"], "fri");
+    assert!(
+        e.core
+            .set_setting("nudges.tone", serde_json::json!("rude"))
+            .await
+            .is_err()
+    );
+
+    // the weekly review
+    e.core.set_module("productivity", None, true).await.unwrap();
+    assert!(e.core.review_current().await.unwrap().is_none());
+    let rv = e.core.review_start(false).await.unwrap();
+    assert_eq!(rv.status, "open");
+    assert_eq!(rv.steps[0].id, "inbox");
+    let again = e.core.review_current().await.unwrap().unwrap();
+    assert_eq!(again.id, rv.id);
+    let rv = e.core.review_step_done(&rv.id, "inbox").await.unwrap();
+    assert!(rv.steps[0].done);
+    let rv = e.core.review_complete(&rv.id).await.unwrap();
+    assert_eq!(rv.status, "done");
+    assert_eq!(e.core.reviews_list().await.unwrap().reviews.len(), 1);
+    assert!(e.core.review_step_done("../x", "inbox").await.is_err());
+
+    // a goal's own reminder settings
+    let g = e
+        .core
+        .goal_create(&lh_proto::goals::NewGoal {
+            title: "Пробежать полумарафон".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let n = lh_proto::reminders::GoalNudges {
+        tone: Some("supportive".into()),
+        frequency: Some("weekly".into()),
+        channels: None,
+    };
+    assert_eq!(e.core.set_goal_nudges(&g.goal.id, &n).await.unwrap(), n);
+    assert_eq!(e.core.goal_nudges(&g.goal.id).await.unwrap(), n);
+
+    // the reminder stream accepts the app's subscription
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let core = Arc::new(e.core);
+    let c2 = core.clone();
+    let task = tokio::spawn(async move {
+        let mut tx = Some(tx);
+        let _ = c2
+            .read_events(
+                "/v1/reminders/events",
+                &mut || {
+                    if let Some(t) = tx.take() {
+                        let _ = t.send(());
+                    }
+                },
+                &mut |_| {},
+            )
+            .await;
+    });
+    tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .expect("subscribed")
+        .unwrap();
+    task.abort();
+}

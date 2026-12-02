@@ -64,11 +64,25 @@ export interface FakeOptions {
   projects?: { id: string; outcome: string }[]
   /** `brief_today` (absent: no brief yet). */
   brief?: { text: string; created_at: string; trigger?: string; source?: string; model?: string }
+  /** Reminders as `GET /v1/reminders` returns them (missing fields filled in). */
+  reminders?: { id?: string; text: string; due: string; kind?: string; status?: string; [k: string]: unknown }[]
+  /**
+   * The open weekly review at start (`review_current`); without it `review_start` builds one
+   * from the fake's Inbox, tasks and stalled projects as the daemon's steps do.
+   */
+  review?: Record<string, unknown>
+  /** `telegram_status` (default: a token, a bot, not paired). */
+  telegram?: Record<string, unknown>
+  /** `backup_status` (default: one commit, no remote). */
+  backup?: Record<string, unknown>
 }
 
 export interface FakeHandle {
   calls: [string, unknown][]
   emit(name: string, payload: unknown): void
+  reminders: Map<string, Record<string, unknown>>
+  goalNudges: Map<string, Record<string, unknown>>
+  review: Record<string, unknown> | null
   facts: Map<string, Record<string, unknown>>
   candidates: Map<string, Record<string, unknown>>
   settings: { default_model: string | null; values: Record<string, unknown> }
@@ -118,6 +132,12 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   const inbox: FakeHandle['inbox'] = new Map()
   const suggestions: FakeHandle['suggestions'] = new Map()
   const tasks: FakeHandle['tasks'] = new Map()
+  const reminders: FakeHandle['reminders'] = new Map()
+  for (const r of opts.reminders ?? []) {
+    const rid = r.id ?? `rm-${reminders.size + 1}`
+    reminders.set(rid, { kind: 'explicit', status: 'scheduled', created_at: '2026-11-01T10:00:00+03:00', deliveries: [], ...r, id: rid })
+  }
+  const goalNudges: FakeHandle['goalNudges'] = new Map()
   // ---- goals (progress as the daemon computes it: linear, clamped, mean of key results) ----
   type Rec = Record<string, unknown> & { [k: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
   const goals = new Map<string, Rec>()
@@ -502,6 +522,90 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       }
     }
     return out.sort((a, b) => ((a.started_at as string) < (b.started_at as string) ? 1 : -1))
+  }
+
+  // A review as the daemon's steps build it (labels from lh-core i18n `review.*`).
+  const buildReview = (): Rec => {
+    let pid = 0
+    const prop = (kind: string, label: string, extra: Rec = {}) => ({ id: String(++pid), kind, label, status: 'pending', ...extra })
+    const d7 = new Date(Date.now() + 7 * 86_400_000)
+    const p2 = (k: number) => String(k).padStart(2, '0')
+    const week = `${d7.getFullYear()}-${p2(d7.getMonth() + 1)}-${p2(d7.getDate())}`
+    const items = [...tasks.values()]
+    const inboxItems = [...inbox.values()].filter((i) => i.status === 'inbox')
+    const next = items.filter((i) => (i.status ?? 'next') === 'next')
+    const waiting = items.filter((i) => i.status === 'waiting')
+    const someday = items.filter((i) => i.status === 'someday')
+    const stalled = opts.stalledProjects ?? []
+    const pr = (settings.values.modules as Rec).productivity as Rec
+    const steps: Rec[] = [
+      {
+        id: 'inbox',
+        title: 'Входящие',
+        question: inboxItems.length ? 'Разберём «Входящие» до нуля?' : '«Входящие» пусты.',
+        entries: inboxItems.map((i) => ({ kind: 'inbox', id: i.id, title: i.text })),
+      },
+      {
+        id: 'actions',
+        title: 'Действия: просрочено и срок на неделе',
+        question: next.length ? 'Что из этого сделано, что перенести, что снять?' : 'Здесь всё в порядке.',
+        entries: next.map((i) => ({
+          kind: 'item',
+          id: i.id,
+          title: i.title,
+          detail: (i.due as Rec | undefined)?.display ? `срок ${(i.due as Rec).display}` : undefined,
+          proposals: [prop('complete', 'Сделано'), prop('defer', `Перенести на ${week}`, { date: week }), prop('drop', 'Снять')],
+        })),
+      },
+      {
+        id: 'waiting',
+        title: 'Ожидаю',
+        question: waiting.length ? 'От кого пора получить ответ?' : 'Здесь всё в порядке.',
+        entries: waiting.map((i) => ({
+          kind: 'item',
+          id: i.id,
+          title: i.title,
+          detail: i.waiting_on ? `ждём: ${i.waiting_on}` : undefined,
+          proposals: [prop('complete', 'Получено')],
+        })),
+      },
+      {
+        id: 'projects',
+        title: 'Проекты без следующего действия',
+        question: stalled.length ? 'Какое следующее действие у каждого проекта?' : 'Здесь всё в порядке.',
+        entries: stalled.map((p) => ({
+          kind: 'project',
+          id: p.id,
+          title: p.outcome,
+          detail: 'нет следующего действия',
+          proposals: [prop('next_action', 'Задать следующее действие', { needs_title: true })],
+        })),
+      },
+      {
+        id: 'someday',
+        title: 'Когда-нибудь',
+        question: someday.length ? 'Что из этого пора начать, а что уже не нужно?' : 'Здесь всё в порядке.',
+        entries: someday.map((i) => ({ kind: 'item', id: i.id, title: i.title, proposals: [prop('drop', 'Снять')] })),
+      },
+      { id: 'calendar', title: 'Календарь на неделю вперёд', question: 'Что на неделе требует подготовки?', note: 'Календарь не подключён.', entries: [] },
+      ...(pr.goals !== false
+        ? [{ id: 'goals', title: 'Цели', question: 'Как идут цели и что следующее по каждой?', entries: [...goals.values()].map((d) => ({ kind: 'goal', id: d.goal.id, title: d.goal.title, detail: d.progress.percent != null ? `${d.progress.percent}%` : undefined })) }]
+        : []),
+    ].map((st) => ({ done: false, ...st }))
+    return {
+      id: id('rv-'),
+      status: 'open',
+      trigger: 'manual',
+      created_at: now(),
+      updated_at: now(),
+      as_of: now(),
+      tone: 'neutral',
+      intro: `Еженедельный обзор. Во «Входящих»: ${inboxItems.length}. Проектов без следующего действия: ${stalled.length}.`,
+      source: 'template',
+      steps,
+      outcome: { accepted: 0, skipped: 0, failed: 0, completed: 0, deferred: 0, dropped: 0, next_actions: 0 },
+      deliveries: [],
+    }
   }
 
   const need = () => {
@@ -1093,6 +1197,184 @@ export function installFakeTauri(opts: FakeOptions = {}) {
           },
         }
       }
+      // ---- weekly review (add-tasks-weekly-review 4.1) ----
+      case 'review_current':
+        return handle.review && handle.review.status === 'open' ? handle.review : null
+      case 'review_start': {
+        const pr = (settings.values.modules as Rec).productivity as Rec
+        if (!pr.enabled || pr.weekly_review === false) throw err('module_disabled', 'the weekly review is off')
+        if (handle.review && handle.review.status === 'open' && !a.fresh) return handle.review
+        handle.review = buildReview()
+        return handle.review
+      }
+      case 'review_get':
+      case 'review_step_done':
+      case 'review_accept':
+      case 'review_skip':
+      case 'review_complete': {
+        const r = handle.review as Rec | null
+        if (!r || r.id !== a.id) throw err('not_found', `no review ${String(a.id)}`)
+        if (cmd === 'review_get') return r
+        if (r.status !== 'open') throw err('conflict', 'the review is closed')
+        if (cmd === 'review_step_done') {
+          const st = (r.steps as Rec[]).find((x) => x.id === a.step)
+          if (!st) throw err('invalid_request', `unknown step ${String(a.step)}`)
+          st.done = true
+          return r
+        }
+        if (cmd === 'review_complete') {
+          r.status = 'done'
+          r.completed_at = now()
+          return r
+        }
+        for (const st of r.steps as Rec[])
+          for (const e of st.entries as Rec[])
+            for (const p of (e.proposals ?? []) as Rec[]) {
+              if (p.id !== a.proposal) continue
+              if (p.status !== 'pending') throw err('conflict', 'already decided')
+              const o = r.outcome as Rec
+              if (cmd === 'review_skip') {
+                p.status = 'skipped'
+                o.skipped++
+                return r
+              }
+              if (p.needs_title && !String(a.title ?? '').trim()) throw err('invalid_request', 'a title is needed')
+              const item = tasks.get(e.id as string)
+              if (p.kind === 'complete') {
+                if (item) item.status = 'done'
+                o.completed++
+              } else if (p.kind === 'defer') {
+                const date = (a.date as string) || (p.date as string)
+                if (item) item.due = { text: date, value: date, display: date }
+                p.date = date
+                o.deferred++
+              } else if (p.kind === 'drop') {
+                if (item) item.status = 'dropped'
+                o.dropped++
+              } else if (p.kind === 'next_action') {
+                const tid = id('t-')
+                tasks.set(tid, { id: tid, title: String(a.title).trim(), status: 'next', contexts: [], project_id: e.id, created_at: now(), updated_at: now() })
+                p.result = tid
+                o.next_actions++
+              }
+              p.status = 'accepted'
+              o.accepted++
+              // the others of the entry are alternatives: skipped
+              for (const q of (e.proposals ?? []) as Rec[]) if (q !== p && q.status === 'pending') q.status = 'skipped'
+              return r
+            }
+        throw err('not_found', `no proposal ${String(a.proposal)}`)
+      }
+      case 'reviews_list':
+        return { reviews: handle.review ? [handle.review] : [] }
+      // ---- reminders (add-reminders 5.x) ----
+      case 'reminders_list': {
+        const want = String(a.status ?? '')
+          .split(',')
+          .filter(Boolean)
+        return [...reminders.values()]
+          .filter((r) => !want.length || want.includes(r.status as string))
+          .slice(0, (a.limit as number) ?? 50)
+      }
+      case 'reminder_add': {
+        const text = String(a.text ?? '').trim()
+        const when = String(a.when ?? '').trim()
+        if (!text) throw err('invalid_request', 'empty text')
+        if (!when) throw err('invalid_request', 'no time in the text: say when, e.g. «завтра в 10»')
+        const m = when.match(/(\d{1,2})(?::(\d{2}))?/)
+        const d0 = new Date(Date.now() + (/завтра/.test(when) ? 86_400_000 : 0))
+        const p2 = (k: number) => String(k).padStart(2, '0')
+        const hh = m ? p2(Number(m[1])) : '09'
+        const mm = m?.[2] ?? '00'
+        const due = `${d0.getFullYear()}-${p2(d0.getMonth() + 1)}-${p2(d0.getDate())}T${hh}:${mm}:00+03:00`
+        const rid = id('rm-')
+        const r = { id: rid, kind: 'explicit', text, due, when_text: when, status: 'scheduled', created_at: now(), deliveries: [] }
+        reminders.set(rid, r)
+        return r
+      }
+      case 'reminder_cancel': {
+        const r = reminders.get(a.id as string)
+        if (!r) throw err('not_found', `no reminder ${String(a.id)}`)
+        if (!['scheduled', 'held', 'folded'].includes(r.status as string)) throw err('conflict', 'already delivered')
+        r.status = 'cancelled'
+        r.reason = 'user'
+        return r
+      }
+      case 'goal_nudges':
+        goalOf(a.id)
+        return goalNudges.get(a.id as string) ?? {}
+      case 'set_goal_nudges': {
+        goalOf(a.id)
+        const n = a.nudges as Rec
+        const TONES = ['neutral', 'supportive', 'business', 'coach']
+        if (n.tone && !TONES.includes(n.tone)) throw err('invalid_request', `unknown tone ${n.tone}`)
+        goalNudges.set(a.id as string, n)
+        return n
+      }
+      // ---- settings sections ----
+      case 'set_setting': {
+        const KEYS = [
+          'ui.language',
+          'modules.productivity.review_day',
+          'modules.productivity.review_time',
+          'modules.productivity.brief_time',
+          'nudges.tone',
+          'nudges.stalled_after_days',
+          'nudges.stalled_frequency',
+          'nudges.action_reminders',
+          'nudges.action_lead_min',
+          'nudges.channels',
+          'nudges.quiet_hours.from',
+          'nudges.quiet_hours.to',
+          'nudges.quiet_days',
+          'nudges.daily_limit',
+          'backup.enabled',
+          'mcp.allow_propose',
+        ]
+        const key = String(a.key)
+        if (!KEYS.includes(key)) throw err('invalid_request', `the app cannot change \`${key}\``)
+        if (key === 'nudges.tone' && !['neutral', 'supportive', 'business', 'coach'].includes(a.value as string))
+          throw err('invalid_request', `nudges.tone: unknown variant \`${String(a.value)}\``)
+        if (/_time$|quiet_hours/.test(key) && a.value !== null && !/^\d{2}:\d{2}$/.test(String(a.value)))
+          throw err('invalid_request', `${key}: expected HH:MM`)
+        const parts = key.split('.')
+        let o = settings.values as Rec
+        for (const k of parts.slice(0, -1)) o = (o[k] ??= {}) as Rec
+        o[parts[parts.length - 1]] = a.value
+        return view()
+      }
+      case 'telegram_status':
+        return {
+          enabled: true,
+          token_set: true,
+          bot: { id: 1, username: 'little_helper_bot' },
+          bot_error: null,
+          paired: false,
+          owner: null,
+          pairing_pending: false,
+          polling: true,
+          last_error: null,
+          ...opts.telegram,
+        }
+      case 'telegram_pair':
+        return { code: '482913', expires_at: '2026-11-01T10:10:00+03:00', bot_username: 'little_helper_bot' }
+      case 'backup_status':
+        return {
+          dir: '/data/backup',
+          initialized: true,
+          last_commit: { id: 'abc123', message: 'memory: 3 facts', time: '2026-11-01T08:00:00+03:00' },
+          pending: false,
+          commit_in_s: null,
+          remote: null,
+          unpushed: 0,
+          push_error: null,
+          last_push: null,
+          error: null,
+          include_private: false,
+          ...opts.backup,
+        }
+      case 'backup_now':
+        return { committed: true, commit: { id: 'def456', message: 'memory', time: now() }, facts: facts.size, entities: 0, private_excluded: 0, pushing: false }
       case 'brief_today':
         return opts.brief
           ? { id: 'br-1', date: opts.brief.created_at.slice(0, 10), trigger: 'scheduled', tone: 'neutral', source: 'model', ...opts.brief }
@@ -1112,6 +1394,9 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     inbox,
     suggestions,
     tasks,
+    reminders,
+    goalNudges,
+    review: opts.review ?? null,
     running: opts.running ?? true,
     emit(name, payload) {
       for (const cb of listeners.get(name) ?? []) cb({ payload })

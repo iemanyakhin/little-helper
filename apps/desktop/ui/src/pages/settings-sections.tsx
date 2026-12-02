@@ -1,0 +1,399 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { useData } from '@/app/data'
+import { navigate } from '@/app/route'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Switch } from '@/components/ui/switch'
+import { toast } from '@/components/ui/toast'
+import { invoke } from '@/lib/api'
+import { commandError } from '@/lib/chat/format'
+import {
+  ACTION_REMINDERS,
+  CHANNELS,
+  DAYS,
+  FREQUENCIES,
+  momentText,
+  nudgesOf,
+  productivityOf,
+  TONE_EXAMPLE,
+  TONES,
+  type BackupStatus,
+  type TelegramPairing,
+  type TelegramStatus,
+} from '@/lib/reminders'
+import { reviewOn } from '@/lib/review'
+import { t } from '@/strings'
+import { RemindersSection } from './reminders'
+
+// Settings sections beyond the basics (prototype settings.html): language, the brief and review
+// schedule, goals and reminders (`nudges.*`), Telegram, memory backup and MCP. Every write is
+// `set_setting` with one key the app may change; the daemon validates the value and the
+// screen shows what it answered.
+
+export function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="setting">
+      <div className="txt">
+        <b>{title}</b>
+        {hint && <span className="hint">{hint}</span>}
+      </div>
+      <div className="ctl">{children}</div>
+    </div>
+  )
+}
+
+export function ErrorLine({ text }: { text: string }) {
+  return (
+    <p role="alert" className="m-0 py-1 text-small text-danger-fg">
+      {text}
+    </p>
+  )
+}
+
+/** Write one setting; the error of the last failed write is kept for the section. */
+function useSetting() {
+  const { setSettings } = useData()
+  const [error, setError] = useState<string | null>(null)
+  const set = async (key: string, value: unknown) => {
+    try {
+      setError(null)
+      setSettings(await invoke('set_setting', { key, value }))
+      return true
+    } catch (e) {
+      setError(commandError(e))
+      return false
+    }
+  }
+  return { set, error }
+}
+
+function Seg({ label, options, value, onChange }: { label: string; options: [string, string][]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map(([v, l]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>
+          {l}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A time field (`HH:MM`). */
+type TimeProps = { label: string; value: string; onCommit: (v: string) => void }
+// keyed by the saved value: a change from the daemon resets the field
+const TimeField = (p: TimeProps) => <TimeInput key={p.value} {...p} />
+function TimeInput({ label, value, onCommit }: TimeProps) {
+  const [v, setV] = useState(value)
+  // written on blur or Enter: a time field passes through partial values while typing
+  const commit = () => {
+    if (/^\d{2}:\d{2}$/.test(v) && v !== value) onCommit(v)
+  }
+  return (
+    <Input
+      type="time"
+      className="w-28"
+      aria-label={label}
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && commit()}
+    />
+  )
+}
+
+type NumberProps = { label: string; value: number; min: number; max: number; onCommit: (n: number) => void }
+const NumberField = (p: NumberProps) => <NumberInput key={p.value} {...p} />
+function NumberInput({ label, value, min, max, onCommit }: NumberProps) {
+  const [v, setV] = useState(String(value))
+  const commit = () => {
+    const n = Number(v)
+    if (Number.isInteger(n) && n >= min && n <= max && n !== value) onCommit(n)
+    else setV(String(value))
+  }
+  return (
+    <Input
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      className="w-20"
+      aria-label={label}
+      value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && commit()}
+    />
+  )
+}
+
+/** General: `ui.language` (the daemon's texts: agent, bot, CLI). */
+export function LanguageRow() {
+  const { settings } = useData()
+  const { set, error } = useSetting()
+  const lang = ((settings.values?.ui as { language?: string } | undefined)?.language ?? 'ru') as string
+  return (
+    <>
+      <Row title={t.setLanguage} hint={t.setLanguageHint}>
+        <NativeSelect aria-label={t.setLanguage} value={lang} onChange={(e) => void set('ui.language', e.target.value)}>
+          <option value="ru">{t.setLangRu}</option>
+          <option value="en">{t.setLangEn}</option>
+        </NativeSelect>
+      </Row>
+      {error && <ErrorLine text={error} />}
+    </>
+  )
+}
+
+/** Modules: the morning brief time and the weekly review day and time (review 4.3). */
+export function ScheduleRows() {
+  const { settings } = useData()
+  const { set, error } = useSetting()
+  const p = productivityOf(settings)
+  return (
+    <div data-testid="schedule">
+      <Row title={t.setBrief} hint={t.setBriefHint}>
+        <TimeField label={t.setBriefTime} value={p.brief_time ?? ''} onCommit={(v) => void set('modules.productivity.brief_time', v)} />
+        {p.brief_time && (
+          <Button size="sm" variant="ghost" onClick={() => void set('modules.productivity.brief_time', null)}>
+            {t.setBriefReset}
+          </Button>
+        )}
+      </Row>
+      {reviewOn(settings) && (
+        <Row title={t.setReview} hint={t.setReviewHint}>
+          <NativeSelect aria-label={t.setReviewDay} value={p.review_day} onChange={(e) => void set('modules.productivity.review_day', e.target.value)}>
+            {DAYS.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </NativeSelect>
+          <TimeField label={t.setReviewTime} value={p.review_time} onCommit={(v) => void set('modules.productivity.review_time', v)} />
+        </Row>
+      )}
+      {error && <ErrorLine text={error} />}
+    </div>
+  )
+}
+
+/** «Цели и напоминания»: the `nudges.*` fields (add-reminders 5.4) and the reminder list. */
+export function NudgesSection() {
+  const { settings } = useData()
+  const { set, error } = useSetting()
+  const n = nudgesOf(settings)
+  const toggle = (list: string[], v: string, on: boolean) => (on ? [...list.filter((x) => x !== v), v] : list.filter((x) => x !== v))
+  return (
+    <section aria-label={t.setReminders}>
+      <Row title={t.setTone} hint={t.setToneHint}>
+        <Seg label={t.setTone} options={TONES} value={n.tone} onChange={(v) => void set('nudges.tone', v)} />
+      </Row>
+      <p className="callout my-3 text-small" data-testid="tone-example">
+        <span className="text-fg-2">{t.setToneExample}</span> «{TONE_EXAMPLE[n.tone] ?? ''}»
+      </p>
+      <Row title={t.setFrequency} hint={t.setFrequencyHint}>
+        <NativeSelect aria-label={t.setFrequency} value={n.stalled_frequency} onChange={(e) => void set('nudges.stalled_frequency', e.target.value)}>
+          {FREQUENCIES.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </NativeSelect>
+      </Row>
+      <Row title={t.setStalledDays} hint={t.setStalledDaysHint}>
+        <NumberField label={t.setStalledDays} value={n.stalled_after_days} min={1} max={365} onCommit={(v) => void set('nudges.stalled_after_days', v)} />
+        <span className="text-small text-fg-2">{t.setDays}</span>
+      </Row>
+      <Row title={t.setActionReminders} hint={t.setActionRemindersHint}>
+        <Seg label={t.setActionReminders} options={ACTION_REMINDERS} value={n.action_reminders} onChange={(v) => void set('nudges.action_reminders', v)} />
+        {n.action_reminders === 'before' && (
+          <NumberField label={t.setLead} value={n.action_lead_min} min={1} max={1440} onCommit={(v) => void set('nudges.action_lead_min', v)} />
+        )}
+      </Row>
+      <Row title={t.setQuietHours} hint={t.setQuietHoursHint}>
+        <TimeField label={t.setQuietFrom} value={n.quiet_hours.from} onCommit={(v) => void set('nudges.quiet_hours.from', v)} />
+        <span aria-hidden>–</span>
+        <TimeField label={t.setQuietTo} value={n.quiet_hours.to} onCommit={(v) => void set('nudges.quiet_hours.to', v)} />
+      </Row>
+      <Row title={t.setQuietDays} hint={t.setQuietDaysHint}>
+        <div className="seg" role="group" aria-label={t.setQuietDays}>
+          {DAYS.map(([v, l]) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={n.quiet_days.includes(v)}
+              onClick={() => void set('nudges.quiet_days', toggle(n.quiet_days, v, !n.quiet_days.includes(v)))}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row title={t.setLimit} hint={t.setLimitHint}>
+        <NumberField label={t.setLimit} value={n.daily_limit} min={0} max={50} onCommit={(v) => void set('nudges.daily_limit', v)} />
+      </Row>
+      <Row title={t.setChannels} hint={t.setChannelsHint}>
+        <fieldset className="m-0 flex flex-wrap gap-3 border-0 p-0">
+          <legend className="sr-only">{t.setChannels}</legend>
+          {CHANNELS.map(([v, l]) => (
+            <label key={v} className="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={n.channels.includes(v)}
+                onChange={(e) => void set('nudges.channels', toggle(n.channels, v, e.target.checked))}
+              />
+              {l}
+            </label>
+          ))}
+        </fieldset>
+      </Row>
+      {error && <ErrorLine text={error} />}
+      <p className="mt-3 mb-0 text-small text-fg-2">{t.setGoalRules}</p>
+      <RemindersSection />
+    </section>
+  )
+}
+
+/** Telegram: status on request (the daemon reads the bot token for it) and pairing. */
+export function TelegramSection() {
+  const [status, setStatus] = useState<TelegramStatus | null>(null)
+  const [pairing, setPairing] = useState<TelegramPairing | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const run = async <T,>(f: () => Promise<T>, then: (v: T) => void) => {
+    setBusy(true)
+    setError(null)
+    try {
+      then(await f())
+    } catch (e) {
+      setError(commandError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const load = () => run(() => invoke('telegram_status'), setStatus)
+  return (
+    <section aria-label={t.setTelegram}>
+      <p className="mt-0 mb-1 text-fg-2">{t.tgLead}</p>
+      <Row title={t.tgStatus} hint={status ? undefined : t.tgLoadHint}>
+        {status ? (
+          <span className="flex flex-wrap items-center gap-2" data-testid="tg-status">
+            {!status.token_set ? (
+              <Badge variant="neutral">{t.tgNoToken}</Badge>
+            ) : (
+              <>
+                {status.bot && <span>{t.tgBot(status.bot.username)}</span>}
+                <Badge variant={status.polling ? 'success' : 'warning'}>{status.polling ? t.tgPolling : t.tgStopped}</Badge>
+              </>
+            )}
+          </span>
+        ) : null}
+        <Button size="sm" onClick={() => void load()} disabled={busy}>
+          {t.tgLoad}
+        </Button>
+      </Row>
+      {status && (status.bot_error || status.last_error) && (
+        <p className="m-0 py-1 text-small text-warning-fg">
+          {t.tgError}: {status.bot_error ?? status.last_error}
+        </p>
+      )}
+      {status?.token_set && (
+        <Row title={t.tgOwner} hint={status.paired && status.owner ? t.tgPaired(status.owner.name) : t.tgNotPaired}>
+          <Button size="sm" onClick={() => void run(() => invoke('telegram_pair'), setPairing)} disabled={busy}>
+            {t.tgPair}
+          </Button>
+        </Row>
+      )}
+      {pairing && (
+        <div className="callout my-3" data-testid="tg-pairing">
+          <p className="m-0 font-medium">{t.tgCode(pairing.code, pairing.bot_username)}</p>
+          <p className="m-0 text-small text-fg-2">{t.tgUntil(momentText(pairing.expires_at))}</p>
+        </div>
+      )}
+      {error && <ErrorLine text={error} />}
+    </section>
+  )
+}
+
+/** Memory and backup: `backup.enabled`, the last commit, «now», and the memory debug screen. */
+export function BackupSection() {
+  const { settings } = useData()
+  const { set, error } = useSetting()
+  const [status, setStatus] = useState<BackupStatus | null>(null)
+  const [statusError, setStatusError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const enabled = (settings.values?.backup as { enabled?: boolean } | undefined)?.enabled ?? true
+  useEffect(() => {
+    invoke('backup_status').then(setStatus, (e) => setStatusError(commandError(e)))
+  }, [])
+  const now = async () => {
+    setBusy(true)
+    setStatusError(null)
+    try {
+      const d = await invoke('backup_now')
+      toast({ title: d.committed ? t.bkDone(d.facts) : t.bkNothing, variant: 'success' })
+      setStatus(await invoke('backup_status'))
+    } catch (e) {
+      setStatusError(commandError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section aria-label={t.setBackup}>
+      <Row title={t.bkEnabled} hint={t.bkEnabledHint}>
+        <Switch aria-label={t.bkEnabled} checked={enabled} onCheckedChange={(on) => void set('backup.enabled', on)} />
+      </Row>
+      {error && <ErrorLine text={error} />}
+      {status && (
+        <>
+          <Row title={t.bkLast} hint={status.last_commit ? `${momentText(status.last_commit.time)} · ${status.last_commit.message}` : t.bkNone}>
+            <Button size="sm" onClick={() => void now()} disabled={busy || !enabled}>
+              {t.bkNow}
+            </Button>
+          </Row>
+          <Row
+            title={t.bkRemote}
+            hint={
+              status.remote
+                ? `${status.remote}${status.unpushed ? ` · ${t.bkUnpushed(status.unpushed)}` : ''}${status.push_error ? ` · ${status.push_error}` : ''}`
+                : t.bkNoRemote
+            }
+          >
+            {null}
+          </Row>
+          {status.error && <ErrorLine text={status.error} />}
+        </>
+      )}
+      {statusError && <ErrorLine text={statusError} />}
+      <Row title={t.bkReindex} hint={t.bkReindexHint}>
+        <Button size="sm" onClick={() => navigate({ page: 'memdebug' })}>
+          {t.bkOpenDebug}
+        </Button>
+      </Row>
+    </section>
+  )
+}
+
+/** MCP: `mcp.allow_propose` and the request log. */
+export function McpSection() {
+  const { settings } = useData()
+  const { set, error } = useSetting()
+  const propose = Boolean((settings.values?.mcp as { allow_propose?: boolean } | undefined)?.allow_propose)
+  return (
+    <section aria-label={t.setMcp}>
+      <p className="mt-0 mb-1 text-fg-2">{t.setMcpLead}</p>
+      <Row title={t.mcpPropose} hint={t.mcpProposeHint}>
+        <Switch aria-label={t.mcpPropose} checked={propose} onCheckedChange={(on) => void set('mcp.allow_propose', on)} />
+      </Row>
+      {error && <ErrorLine text={error} />}
+      <Row title={t.mcpLog} hint={t.mcpLogHint}>
+        <Button size="sm" onClick={() => navigate({ page: 'mcp' })}>
+          {t.mcpOpenLog}
+        </Button>
+      </Row>
+    </section>
+  )
+}

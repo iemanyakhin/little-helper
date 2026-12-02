@@ -20,12 +20,12 @@
 - [x] 4.1 `lh remind <text…> [--at] [--json]`, `lh reminders [--all] [--json]`, `lh reminders cancel <id>`; `lh-client` generic `delete`
 - [x] 4.2 Tests (`crates/lh-cli/tests/reminders.rs`): `remind_by_a_phrase`, `no_time_in_the_text`
 
-## 5. Desktop (UI branch, not in this change's code)
+## 5. Desktop (`apps/desktop`; spec delta `desktop-reminders`)
 
-- [ ] 5.1 Subscribe to `/v1/reminders/events`; show a system notification (Tauri notification plugin) and an in-app toast for each `reminder`; late ones say when they were due
-- [ ] 5.2 «Напоминания» list (Today screen or its own view): upcoming (`scheduled`, `held`, `folded`) with cancel; delivered history
-- [ ] 5.3 Goal page: «Напоминания по цели» — tone, frequency, channels («как в настройках / своё») via `/v1/goals/{id}/nudges`
-- [ ] 5.4 Settings → «Цели и напоминания»: the `nudges.*` fields (tone, stalled days and frequency, action reminders and lead, channels, quiet hours and days, daily limit)
+- [x] 5.1 Subscribe to `/v1/reminders/events`; show a system notification (Tauri notification plugin) and an in-app toast for each `reminder`; late ones say when they were due (`Core::watch_events`, `productivity_cmd::spawn_watchers`, `useDaemonEvents`). Tests: Rust `late_reminder_names_the_time`, `review_reminder_and_settings_commands` (stream subscribed), Vitest `reminder_event_toast`, Playwright «reminders». The real macOS notification is unverified (needs the running app)
+- [x] 5.2 «Напоминания» list (Today screen and Settings → «Цели и напоминания»): upcoming (`scheduled`, `held`, `folded`) with cancel; delivered history; «Напомнить» on every next action row. Tests: Vitest `reminder_list_and_cancel`, Playwright «reminders»
+- [x] 5.3 Goal page: «Напоминания по цели» — tone, frequency, channels («как в настройках / своё») via `/v1/goals/{id}/nudges`; plus the progress chart card (prototype goal.html). Tests: Vitest `goal_nudges`, `progress_chart_card`, Playwright «goal page»
+- [x] 5.4 Settings → «Цели и напоминания»: the `nudges.*` fields (tone, stalled days and frequency, action reminders and lead, channels, quiet hours and days, daily limit); also «Общие» language, «Telegram», «Память и бэкап», «MCP». Tests: Vitest `nudge_settings`, «language, Telegram on request with pairing, backup and MCP», Playwright «settings sections»
 
 ## 6. Checks
 

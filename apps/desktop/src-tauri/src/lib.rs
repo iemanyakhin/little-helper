@@ -4,6 +4,7 @@
 
 pub mod core;
 mod goals_cmd;
+mod productivity_cmd;
 
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -505,6 +506,7 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_notification::init())
         .manage(Core::system())
         .manage(Shortcuts(Mutex::new(ShortcutStatus::default())))
         .setup(|app| {
@@ -514,6 +516,7 @@ pub fn run() {
                 eprintln!("lh-desktop: {e}");
             }
             *app.state::<Shortcuts>().0.lock().expect("shortcuts") = status;
+            productivity_cmd::spawn_watchers(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -587,6 +590,24 @@ pub fn run() {
             projects_list,
             inbox_capture,
             memory_propose,
+            productivity_cmd::review_current,
+            productivity_cmd::review_start,
+            productivity_cmd::review_get,
+            productivity_cmd::reviews_list,
+            productivity_cmd::review_accept,
+            productivity_cmd::review_skip,
+            productivity_cmd::review_step_done,
+            productivity_cmd::review_complete,
+            productivity_cmd::reminders_list,
+            productivity_cmd::reminder_add,
+            productivity_cmd::reminder_cancel,
+            productivity_cmd::goal_nudges,
+            productivity_cmd::set_goal_nudges,
+            productivity_cmd::set_setting,
+            productivity_cmd::telegram_status,
+            productivity_cmd::telegram_pair,
+            productivity_cmd::backup_status,
+            productivity_cmd::backup_now,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

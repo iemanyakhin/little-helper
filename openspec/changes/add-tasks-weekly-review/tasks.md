@@ -16,11 +16,11 @@
 - [x] 3.1 `lh review [--fresh] [--json]`, `accept`, `skip`, `step`, `finish`, `list`
 - [x] 3.2 Tests (`crates/lh-cli/tests/review.rs`): `start_and_print`, `accept_skip_step_and_finish`, `next_action_needs_a_title`, `module_off`
 
-## 4. Desktop (UI branch, not in this change's code)
+## 4. Desktop (`apps/desktop`; spec delta `desktop-review`)
 
-- [ ] 4.1 «Обзор» screen: intro, steps as a wizard (one step at a time, progress), entries with proposal buttons (`next_action` asks for a title, `defer` shows the date with a date picker), «Шаг пройден», «Завершить»; uses `/v1/reviews*`
-- [ ] 4.2 Subscribe to `/v1/reviews/events`; on `review_ready` show a notification «Пора еженедельного обзора» that opens the screen
-- [ ] 4.3 Settings → Модули → «Еженедельный обзор»: day and time (`modules.productivity.review_day`, `review_time`)
+- [x] 4.1 «Обзор» screen: intro, steps as a wizard (one step at a time, progress), entries with proposal buttons (`next_action` asks for a title, `defer` shows the date with a date picker), «Шаг пройден», «Завершить»; uses `/v1/reviews*` (`src/pages/review-page.tsx`, commands `review_*` in `src-tauri/src/productivity_cmd.rs`). Tests: Vitest `review_steps_wizard`, Playwright `e2e/review.spec.ts` «weekly review» (both themes, axe), Rust `review_reminder_and_settings_commands`
+- [x] 4.2 Subscribe to `/v1/reviews/events`; on `review_ready` show a notification «Пора еженедельного обзора» that opens the screen (Rust watcher with reconnect → system notification + event `review-ready` → toast with «Открыть»; a click on the macOS notification itself only brings the app forward: the desktop notification plugin has no click actions). Tests: Rust unit `late_reminder_names_the_time` (event parsing), Vitest `review_ready_toast opens the review screen`
+- [x] 4.3 Settings → Модули → «Еженедельный обзор»: day and time (`modules.productivity.review_day`, `review_time`), plus the brief time; written by the limited `set_setting` command. Tests: Vitest `review_schedule_settings`, Rust `review_reminder_and_settings_commands` (key list enforced)
 
 ## 5. Checks
 

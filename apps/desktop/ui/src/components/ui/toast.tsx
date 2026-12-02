@@ -14,6 +14,10 @@ export interface ToastItem {
   title: string
   description?: string
   variant?: ToastVariant
+  /** One action button (e.g. «Открыть»); clicking it also closes the toast. */
+  action?: { label: string; onClick: () => void }
+  /** Milliseconds on screen (default: the Toaster's). */
+  duration?: number
 }
 
 let items: ToastItem[] = []
@@ -54,6 +58,7 @@ export function Toaster({ duration = 5000 }: { duration?: number }) {
       {list.map((item) => (
         <ToastPrimitive.Root
           key={item.id}
+          duration={item.duration}
           onOpenChange={(open) => {
             if (!open) dismissToast(item.id)
           }}
@@ -73,6 +78,15 @@ export function Toaster({ duration = 5000 }: { duration?: number }) {
           </ToastPrimitive.Close>
           {item.description && (
             <ToastPrimitive.Description className="text-small text-fg-2">{item.description}</ToastPrimitive.Description>
+          )}
+          {item.action && (
+            <ToastPrimitive.Action
+              altText={item.action.label}
+              onClick={item.action.onClick}
+              className="mt-2 inline-flex h-(--lh-size-control-sm) w-fit items-center rounded-sm border border-control bg-surface px-2 text-small font-medium text-fg hover:bg-hover"
+            >
+              {item.action.label}
+            </ToastPrimitive.Action>
           )}
         </ToastPrimitive.Root>
       ))}

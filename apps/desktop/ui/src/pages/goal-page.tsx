@@ -9,32 +9,161 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from '@/components/ui/toast'
 import { invoke } from '@/lib/api'
+import { useData } from '@/app/data'
+import { NativeSelect } from '@/components/ui/native-select'
+import { CHANNELS, FREQUENCIES, nudgesOf, rm, TONES, type GoalNudges } from '@/lib/reminders'
 import { commandError } from '@/lib/chat/format'
 import { dayText, g, krValue, shortDay, type Analysis, type GoalDetail, type KeyResultProgress } from '@/lib/goals'
-import { t } from '@/strings'
+import { plural, t } from '@/strings'
 import { Progress, toneOf } from './goals-page'
 
-/** History of a metric as a small line (values from the daemon's check-ins). */
-function Spark({ k }: { k: KeyResultProgress }) {
+/**
+ * Progress chart card (prototype goal.html): the metric key result with the longest history as
+ * a line over its check-ins, the target as a dashed line. Values are the daemon's.
+ */
+export function ProgressChart({ krs }: { krs: KeyResultProgress[] }) {
+  const k = krs
+    .filter((x) => x.kind === 'metric' && x.target != null && x.history.length >= 2)
+    .sort((a, b) => b.history.length - a.history.length)[0]
+  if (!k) {
+    const metric = krs.some((x) => x.kind === 'metric')
+    return metric ? <p className="mt-3 mb-0 text-small text-fg-2">{gc.chartLater}</p> : null
+  }
   const vals = k.history
-  if (vals.length < 2 || k.target == null) return null
-  const lo = Math.min(k.start ?? 0, k.target, ...vals)
-  const hi = Math.max(k.start ?? 0, k.target, ...vals)
+  const target = k.target!
+  const lo = Math.min(k.start ?? 0, target, ...vals)
+  const hi = Math.max(k.start ?? 0, target, ...vals)
   const w = 300
-  const h = 40
+  const h = 80
   const y = (v: number) => (hi === lo ? h / 2 : h - ((v - lo) / (hi - lo)) * h)
-  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * w},${y(v)}`).join(' ')
+  const x = (i: number) => (i / (vals.length - 1)) * w
+  const pts = vals.map((v, i) => `${x(i)},${y(v)}`).join(' ')
+  const last = vals[vals.length - 1]
+  const unit = k.unit ? ` ${k.unit}` : ''
   return (
-    <svg
-      className="spark"
-      viewBox={`-4 -4 ${w + 8} ${h + 8}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={`${k.title}: ${vals.map((v) => g.value(v)).join(' → ')}`}
-    >
-      <line x1={0} x2={w} y1={y(k.target)} y2={y(k.target)} style={{ stroke: 'var(--lh-border-strong)' }} strokeDasharray="4 4" />
-      <polyline points={pts} fill="none" style={{ stroke: 'var(--lh-accent-solid)' }} strokeWidth={2} />
-    </svg>
+    <div className="lh-card chart-card mt-4" data-testid="progress-chart">
+      <div className="between text-small">
+        <b className="font-medium">
+          {k.title}
+          {k.trend && `: ${g.trend(k.trend)}`}
+        </b>
+        <span className="text-fg-2">{gc.chartAside(vals.length)}</span>
+      </div>
+      <svg
+        className="chart"
+        viewBox={`-4 -4 ${w + 8} ${h + 8}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={gc.chartLabel(k.title, vals.map((v) => g.value(v)).join(' → '), `${g.value(target)}${unit}`)}
+      >
+        <line x1={0} x2={w} y1={y(target)} y2={y(target)} style={{ stroke: 'var(--lh-border-strong)' }} strokeWidth={1.5} strokeDasharray="4 4" />
+        <polyline points={pts} fill="none" style={{ stroke: 'var(--lh-accent-solid)' }} strokeWidth={2} />
+        <circle cx={x(vals.length - 1)} cy={y(last)} r={3.5} style={{ fill: 'var(--lh-accent-solid)' }} />
+      </svg>
+      <div className="src">{gc.chartSource}</div>
+    </div>
+  )
+}
+
+const gc = {
+  chartLater: 'График появится после двух отметок показателя.',
+  chartAside: (n: number) => `${n} ${plural(n, 'отметка', 'отметки', 'отметок')} · пунктир — цель`,
+  chartLabel: (title: string, values: string, target: string) => `${title} по отметкам: ${values}; цель — ${target}`,
+  chartSource: 'Источник: ваши отметки.',
+}
+
+/**
+ * «Напоминания по цели» (add-reminders 5.3): as in settings, or the goal's own tone, frequency
+ * and channels (`/v1/goals/{id}/nudges`); an absent field follows the settings.
+ */
+export function GoalNudgesControl({ goalId }: { goalId: string }) {
+  const { settings } = useData()
+  const { data, setData, error } = useLoad(() => invoke('goal_nudges', { id: goalId }), goalId)
+  const [draft, setDraft] = useState<GoalNudges | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  if (!data) return error ? <ErrorLine text={error} /> : null
+  const base = nudgesOf(settings)
+  const own = draft !== null || Boolean(data.tone || data.frequency || data.channels)
+  const cur: Required<GoalNudges> = {
+    tone: draft?.tone ?? data.tone ?? base.tone,
+    frequency: draft?.frequency ?? data.frequency ?? base.stalled_frequency,
+    channels: draft?.channels ?? data.channels ?? base.channels,
+  }
+  const save = async (n: GoalNudges) => {
+    setSaveError(null)
+    try {
+      setData(await invoke('set_goal_nudges', { id: goalId, nudges: n }))
+      setDraft(null)
+      toast({ title: rm.goalSaved, variant: 'success' })
+    } catch (x) {
+      setSaveError(commandError(x))
+    }
+  }
+  const edit = (p: GoalNudges) => setDraft({ ...cur, ...p })
+  return (
+    <section aria-label={rm.goalTitle} className="mb-4" data-testid="goal-nudges">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-small text-fg-2">{rm.goalMode}:</span>
+        <NativeSelect
+          aria-label={rm.goalTitle}
+          value={own ? 'own' : 'settings'}
+          onChange={(e) => (e.target.value === 'own' ? setDraft({ ...cur }) : void save({}))}
+        >
+          <option value="settings">{rm.asSettings}</option>
+          <option value="own">{rm.own}</option>
+        </NativeSelect>
+      </div>
+      {own && (
+        <div className="lh-card stack mt-2">
+          <label className="flex items-center justify-between gap-3">
+            <span>{rm.tone}</span>
+            <NativeSelect value={cur.tone} onChange={(e) => edit({ tone: e.target.value })}>
+              {TONES.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <label className="flex items-center justify-between gap-3">
+            <span>{rm.frequency}</span>
+            <NativeSelect value={cur.frequency} onChange={(e) => edit({ frequency: e.target.value })}>
+              {FREQUENCIES.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <fieldset className="m-0 flex flex-wrap items-center gap-3 border-0 p-0">
+            <legend className="float-left mr-3 p-0">{rm.channels}</legend>
+            {CHANNELS.map(([v, l]) => (
+              <label key={v} className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={cur.channels.includes(v)}
+                  onChange={(e) =>
+                    edit({ channels: e.target.checked ? [...cur.channels, v] : cur.channels.filter((c) => c !== v) })
+                  }
+                />
+                {l}
+              </label>
+            ))}
+          </fieldset>
+          {saveError && <ErrorLine text={saveError} />}
+          {draft && (
+            <div className="btn-row">
+              <Button size="sm" variant="primary" onClick={() => void save(draft)}>
+                {t.save}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
+                {g.cancel}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -300,6 +429,7 @@ export function GoalPage({ id }: { id: string }) {
           </div>
         </div>
       </div>
+      <GoalNudgesControl goalId={s.goal.id} />
       <div className="goal-feed">
         <section aria-label={g.analysis}>
           <h2 className="t-section">
@@ -408,10 +538,10 @@ export function GoalPage({ id }: { id: string }) {
                   <div className="flex items-center justify-between gap-3 pb-2">
                     <CheckinForm goalId={s.goal.id} k={k} onSaved={setData} />
                   </div>
-                  <Spark k={k} />
                 </div>
               ))}
             </div>
+            <ProgressChart krs={s.key_results} />
             <Extended>
               {s.checkins.length > 0 && (
                 <p className="mt-2 mb-0 text-small text-fg-2">

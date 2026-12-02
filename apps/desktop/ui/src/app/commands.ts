@@ -7,6 +7,7 @@ export const COMMANDS: Command[] = [
   { id: 'go.today', title: 'Сегодня', group: 'Перейти', keywords: ['today', 'день'] },
   { id: 'go.inbox', title: 'Входящие', group: 'Перейти', keywords: ['inbox', 'разобрать'] },
   { id: 'go.actions', title: 'Действия', group: 'Перейти', keywords: ['actions', 'задачи', 'дела'] },
+  { id: 'go.review', title: 'Еженедельный обзор', group: 'Перейти', keywords: ['review', 'обзор', 'неделя'] },
   { id: 'go.chat', title: 'Чат', group: 'Перейти', keywords: ['chat', 'агент', 'спросить'] },
   { id: 'go.memory', title: 'Память', group: 'Перейти', keywords: ['memory', 'факты'] },
   { id: 'go.settings', title: 'Настройки', group: 'Перейти', keywords: ['settings', 'параметры'] },
@@ -29,6 +30,6 @@ export const COMMANDS: Command[] = [
 ]
 
 /** Screens of the "Productivity and goals" module: offered only while it is on. */
-export const PRODUCTIVITY_COMMANDS = ['go.today', 'go.inbox', 'go.actions', 'new.task']
+export const PRODUCTIVITY_COMMANDS = ['go.today', 'go.inbox', 'go.actions', 'go.review', 'new.task']
 
 export const GROUPS: string[] = [...new Set(COMMANDS.map((c) => c.group))]

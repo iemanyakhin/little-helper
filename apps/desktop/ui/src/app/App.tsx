@@ -22,6 +22,9 @@ import { g, goalsOn } from '@/lib/goals'
 import { ActionsPage } from '@/pages/actions-page'
 import { GoalPage } from '@/pages/goal-page'
 import { GoalsPage } from '@/pages/goals-page'
+import { useDaemonEvents } from '@/pages/reminders'
+import { ReviewPage } from '@/pages/review-page'
+import { reviewOn, rv } from '@/lib/review'
 import { ActivityPage } from '@/pages/activity-page'
 import { ChatPage } from '@/pages/chat-page'
 import { InboxPage } from '@/pages/inbox-page'
@@ -137,6 +140,9 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
   const chatRoute = route.page === 'chat' ? route : lastChat
   const productivity = productivityOn(settings)
   const goals = goalsOn(settings)
+  const review = reviewOn(settings)
+  // delivered reminders and a ready weekly review: toasts (the system notification is Rust's)
+  useDaemonEvents()
 
   const fail = useCallback(
     (e: unknown) => {
@@ -311,6 +317,8 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         return navigate({ page: 'inbox' })
       case 'go.actions':
         return navigate({ page: 'actions' })
+      case 'go.review':
+        return navigate({ page: 'review' })
       case 'go.activity':
         return navigate({ page: 'activity' })
       case 'go.models':
@@ -422,6 +430,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
           )}
           {item('actions', t.navActions, 'next')}
           {goals && item('goals', g.title, 'goals')}
+          {review && item('review', rv.nav, 'review')}
           <SidebarSeparator />
         </>
       )}
@@ -484,6 +493,7 @@ function Shell({ version, onDown }: { version: string | null; onDown: (error: st
         {route.page === 'actions' && <ActionsPage />}
         {route.page === 'goals' && <GoalsPage />}
         {route.page === 'goal' && route.goalId && <GoalPage id={route.goalId} />}
+        {route.page === 'review' && <ReviewPage />}
         {route.page === 'activity' && <ActivityPage />}
         {route.page === 'models' && <ModelsPage />}
         {route.page === 'permissions' && <PermissionsPage />}

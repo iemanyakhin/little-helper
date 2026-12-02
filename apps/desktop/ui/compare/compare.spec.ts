@@ -12,6 +12,10 @@ import { BRIEF, DATA } from './data.ts'
 import { ENGLISH, PROPOSAL, READING, RUN } from '../src/testing/goals-fixtures.ts'
 
 const GOALS = [RUN, ENGLISH, READING]
+const REMINDERS: FakeOptions['reminders'] = [
+  { id: 'r-1', text: 'Позвонить в клинику', due: '2026-12-03T10:00:00+03:00' },
+  { id: 'r-2', text: 'Тренировка: интервалы', due: '2026-12-03T18:00:00+03:00', kind: 'action' },
+]
 
 const PROTO_DIR = path.resolve(import.meta.dirname, '../../../../docs/design/prototypes')
 const OUT = path.resolve(import.meta.dirname, '../test-results/compare')
@@ -19,8 +23,8 @@ const PROTO_PORT = 5304
 const VIEW = { width: 1440, height: 900 }
 
 type Mode = 'simple' | 'extended'
-/** [name, prototype page, app hash route, mode, extra step on the app page, extra fake data] */
-const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?, FakeOptions?][] = [
+/** [name, prototype page, app hash route, mode, extra step on the app page, extra fake data, step on the prototype] */
+const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?, FakeOptions?, ((p: Page) => Promise<void>)?][] = [
   ['today', 'today', '#/today', 'simple'],
   ['today-ext', 'today', '#/today', 'extended'],
   // the prototype has no brief block (its agent line plays that role): the app with one
@@ -61,6 +65,46 @@ const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?, FakeO
   ],
   ['memory', 'memory', '#/memory', 'simple'],
   ['settings', 'settings', '#/settings', 'simple'],
+  // add-reminders 5.4 / weekly review 4.3: the settings sections of the prototype
+  ...(
+    [
+      ['settings-modules', 'Модули'],
+      ['settings-reminders', 'Цели и напоминания'],
+      ['settings-backup', 'Память и бэкап'],
+      ['settings-mcp', 'MCP'],
+    ] as const
+  ).map(
+    ([name, section]) =>
+      [
+        name,
+        'settings',
+        '#/settings',
+        'simple',
+        async (p: Page) => {
+          await p.getByRole('navigation', { name: 'Разделы настроек' }).getByRole('button', { name: section }).click()
+          await p.waitForTimeout(300)
+        },
+        { reminders: REMINDERS },
+        async (p: Page) => {
+          await p.getByRole('navigation', { name: 'Разделы настроек' }).getByRole('button', { name: section }).click()
+          await p.waitForTimeout(150)
+        },
+      ] as (typeof PAIRS)[number],
+  ),
+  // add-tasks-weekly-review 4.1: the prototype has no review screen; the app against Today
+  [
+    'review',
+    'today',
+    '#/review',
+    'simple',
+    async (p) => {
+      await p.getByRole('button', { name: 'Начать обзор' }).click()
+      await p.getByRole('button', { name: 'Шаг пройден' }).click()
+      await p.waitForTimeout(300)
+    },
+  ],
+  // add-reminders 5.2: Today with upcoming reminders
+  ['today-reminders', 'today', '#/today', 'simple', undefined, { reminders: REMINDERS }],
   ['activity', 'activity', '#/activity', 'extended'],
   ['models', 'models', '#/models', 'extended'],
   ['permissions', 'permissions', '#/permissions', 'extended'],
@@ -97,7 +141,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => new Promise<void>((r) => server.close(() => r())))
 
-async function shootProto(browser: Browser, page: string, mode: Mode, theme: 'light' | 'dark') {
+async function shootProto(browser: Browser, page: string, mode: Mode, theme: 'light' | 'dark', step?: (p: Page) => Promise<void>) {
   const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, colorScheme: theme })
   const p = await ctx.newPage()
   await p.addInitScript(
@@ -107,6 +151,7 @@ async function shootProto(browser: Browser, page: string, mode: Mode, theme: 'li
   await p.goto(`http://localhost:${PROTO_PORT}/${page}.html`)
   await p.addStyleTag({ content: HIDE_PROTO_BAR })
   await p.waitForTimeout(150)
+  if (step) await step(p)
   const buf = await p.screenshot()
   await ctx.close()
   return buf
@@ -148,11 +193,11 @@ async function compose(browser: Browser, name: string, proto: Buffer, app: Buffe
 const only = process.env.ONLY?.split(',')
 const themes = (process.env.THEMES?.split(',') ?? ['light', 'dark']) as ('light' | 'dark')[]
 
-for (const [name, proto, route, mode, step, extra] of PAIRS) {
+for (const [name, proto, route, mode, step, extra, protoStep] of PAIRS) {
   if (only && !only.includes(name)) continue
   test(`compare ${name}`, async ({ browser }) => {
     for (const theme of themes) {
-      const a = await shootProto(browser, proto, mode, theme)
+      const a = await shootProto(browser, proto, mode, theme, protoStep)
       const b = await shootApp(browser, route, mode, theme, step, extra)
       await compose(browser, `${name}-${theme}`, a, b)
     }

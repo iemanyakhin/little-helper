@@ -66,6 +66,24 @@
     "allow-set-thread-model",
     "allow-projects-list",
     "allow-inbox-capture",
-    "allow-memory-propose"
+    "allow-memory-propose",
+    "allow-review-current",
+    "allow-review-start",
+    "allow-review-get",
+    "allow-reviews-list",
+    "allow-review-accept",
+    "allow-review-skip",
+    "allow-review-step-done",
+    "allow-review-complete",
+    "allow-reminders-list",
+    "allow-reminder-add",
+    "allow-reminder-cancel",
+    "allow-goal-nudges",
+    "allow-set-goal-nudges",
+    "allow-set-setting",
+    "allow-telegram-status",
+    "allow-telegram-pair",
+    "allow-backup-status",
+    "allow-backup-now"
   ]
 }

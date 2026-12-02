@@ -222,6 +222,21 @@
   .bars .b.today i { background: var(--lh-accent-solid); }
   .bars .b span { font-size: 11px; color: var(--lh-text-secondary); font-variant-numeric: tabular-nums; }
 
+  /* weekly review (add-tasks-weekly-review 4.1): steps as a wizard */
+  .review-steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0 0 16px; padding: 0; }
+  .review-steps button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: var(--lh-radius-full); border: 1px solid var(--lh-border-subtle); background: var(--lh-bg-surface); color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); cursor: default; }
+  .review-steps button[aria-current='step'] { border-color: var(--lh-accent-solid); color: var(--lh-text-primary); font-weight: 500; }
+  .review-steps button.done { color: var(--lh-status-success-fg); }
+  .review-entry { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--lh-border-subtle); }
+  .review-entry .detail { color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); }
+  .review-proposal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  /* goal progress chart card (prototype goal.html) */
+  .chart-card .chart { display: block; width: 100%; height: 96px; margin-top: 8px; }
+  .chart-card .src { color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); margin-top: 4px; }
+  .reminder-row { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--lh-border-subtle); }
+  .reminder-row .when { flex: none; width: 128px; color: var(--lh-text-secondary); font-variant-numeric: tabular-nums; font-size: var(--lh-text-small-size); }
+  .reminder-row .text { flex: 1; min-width: 0; }
+  .reminder-row .st { color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); }
   /* narrow windows */
   @media (max-width: 760px) {
     .lh-main { grid-template-columns: minmax(0, 1fr) !important; }

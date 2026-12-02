@@ -28,6 +28,7 @@ const P = {
       <circle cx="8" cy="8" r=".6" />
     </>
   ),
+  review: <path d="M2.5 3.5h11M2.5 8h7M2.5 12.5h5M11 11l1.5 1.5L15 10" />,
   chat: <path d="M3 2.5h10a1 1 0 0 1 1 1V10a1 1 0 0 1-1 1H7.5L4.5 13.5V11H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" />,
   memory: (
     <>
