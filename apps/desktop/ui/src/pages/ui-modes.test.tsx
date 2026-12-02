@@ -6,7 +6,7 @@ import { localDate } from '@/lib/tasks'
 import { called, renderApp } from '@/test-utils'
 
 const nav = () => screen.getByRole('navigation', { name: 'Little Helper' })
-const ready = () => screen.findByRole('textbox', { name: 'Сообщение' })
+const ready = () => screen.findByRole('combobox', { name: 'Сообщение' })
 
 const FS_THREAD = {
   id: 'th-1',
@@ -61,6 +61,8 @@ describe('extended-only screens', () => {
   it('section only in Extended mode', async () => {
     renderApp({ productivity: true }, { mode: 'simple' })
     await ready()
+    // the module list arrives after the composer (no fixed order between the two)
+    await within(nav()).findByRole('link', { name: 'Сегодня' })
     expect(within(nav()).queryByRole('link', { name: 'Активность' })).toBeNull()
     for (const name of ['Сегодня', 'Входящие', 'Действия'])
       expect(within(nav()).getByRole('link', { name })).toBeInTheDocument()

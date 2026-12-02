@@ -250,6 +250,20 @@ impl Core {
         text: &str,
         model: Option<String>,
     ) -> Result<Sent> {
+        self.send_message_with(thread_id, text, model, None, vec![])
+            .await
+    }
+
+    /// [`Core::send_message`] with a tool hint and context references (spec:
+    /// composer-context); the daemon resolves the references, the app never sends content.
+    pub async fn send_message_with(
+        &self,
+        thread_id: Option<String>,
+        text: &str,
+        model: Option<String>,
+        tool_hint: Option<String>,
+        context_refs: Vec<lh_proto::ContextRef>,
+    ) -> Result<Sent> {
         let text = text.trim();
         if text.is_empty() {
             return Err(CmdError::new("invalid_request", "empty message"));
@@ -260,7 +274,17 @@ impl Core {
             None => d.create_thread(Some(title_of(text))).await?,
         };
         let model = model.filter(|m| !m.trim().is_empty());
-        let posted = d.post_message(&thread.id, text, model).await?;
+        let posted = d
+            .post_message_full(
+                &thread.id,
+                &lh_proto::PostMessage {
+                    text: text.to_string(),
+                    model,
+                    tool_hint: tool_hint.filter(|t| !t.trim().is_empty()),
+                    context_refs,
+                },
+            )
+            .await?;
         Ok(Sent {
             thread,
             seq: posted.seq,
@@ -569,9 +593,108 @@ impl Core {
         Ok(self.daemon().tasks(path_segment(status)?).await?.items)
     }
 
-    /// "What now": next actions ranked by the daemon (`GET /v1/now`, spec: tasks-lists).
-    pub async fn tasks_now(&self, limit: Option<usize>) -> Result<NowAnswer> {
-        Ok(self.daemon().what_now(&[], None, None, limit).await?)
+    /// "What now": next actions ranked by the daemon (`GET /v1/now`, spec: tasks-lists),
+    /// optionally only for these GTD contexts (`/now @телефон` in the composer).
+    pub async fn tasks_now(
+        &self,
+        limit: Option<usize>,
+        contexts: Option<Vec<String>>,
+    ) -> Result<NowAnswer> {
+        let contexts = contexts.unwrap_or_default();
+        Ok(self.daemon().what_now(&contexts, None, None, limit).await?)
+    }
+
+    /// Built-in composer commands and the tools the agent can call now (spec:
+    /// composer-context, "Command menu").
+    pub async fn composer_commands(&self) -> Result<lh_proto::ComposerCommands> {
+        Ok(self.daemon().composer_commands().await?)
+    }
+
+    /// Candidates for the `@` picker (spec: composer-context, "Context picker search").
+    pub async fn composer_context(
+        &self,
+        q: &str,
+        model: Option<String>,
+        thread_id: Option<String>,
+    ) -> Result<lh_proto::ContextSearch> {
+        let model = model.filter(|m| !m.trim().is_empty());
+        Ok(self
+            .daemon()
+            .composer_context(q, model.as_deref(), thread_id.as_deref())
+            .await?)
+    }
+
+    /// Link a thread to a task project (`None` unlinks; spec: composer-context, "Thread
+    /// project").
+    pub async fn set_thread_project(
+        &self,
+        thread_id: &str,
+        project_id: Option<String>,
+    ) -> Result<Thread> {
+        let patch = lh_proto::ThreadPatch {
+            project_id: Some(project_id.filter(|p| !p.trim().is_empty())),
+            model: None,
+        };
+        Ok(self
+            .daemon()
+            .patch_thread(path_segment(thread_id)?, &patch)
+            .await?)
+    }
+
+    /// Set the thread's model (`/model`; `None` clears it).
+    pub async fn set_thread_model(&self, thread_id: &str, model: Option<String>) -> Result<Thread> {
+        let patch = lh_proto::ThreadPatch {
+            project_id: None,
+            model: Some(model.filter(|m| !m.trim().is_empty())),
+        };
+        Ok(self
+            .daemon()
+            .patch_thread(path_segment(thread_id)?, &patch)
+            .await?)
+    }
+
+    /// Active task projects (the composer's project picker).
+    pub async fn projects_list(&self) -> Result<Vec<lh_proto::Project>> {
+        Ok(self.daemon().projects("active").await?.projects)
+    }
+
+    /// `/capture <text>`: put the text into the Inbox from the app.
+    pub async fn inbox_capture(&self, text: &str) -> Result<InboxItem> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CmdError::new("invalid_request", "empty text"));
+        }
+        Ok(self
+            .daemon()
+            .capture(&lh_proto::NewInboxItem {
+                text: text.to_string(),
+                source: Some(lh_proto::InboxSource {
+                    channel: "app".into(),
+                    reference: None,
+                }),
+                attachments: vec![],
+            })
+            .await?)
+    }
+
+    /// `/remember <fact>`: a review candidate from this thread (never a stored fact).
+    pub async fn memory_propose(&self, thread_id: &str, text: &str) -> Result<MemoryCandidate> {
+        let d = self.daemon();
+        let id = path_segment(thread_id)?;
+        let seq = d.events(id, 0).await?.last().map_or(0, |e| e.seq);
+        Ok(d.post(
+            "/v1/memory/candidates",
+            &lh_proto::ProposeCandidate {
+                text: text.trim().to_string(),
+                kind: None,
+                entities: vec![],
+                source: lh_proto::FactSource::Thread {
+                    thread_id: id.to_string(),
+                    seq,
+                },
+            },
+        )
+        .await?)
     }
 
     /// Mark a next action done (`POST /v1/tasks/{id}/complete`, spec: tasks-lists).

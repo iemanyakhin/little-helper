@@ -811,7 +811,7 @@ async fn extended_screen_commands() {
         "module_disabled"
     );
     assert!(e.core.tasks_list("next").await.unwrap().is_empty());
-    let now = e.core.tasks_now(Some(3)).await.unwrap();
+    let now = e.core.tasks_now(Some(3), None).await.unwrap();
     assert!(now.actions.is_empty());
     assert_eq!(now.filters.limit, 3);
     assert_eq!(
@@ -837,4 +837,59 @@ async fn today_calendar_and_brief_commands() {
     assert_eq!(b.id, made.id);
     assert!(!b.text.trim().is_empty());
     assert!(!b.data.calendar.connected);
+}
+
+/// composer-context from the app: commands list, project link, capture, a memory proposal,
+/// the `@` picker, and a message with a context reference resolved by the daemon.
+#[tokio::test(flavor = "multi_thread")]
+async fn composer_commands_reach_the_daemon() {
+    let e = Env::running().await;
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let c = e.core.composer_commands().await.unwrap();
+    assert!(c.commands.iter().any(|c| c.name == "project"));
+    let item = e.core.inbox_capture("купить молоко").await.unwrap();
+    assert_eq!(item.text, "купить молоко");
+    assert!(e.core.inbox_capture("  ").await.is_err());
+    let th = e.core.create_thread("план").await.unwrap();
+    assert!(e.core.projects_list().await.unwrap().is_empty());
+    assert_eq!(
+        e.core
+            .set_thread_project(&th.id, Some("nope".into()))
+            .await
+            .unwrap_err()
+            .code,
+        "invalid_request"
+    );
+    let t = e.core.set_thread_project(&th.id, None).await.unwrap();
+    assert_eq!(t.project_id, None);
+    let cand = e
+        .core
+        .memory_propose(&th.id, "Я пью кофе без сахара")
+        .await
+        .unwrap();
+    assert_eq!(cand.text, "Я пью кофе без сахара");
+    let found = e
+        .core
+        .composer_context("", None, Some(th.id.clone()))
+        .await
+        .unwrap();
+    assert!(
+        found
+            .groups
+            .iter()
+            .all(|g| g.id != "threads" || g.items.iter().all(|i| i.id != th.id))
+    );
+    // a missing reference fails the send (the app never sends content)
+    let err = e
+        .core
+        .send_message_with(
+            Some(th.id.clone()),
+            "x",
+            Some("fake/m".into()),
+            None,
+            vec![lh_proto::ContextRef::new("task", "nope")],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_request");
 }

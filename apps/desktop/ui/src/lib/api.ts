@@ -9,6 +9,54 @@ export interface Thread {
   status: string
   created_at: string
   updated_at: string
+  /** Task project (outcome) the thread is linked to (composer-context). */
+  project_id?: string | null
+  /** Its outcome, for display. */
+  project?: string | null
+  /** Model used when a message names none (`/model`). */
+  model?: string | null
+}
+
+/** A reference the daemon resolves into the message's context (`@` chips). */
+export interface ContextRef {
+  kind: string
+  id: string
+}
+
+export interface CommandInfo {
+  name: string
+  args?: string
+  description: string
+  module?: string
+}
+
+export interface ToolInfo {
+  name: string
+  description: string
+  risk: 'read' | 'write' | 'external'
+  module?: string
+}
+
+export interface ComposerCommands {
+  commands: CommandInfo[]
+  tools: ToolInfo[]
+}
+
+/** One `@` picker item; `gtd_context` is a filter for `/now`, not a reference. */
+export interface ContextItem {
+  kind: string
+  id: string
+  title: string
+  subtitle?: string
+  private?: boolean
+  disabled?: boolean
+  reason?: string
+}
+
+export interface ContextGroup {
+  id: string
+  title: string
+  items: ContextItem[]
 }
 
 /** A committed journal event (`ThreadEvent`): `{seq, ts, type, ...fields}`. */
@@ -400,7 +448,16 @@ export interface Commands {
   install_service: [undefined, DaemonStatus]
   list_threads: [undefined, Thread[]]
   get_events: [{ threadId: string; after: number }, ThreadEvent[]]
-  send_message: [{ threadId: string | null; text: string; model: string | null }, Sent]
+  send_message: [
+    {
+      threadId: string | null
+      text: string
+      model: string | null
+      toolHint?: string | null
+      contextRefs?: ContextRef[]
+    },
+    Sent,
+  ]
   create_thread: [{ text: string }, Thread]
   stop: [{ threadId: string }, boolean]
   resolve_approval: [{ threadId: string; callId: string; decision: WireDecision }, WireDecision]
@@ -438,9 +495,16 @@ export interface Commands {
   inbox_reject: [{ id: string; part?: number }, { id: string }]
   task_complete: [{ id: string }, { item: TaskItem; project_stalled: boolean }]
   tasks_list: [{ status: string }, TaskItem[]]
-  tasks_now: [{ limit: number | null }, NowAnswer]
+  tasks_now: [{ limit: number | null; contexts?: string[] }, NowAnswer]
   calendar_today: [undefined, TodayCalendar]
   brief_today: [undefined, Brief | null]
+  composer_commands: [undefined, ComposerCommands]
+  composer_context: [{ q: string; model: string | null; threadId: string | null }, { groups: ContextGroup[] }]
+  set_thread_project: [{ threadId: string; projectId: string | null }, Thread]
+  set_thread_model: [{ threadId: string; model: string | null }, Thread]
+  projects_list: [undefined, Project[]]
+  inbox_capture: [{ text: string }, InboxItem]
+  memory_propose: [{ threadId: string; text: string }, MemoryCandidate]
 }
 
 export type WireDecision = 'allow' | 'deny' | 'allow_thread'

@@ -24,9 +24,9 @@
 
 ## 5. Desktop UI (branch ui/design-system-react)
 
-- [ ] 5.1 Project chip/picker in the composer, project in the thread list
-- [ ] 5.2 `/` menu (cmdk, keyboard), `@` picker with groups and chips; messages carry `tool_hint`/`context_refs`
-- [ ] 5.3 vitest, Playwright both themes + axe, compare pair for chat
+- [x] 5.1 Project chip/picker in the composer, project in the thread list
+- [x] 5.2 `/` menu (cmdk, keyboard), `@` picker with groups and chips; messages carry `tool_hint`/`context_refs`
+- [x] 5.3 vitest (`composer.test.ts`, chat-page «composer context»), Playwright `e2e/composer.spec.ts` both themes + axe, compare pair `chat-composer`; app commands test `composer_commands_reach_the_daemon`
 
 ## 6. Live check
 

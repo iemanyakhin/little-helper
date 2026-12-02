@@ -24,7 +24,7 @@ export interface FakeOptions {
     private?: boolean
   }[]
   /** Threads with their journals, oldest first. */
-  threads?: { id: string; title: string; events: { type: string; [k: string]: unknown }[] }[]
+  threads?: { id: string; title: string; project_id?: string; events: { type: string; [k: string]: unknown }[] }[]
   /** `ui.mode` in the daemon settings (absent: the key is not reported). */
   uiMode?: 'simple' | 'extended'
   /** `usage` result (default: an empty report). */
@@ -51,6 +51,8 @@ export interface FakeOptions {
     issues?: { account_id: string; code: string; message: string }[]
     events?: { title: string; start: string; end: string; all_day?: boolean; location?: string; status?: string }[]
   }
+  /** Active task projects (composer project picker, `@` picker). */
+  projects?: { id: string; outcome: string }[]
   /** `brief_today` (absent: no brief yet). */
   brief?: { text: string; created_at: string; trigger?: string; source?: string; model?: string }
 }
@@ -61,7 +63,19 @@ export interface FakeHandle {
   facts: Map<string, Record<string, unknown>>
   candidates: Map<string, Record<string, unknown>>
   settings: { default_model: string | null; values: Record<string, unknown> }
-  threads: Map<string, { id: string; title: string; created_at: string; updated_at: string; status: string }>
+  threads: Map<
+    string,
+    {
+      id: string
+      title: string
+      created_at: string
+      updated_at: string
+      status: string
+      project_id?: string | null
+      project?: string | null
+      model?: string | null
+    }
+  >
   events: Map<string, Record<string, unknown>[]>
   running: boolean
   inbox: Map<string, Record<string, unknown>>
@@ -187,6 +201,10 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     threads.delete(th.id)
     events.delete(th.id)
     th.id = t.id
+    if (t.project_id) {
+      const p = (opts.projects ?? []).find((x) => x.id === t.project_id)
+      Object.assign(th, { project_id: t.project_id, project: p?.outcome ?? null })
+    }
     threads.set(t.id, th)
     events.set(t.id, [])
     for (const e of t.events) push(t.id, e)
@@ -433,8 +451,20 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         const th = a.threadId ? threads.get(a.threadId as string) : createThread(text.slice(0, 60))
         if (!th) throw err('not_found', 'no such thread')
         if (!a.model && !settings.default_model) throw err('no_model', 'no default model')
-        const e = push(th.id, { type: 'user_message', text })
-        void runTurn(th.id, text, (a.model as string) || null)
+        const refs = (a.contextRefs as { kind: string; id: string }[] | undefined) ?? []
+        for (const r of refs) {
+          const f = r.kind === 'fact' ? facts.get(r.id) : undefined
+          if (r.kind === 'fact' && !f) throw err('invalid_request', `context \`${r.kind}:${r.id}\` not found`)
+          const model = (a.model as string) || (th as { model?: string | null }).model || settings.default_model || ''
+          if (f?.private && !/^(local|ollama)\//.test(model)) throw err('forbidden', `fact \`${r.id}\` is private`)
+        }
+        const e = push(th.id, {
+          type: 'user_message',
+          text,
+          ...(a.toolHint ? { tool_hint: a.toolHint } : {}),
+          ...(refs.length ? { context_refs: refs } : {}),
+        })
+        void runTurn(th.id, text, (a.model as string) || (th as { model?: string | null }).model || null)
         return { thread: { ...th }, seq: e.seq }
       }
       case 'stop': {
@@ -676,8 +706,10 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         const rank = (x: Record<string, unknown>) => (!day(x) ? 3 : day(x) < today ? 0 : day(x) === today ? 1 : 2)
         const why = (x: Record<string, unknown>) =>
           !day(x) ? [] : day(x) < today ? [`overdue since ${day(x)}`] : day(x) === today ? ['due today'] : [`due ${day(x)}`]
+        const want = (a.contexts as string[] | undefined) ?? []
         const open = [...tasks.values()]
           .filter((x) => x.status === 'next')
+          .filter((x) => !want.length || ((x.contexts as string[]) ?? []).some((c) => want.includes(c)))
           .sort((a, b) => rank(a) - rank(b) || day(a).localeCompare(day(b)) || String(a.created_at).localeCompare(String(b.created_at)))
         const limit = (a.limit as number | null) ?? 5
         return {
@@ -692,6 +724,110 @@ export function installFakeTauri(opts: FakeOptions = {}) {
             updated_at: '2026-11-01T09:00:00Z',
           })),
         }
+      }
+      case 'composer_commands': {
+        const prod = Boolean((settings.values.modules as { productivity: { enabled: boolean } }).productivity.enabled)
+        const all = [
+          { name: 'capture', args: '<текст>', description: 'Записать во Входящие' },
+          { name: 'brief', description: 'Сводка на сегодня', module: 'productivity' },
+          { name: 'now', args: '[@контекст]', description: 'Что делать сейчас', module: 'productivity' },
+          { name: 'remember', args: '<факт>', description: 'Предложить факт для памяти (на проверку)' },
+          { name: 'model', args: '<provider/model>', description: 'Сменить модель этого разговора' },
+          { name: 'project', args: '<название | ->', description: 'Привязать разговор к проекту (- отвязать)', module: 'productivity' },
+        ]
+        const tools = [
+          { name: 'fs_read', description: 'Read a text file under the allowed folders.', risk: 'read' },
+          { name: 'memory_search', description: 'Search remembered facts.', risk: 'read' },
+          { name: 'note_write', description: 'Write a note (asks first).', risk: 'write' },
+          { name: 'task_add', description: 'Add one task directly to a list.', risk: 'write', module: 'productivity' },
+          { name: 'tasks_now', description: 'Answer what should I do now.', risk: 'read', module: 'productivity' },
+        ]
+        return { commands: all.filter((c) => prod || !c.module), tools: tools.filter((x) => prod || !x.module) }
+      }
+      case 'composer_context': {
+        const prod = Boolean((settings.values.modules as { productivity: { enabled: boolean } }).productivity.enabled)
+        const q = String(a.q ?? '').toLowerCase()
+        const hit = (s: unknown) => !q || String(s).toLowerCase().includes(q)
+        const model = (a.model as string) || settings.default_model || ''
+        const local = /^(local|ollama)\//.test(model)
+        const groups: { id: string; title: string; items: Record<string, unknown>[] }[] = []
+        if (prod) {
+          groups.push({
+            id: 'tasks',
+            title: 'Задачи',
+            items: [...tasks.values()]
+              .filter((x) => x.status === 'next' && hit(x.title))
+              .slice(0, 8)
+              .map((x) => ({ kind: 'task', id: x.id, title: x.title, subtitle: ((x.contexts as string[]) ?? []).join(', ') || undefined })),
+          })
+          groups.push({
+            id: 'projects',
+            title: 'Проекты',
+            items: (opts.projects ?? []).filter((p) => hit(p.outcome)).map((p) => ({ kind: 'project', id: p.id, title: p.outcome })),
+          })
+          const ctxs = [...new Set([...tasks.values()].flatMap((x) => (x.contexts as string[]) ?? []))]
+          const cq = q.replace(/^@/, '')
+          groups.push({
+            id: 'contexts',
+            title: 'Контексты',
+            items: ctxs
+              .filter((c) => !cq || c.toLowerCase().replace(/^@/, '').includes(cq))
+              .map((c) => ({ kind: 'gtd_context', id: c, title: c, subtitle: 'фильтр для /now' })),
+          })
+        }
+        groups.push({
+          id: 'facts',
+          title: 'Память',
+          items: [...facts.values()]
+            .filter((f) => !f.valid_to && hit(f.text))
+            .slice(0, 8)
+            .map((f) => ({
+              kind: 'fact',
+              id: f.id,
+              title: f.text,
+              subtitle: f.kind,
+              ...(f.private ? { private: true } : {}),
+              ...(f.private && !local ? { disabled: true, reason: 'Личный факт: отправляется только локальной модели' } : {}),
+            })),
+        })
+        groups.push({
+          id: 'threads',
+          title: 'Разговоры',
+          items: [...threads.values()]
+            .filter((t) => t.id !== a.threadId && hit(t.title))
+            .slice(0, 8)
+            .map((t) => ({ kind: 'thread', id: t.id, title: t.title })),
+        })
+        return { groups: groups.filter((g) => g.items.length) }
+      }
+      case 'set_thread_project': {
+        const th = threads.get(a.threadId as string)
+        if (!th) throw err('not_found', 'no such thread')
+        const p = a.projectId ? (opts.projects ?? []).find((x) => x.id === a.projectId) : null
+        if (a.projectId && !p) throw err('invalid_request', `project ${a.projectId} not found`)
+        th.project_id = p?.id ?? null
+        th.project = p?.outcome ?? null
+        return { ...th }
+      }
+      case 'set_thread_model': {
+        const th = threads.get(a.threadId as string)
+        if (!th) throw err('not_found', 'no such thread')
+        th.model = (a.model as string) || null
+        return { ...th }
+      }
+      case 'projects_list':
+        return (opts.projects ?? []).map((p) => ({ ...p, status: 'active', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' }))
+      case 'inbox_capture': {
+        const text = String(a.text ?? '').trim()
+        if (!text) throw err('invalid_request', 'empty text')
+        const it = { id: id('in'), text, status: 'inbox', source: { channel: 'app' }, created_at: now(), updated_at: now(), attachments: [] }
+        inbox.set(it.id, it)
+        return it
+      }
+      case 'memory_propose': {
+        const c = { id: id('c'), text: String(a.text), kind: 'fact', entities: [], private: false, source: { type: 'thread', thread_id: a.threadId, seq: 0 }, created_at: now() }
+        candidates.set(c.id, c)
+        return c
       }
       case 'calendar_today': {
         const c = opts.calendar

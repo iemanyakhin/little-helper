@@ -51,6 +51,13 @@
     "allow-tasks-now",
     "allow-task-complete",
     "allow-calendar-today",
-    "allow-brief-today"
+    "allow-brief-today",
+    "allow-composer-commands",
+    "allow-composer-context",
+    "allow-set-thread-project",
+    "allow-set-thread-model",
+    "allow-projects-list",
+    "allow-inbox-capture",
+    "allow-memory-propose"
   ]
 }

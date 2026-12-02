@@ -50,7 +50,7 @@ test('chat: stream, approval, used facts, stop', async ({ page }) => {
   const problems = recordProblems(page)
   await withFake(page, { ...FACTS, delay: 15 })
   await page.goto('/')
-  const input = page.getByRole('textbox', { name: 'Сообщение' })
+  const input = page.getByRole('combobox', { name: 'Сообщение' })
   await input.fill('Что любит Шарик? Запиши файл')
   await input.press('Enter')
   const card = page.getByTestId('approval')

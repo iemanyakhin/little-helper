@@ -2,7 +2,7 @@
 // quickask.test.ts). `follow(threadId)` starts streaming the thread into the window and
 // resolves once the daemon has subscribed it.
 
-import type { Invoke, Sent } from '@/lib/api'
+import type { ContextRef, Invoke, Sent } from '@/lib/api'
 
 /**
  * Start a new thread with `text` so its first answer streams from the first delta: create the
@@ -13,9 +13,21 @@ export async function startThread(
   model: string | null,
   invoke: Invoke,
   follow: (threadId: string) => Promise<void>,
+  extras: { toolHint?: string | null; contextRefs?: ContextRef[]; projectId?: string | null } = {},
 ): Promise<Sent> {
   const thread = await invoke('create_thread', { text })
+  // the composer's project applies before the first message (its prompt carries the project)
+  if (extras.projectId) await invoke('set_thread_project', { threadId: thread.id, projectId: extras.projectId })
   await follow(thread.id)
+  if (extras.toolHint || extras.contextRefs?.length) {
+    return invoke('send_message', {
+      threadId: thread.id,
+      text,
+      model,
+      toolHint: extras.toolHint ?? null,
+      contextRefs: extras.contextRefs ?? [],
+    })
+  }
   return invoke('send_message', { threadId: thread.id, text, model })
 }
 

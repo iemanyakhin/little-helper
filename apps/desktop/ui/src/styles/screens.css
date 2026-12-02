@@ -166,6 +166,21 @@
   .composer textarea:focus-visible { outline: none; }
   .composer-bar { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; }
   .composer-bar .push { margin-left: auto; }
+  /* composer-context: `/` menu, `@` picker, chips, project chip */
+  .composer-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); max-height: 320px; overflow: auto; padding: 4px; border: 1px solid var(--lh-border-control); border-radius: var(--lh-radius-md); background: var(--lh-bg-raised); box-shadow: var(--lh-shadow-2); z-index: 20; }
+  .composer-menu-group { padding: 6px 8px 2px; font-size: var(--lh-text-small-size); color: var(--lh-text-secondary); }
+  .composer-menu-empty { margin: 0; padding: 8px; font-size: var(--lh-text-small-size); color: var(--lh-text-secondary); }
+  .composer-option { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: default; }
+  .composer-option.is-active { background: var(--lh-bg-selected); }
+  .composer-option.is-disabled { opacity: 0.6; }
+  .composer-option-label { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer-option-hint { margin-left: auto; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--lh-text-small-size); color: var(--lh-text-secondary); }
+  .composer-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 8px 12px 0; list-style: none; }
+  .composer-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 280px; height: 26px; padding: 0 0 0 10px; border: 1px solid var(--lh-border-subtle); border-radius: 13px; background: var(--lh-bg-inset); font-size: var(--lh-text-small-size); }
+  .composer-chip button { display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 12px; background: transparent; color: inherit; cursor: pointer; }
+  .composer-chip button:hover { background: var(--lh-bg-active); }
+  .composer-chip button:focus-visible { outline: 2px solid var(--lh-focus-ring); outline-offset: 1px; }
+  .composer-project { max-width: 200px; }
   .select-lite { height: 24px; border: 0; background: transparent; color: var(--lh-text-secondary); border-radius: var(--lh-radius-sm); padding: 0 4px; font-size: var(--lh-text-small-size); max-width: 280px; }
   .select-lite:hover { background: var(--lh-bg-hover); }
   .thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--lh-text-secondary); font-size: var(--lh-text-body-size); }

@@ -46,4 +46,11 @@ pub const COMMANDS: &[&str] = &[
     "task_complete",
     "calendar_today",
     "brief_today",
+    "composer_commands",
+    "composer_context",
+    "set_thread_project",
+    "set_thread_model",
+    "projects_list",
+    "inbox_capture",
+    "memory_propose",
 ];

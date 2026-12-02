@@ -26,6 +26,23 @@ const PAIRS: [string, string, string, Mode, ((p: Page) => Promise<void>)?, FakeO
   ['actions', 'next', '#/actions', 'simple'],
   ['chat', 'chat', '#/chat/th-q4', 'simple'],
   ['chat-ext', 'chat', '#/chat/th-q4', 'extended'],
+  // composer-context: the prototype has no `@` picker or project chip yet; the app with the
+  // picker open over the thread linked to a project
+  [
+    'chat-composer',
+    'chat',
+    '#/chat/th-q4',
+    'simple',
+    async (p) => {
+      await p.getByRole('combobox', { name: 'Сообщение' }).pressSequentially('Подготовь к встрече @отч')
+      await p.getByRole('listbox', { name: 'Подсказки' }).waitFor()
+      await p.waitForTimeout(200)
+    },
+    {
+      projects: [{ id: 'p-q4', outcome: 'Сдать отчёт Q4' }],
+      threads: DATA.threads?.map((t) => (t.id === 'th-q4' ? { ...t, project_id: 'p-q4' } : t)),
+    },
+  ],
   ['memory', 'memory', '#/memory', 'simple'],
   ['settings', 'settings', '#/settings', 'simple'],
   ['activity', 'activity', '#/activity', 'extended'],

@@ -12,7 +12,7 @@ afterEach(() => {
   vi.mocked(openUrl).mockClear()
 })
 
-const ready = () => screen.findByRole('textbox', { name: 'Сообщение' })
+const ready = () => screen.findByRole('combobox', { name: 'Сообщение' })
 const nav = () => screen.getByRole('navigation', { name: 'Little Helper' })
 
 async function palette(query: string) {

@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { called, renderApp } from '@/test-utils'
 
-const composer = () => screen.findByRole('textbox', { name: 'Сообщение' })
+const composer = () => screen.findByRole('combobox', { name: 'Сообщение' })
 
 async function ask(text: string) {
   const user = userEvent.setup()
@@ -269,5 +269,135 @@ describe('first-run default model', () => {
     act(() => fake.emit('open-thread', 'th-q'))
     expect(await within(screen.getByRole('log')).findByText('Сколько будет 2+2?')).toBeInTheDocument()
     expect(window.location.hash).toBe('#/chat/th-q')
+  })
+})
+
+describe('composer context (composer-context)', () => {
+  const menu = () => screen.findByRole('listbox', { name: 'Подсказки' })
+
+  it('slash menu keyboard nav runs a command without the model', async () => {
+    const { fake } = renderApp({ productivity: true })
+    const user = userEvent.setup()
+    const box = await composer()
+    await user.type(box, '/')
+    const list = await menu()
+    const options = within(list).getAllByRole('option')
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    expect(box).toHaveAttribute('aria-activedescendant', options[0].id)
+    await user.keyboard('{ArrowDown}')
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{ArrowUp}{Enter}')
+    expect(box).toHaveValue('/capture ')
+    await user.type(box, 'купить молоко{Enter}')
+    expect(await screen.findByTestId('local-note')).toHaveTextContent('Записано во Входящие: «купить молоко»')
+    expect(called(fake, 'inbox_capture')[0]).toEqual({ text: 'купить молоко' })
+    expect(called(fake, 'send_message')).toHaveLength(0)
+  })
+
+  it('module-gated commands hidden, unknown command is text', async () => {
+    const { fake } = renderApp()
+    const user = userEvent.setup()
+    const box = await composer()
+    await user.type(box, '/')
+    const names = within(await menu())
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+    expect(names.some((n) => n?.startsWith('/brief'))).toBe(false)
+    expect(names.some((n) => n?.startsWith('/remember'))).toBe(true)
+    await user.type(box, 'foo bar{Escape}{Enter}')
+    await waitFor(() => expect(called(fake, 'send_message')).toHaveLength(1))
+    expect(called(fake, 'send_message')[0]).toMatchObject({ text: '/foo bar' })
+  })
+
+  it('choosing a tool sends a tool hint', async () => {
+    const { fake } = renderApp()
+    const user = userEvent.setup()
+    const box = await composer()
+    await user.type(box, '/note')
+    expect(within(await menu()).getByRole('option', { name: /note_write/ })).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('list', { name: 'Приложено к сообщению' })).toHaveTextContent('Инструмент: note_write')
+    await user.type(box, 'запиши молоко{Enter}')
+    await waitFor(() => expect(called(fake, 'send_message')).toHaveLength(1))
+    expect(called(fake, 'send_message')[0]).toMatchObject({ text: 'запиши молоко', toolHint: 'note_write' })
+  })
+
+  it('@ picker groups, private fact locked, chips sent as refs', async () => {
+    const { fake } = renderApp({
+      productivity: true,
+      tasks: [{ id: 'a1', title: 'Позвонить в телефонную компанию', contexts: ['@телефон'] }],
+      facts: [
+        { id: 'f1', text: 'Телефон мамы в записной книжке' },
+        { id: 'f2', text: 'Телефон врача', private: true },
+      ],
+    })
+    const user = userEvent.setup()
+    const box = await composer()
+    await user.type(box, 'что с @теле')
+    const list = await menu()
+    expect(within(list).getAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && within(g).getAllByRole('presentation')[0].textContent)).toEqual([
+      'Задачи',
+      'Контексты',
+      'Память',
+    ])
+    const locked = within(list).getByRole('option', { name: /Телефон врача/ })
+    expect(locked).toHaveAttribute('aria-disabled', 'true')
+    expect(locked).toHaveAttribute('title', 'Личный факт: отправляется только локальной модели')
+    // Enter picks the first (the task); the private fact is skipped by the arrows
+    await user.keyboard('{Enter}')
+    expect(box).toHaveValue('что с ')
+    await user.type(box, '@теле')
+    await menu()
+    await user.keyboard('{ArrowUp}')
+    expect(within(await menu()).getByRole('option', { name: /Телефон мамы/ })).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+    const chips = screen.getByRole('list', { name: 'Приложено к сообщению' })
+    expect(within(chips).getAllByRole('listitem')).toHaveLength(2)
+    await user.type(box, '?{Enter}')
+    await waitFor(() => expect(called(fake, 'send_message')).toHaveLength(1))
+    expect(called(fake, 'send_message')[0]).toMatchObject({
+      contextRefs: [
+        { kind: 'task', id: 'a1' },
+        { kind: 'fact', id: 'f1' },
+      ],
+    })
+    expect(screen.queryByRole('list', { name: 'Приложено к сообщению' })).toBeNull()
+  })
+
+  it('GTD context chip filters /now', async () => {
+    const { fake } = renderApp({
+      productivity: true,
+      tasks: [
+        { id: 'a1', title: 'Позвонить маме', contexts: ['@телефон'] },
+        { id: 'a2', title: 'Купить хлеб', contexts: ['@город'] },
+      ],
+    })
+    const user = userEvent.setup()
+    const box = await composer()
+    await user.type(box, '/now @теле')
+    // `/now …` already has a space: no slash menu, but the `@` picker opens
+    const opt = within(await menu()).getByRole('option', { name: /@телефон/ })
+    await user.click(opt)
+    expect(screen.getByRole('list', { name: 'Приложено к сообщению' })).toHaveTextContent('Фильтр: @телефон')
+    await user.keyboard('{Enter}')
+    const note = await screen.findByTestId('local-note')
+    expect(note).toHaveTextContent('Позвонить маме')
+    expect(note).not.toHaveTextContent('Купить хлеб')
+    expect(called(fake, 'tasks_now')[0]).toMatchObject({ contexts: ['@телефон'] })
+  })
+
+  it('project picker links a new thread before its first message', async () => {
+    const { fake } = renderApp({ productivity: true, projects: [{ id: 'p1', outcome: 'Запустить сайт' }] })
+    const user = userEvent.setup()
+    await composer()
+    await user.click(await screen.findByRole('button', { name: /Без проекта\. Выбрать проект/ }))
+    await user.click(await screen.findByRole('button', { name: 'Запустить сайт' }))
+    expect(screen.getByRole('button', { name: /Проект: Запустить сайт/ })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Выбрать проект' })).toBeNull())
+    await ask('что дальше?')
+    await waitFor(() => expect(called(fake, 'send_message')).toHaveLength(1))
+    const order = fake.calls.map(([c]) => c).filter((c) => c === 'set_thread_project' || c === 'send_message')
+    expect(order).toEqual(['set_thread_project', 'send_message'])
+    expect(within(await threadList()).getAllByRole('link')[0]).toHaveTextContent('Проект: Запустить сайт')
   })
 })

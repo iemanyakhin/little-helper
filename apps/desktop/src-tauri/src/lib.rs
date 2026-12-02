@@ -72,8 +72,17 @@ async fn send_message(
     thread_id: Option<String>,
     text: String,
     model: Option<String>,
+    tool_hint: Option<String>,
+    context_refs: Option<Vec<lh_proto::ContextRef>>,
 ) -> Result<Sent> {
-    core.send_message(thread_id, &text, model).await
+    core.send_message_with(
+        thread_id,
+        &text,
+        model,
+        tool_hint,
+        context_refs.unwrap_or_default(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -274,8 +283,64 @@ async fn tasks_list(core: State<'_, Core>, status: String) -> Result<Vec<TaskIte
 }
 
 #[tauri::command]
-async fn tasks_now(core: State<'_, Core>, limit: Option<usize>) -> Result<NowAnswer> {
-    core.tasks_now(limit).await
+async fn tasks_now(
+    core: State<'_, Core>,
+    limit: Option<usize>,
+    contexts: Option<Vec<String>>,
+) -> Result<NowAnswer> {
+    core.tasks_now(limit, contexts).await
+}
+
+#[tauri::command]
+async fn composer_commands(core: State<'_, Core>) -> Result<lh_proto::ComposerCommands> {
+    core.composer_commands().await
+}
+
+#[tauri::command]
+async fn composer_context(
+    core: State<'_, Core>,
+    q: String,
+    model: Option<String>,
+    thread_id: Option<String>,
+) -> Result<lh_proto::ContextSearch> {
+    core.composer_context(&q, model, thread_id).await
+}
+
+#[tauri::command]
+async fn set_thread_project(
+    core: State<'_, Core>,
+    thread_id: String,
+    project_id: Option<String>,
+) -> Result<Thread> {
+    core.set_thread_project(&thread_id, project_id).await
+}
+
+#[tauri::command]
+async fn set_thread_model(
+    core: State<'_, Core>,
+    thread_id: String,
+    model: Option<String>,
+) -> Result<Thread> {
+    core.set_thread_model(&thread_id, model).await
+}
+
+#[tauri::command]
+async fn projects_list(core: State<'_, Core>) -> Result<Vec<lh_proto::Project>> {
+    core.projects_list().await
+}
+
+#[tauri::command]
+async fn inbox_capture(core: State<'_, Core>, text: String) -> Result<InboxItem> {
+    core.inbox_capture(&text).await
+}
+
+#[tauri::command]
+async fn memory_propose(
+    core: State<'_, Core>,
+    thread_id: String,
+    text: String,
+) -> Result<MemoryCandidate> {
+    core.memory_propose(&thread_id, &text).await
 }
 
 #[tauri::command]
@@ -506,6 +571,13 @@ pub fn run() {
             task_complete,
             calendar_today,
             brief_today,
+            composer_commands,
+            composer_context,
+            set_thread_project,
+            set_thread_model,
+            projects_list,
+            inbox_capture,
+            memory_propose,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")

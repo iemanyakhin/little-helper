@@ -34,7 +34,7 @@ describe('modes', () => {
     const s = stores(storage)
     installFakeTauri()
     render(<App {...s} />)
-    await screen.findByRole('textbox', { name: 'Сообщение' })
+    await screen.findByRole('combobox', { name: 'Сообщение' })
     expect(screen.queryByTestId('status-bar')).toBeNull()
     await user.keyboard('{Meta>}k{/Meta}')
     const dialog = await screen.findByRole('dialog')

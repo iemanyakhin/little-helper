@@ -78,6 +78,13 @@ const P = {
   back: <path d="M10 3 5 8l5 5" />,
   pin: <path d="M9.5 2 14 6.5l-2.5.8-2.5 2.5.3 3L8 14 2 8l1.2-1.3 3 .3 2.5-2.5z" />,
   chevronDown: <path d="M4 6l4 4 4-4" />,
+  lock: (
+    <>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </>
+  ),
+  folder: <path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />,
 } as const
 
 export type IconName = keyof typeof P

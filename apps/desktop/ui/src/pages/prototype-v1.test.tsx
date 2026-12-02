@@ -181,7 +181,7 @@ describe('chat: meta line and activity of prototypes v1', () => {
   it('Esc in the composer stops a running answer', async () => {
     const { fake } = renderApp({ delay: 20 })
     const user = userEvent.setup()
-    const box = await screen.findByRole('textbox', { name: 'Сообщение' })
+    const box = await screen.findByRole('combobox', { name: 'Сообщение' })
     await user.type(box, 'Ответь медленно{Enter}')
     await screen.findByRole('button', { name: /Стоп/ })
     await user.type(box, '{Escape}')
