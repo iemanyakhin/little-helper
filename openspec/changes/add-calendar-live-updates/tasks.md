@@ -22,5 +22,5 @@
 ## 5. Checks
 
 - [x] 5.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`, UI lint/test/build/e2e
-- [ ] 5.2 `scripts/build-dev.sh`, preview app copied
-- [ ] 5.3 Live check by the user: edit an event in Calendar.app → Today updates within seconds; `lh calendar events`
+- [x] 5.2 `scripts/build-dev.sh`, preview app copied (2026-12-02 21:16 MSK)
+- [ ] 5.3 Live check by the user (needs `lh service update`, one Keychain approval): open the preview app on Today, move an event in Calendar.app → Today updates within ~5 s without a click; `lh calendar events` shows it; «Обновить» works; `lh settings`/PATCH `calendar.refresh_minutes` for CalDAV. If Today does not update within seconds, EventKit posts the notification only on the main queue (design Risks) — the 15-min fallback still applies
