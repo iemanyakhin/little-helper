@@ -1,3 +1,4 @@
+import { ChevronLeft } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { navigate } from '@/app/route'
 import { Extended } from '@/app/mode'
@@ -264,7 +265,8 @@ export function GoalPage({ id }: { id: string }) {
 
   const back = (
     <Button variant="ghost" size="sm" className="-ml-2" onClick={() => navigate({ page: 'goals' })}>
-      ← {g.back}
+      <ChevronLeft aria-hidden className="size-3.5" strokeWidth={1.5} />
+      {g.back}
     </Button>
   )
   if (!d)
