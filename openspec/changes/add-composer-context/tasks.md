@@ -1,0 +1,33 @@
+# Tasks
+
+## 1. Wire types and storage
+
+- [x] 1.1 `lh-proto` composer types (`ContextRef`, `ThreadPatch`, `COMMANDS`, `SlashCommand`, picker types); `Thread.project_id|project|model`; `PostMessage.tool_hint|context_refs`; `user_message` fields
+- [x] 1.2 Migration `0010_thread_project.sql` (threads.project_id, threads.model)
+
+## 2. Daemon
+
+- [x] 2.1 `PATCH /v1/threads/{id}` (project, model); thread model in message model resolution
+- [x] 2.2 Project block in the system prompt; `ToolCtx.project_id`; `task_add` default project and approval text (`Tool::prepare_in`)
+- [x] 2.3 `GET /v1/composer/commands`, `GET /v1/composer/context`
+- [x] 2.4 Context resolution (bounded, labelled, privacy), tool hint check, history text
+- [x] 2.5 Thread-source memory proposals
+
+## 3. CLI
+
+- [x] 3.1 `lh chat --project`, `--ref`, slash commands
+
+## 4. Tests
+
+- [x] 4.1 HTTP (`crates/lhd/tests/composer.rs`): one test per scenario
+- [x] 4.2 CLI (`crates/lh-cli/tests/chat.rs`): `cli_refs_and_project`, `cli_slash_capture`
+
+## 5. Desktop UI (branch ui/design-system-react)
+
+- [ ] 5.1 Project chip/picker in the composer, project in the thread list
+- [ ] 5.2 `/` menu (cmdk, keyboard), `@` picker with groups and chips; messages carry `tool_hint`/`context_refs`
+- [ ] 5.3 vitest, Playwright both themes + axe, compare pair for chat
+
+## 6. Live check
+
+- [ ] 6.1 `lh chat --ref fact:<non-private id>` on chatgpt/gpt-6-luna (one call)

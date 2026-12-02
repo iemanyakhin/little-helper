@@ -11,6 +11,7 @@ pub mod calendar;
 pub mod calendar_api;
 pub mod clarify;
 pub mod clarify_api;
+pub mod composer;
 pub mod inbox;
 pub mod inbox_api;
 pub mod insights;
@@ -66,6 +67,8 @@ pub struct Options {
     pub telegram: telegram::Config,
     /// Replaces the Telegram sender of briefs (tests).
     pub brief_telegram: Option<Arc<dyn brief::BriefChannel>>,
+    /// File roots for `@file` context (the file tools' environment; none in most tests).
+    pub fs_env: Option<Arc<tools::ToolEnv>>,
     /// Run scheduled jobs in the background (`lhd` sets it; tests tick by hand).
     pub run_scheduler: bool,
     /// Long-poll the Telegram Bot API in the background (`lhd` sets it).
@@ -85,6 +88,7 @@ impl Options {
             calendar: calendar::Backends::offline(),
             telegram: telegram::Config::offline(),
             brief_telegram: None,
+            fs_env: None,
             run_scheduler: false,
             run_telegram: false,
         }
@@ -111,6 +115,12 @@ impl Options {
     /// Use this cache directory.
     pub fn with_cache(mut self, dir: PathBuf) -> Options {
         self.cache_dir = dir;
+        self
+    }
+
+    /// Offer files under these roots as `@` context.
+    pub fn with_fs_env(mut self, env: Arc<tools::ToolEnv>) -> Options {
+        self.fs_env = Some(env);
         self
     }
 
@@ -309,6 +319,11 @@ impl Daemon {
             }
         };
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
+        threads.set_sources(composer::Sources {
+            tasks: tasks.clone(),
+            calendar: calendar.clone(),
+            fs: o.fs_env.clone(),
+        });
         let backup = backup::Backup::new(threads.clone(), o.data_dir.clone(), o.config_dir.clone());
         if tokio::runtime::Handle::try_current().is_ok() {
             backup.spawn();

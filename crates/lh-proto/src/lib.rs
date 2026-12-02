@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod brief;
 pub mod calendar;
+pub mod composer;
 pub mod inbox;
 pub mod insights;
 pub mod lists;
@@ -11,6 +12,7 @@ pub mod sse;
 pub mod tasks;
 pub mod telegram;
 
+pub use composer::*;
 pub use inbox::*;
 pub use insights::*;
 pub use lists::*;
@@ -163,6 +165,15 @@ pub struct Thread {
     pub status: ThreadStatus,
     pub created_at: String,
     pub updated_at: String,
+    /// Task project (outcome) the thread is linked to (spec: composer-context).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Outcome of that project, for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Model used when a message names none (set by `/model`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// `POST /v1/threads` body.
@@ -185,6 +196,12 @@ pub struct PostMessage {
     /// Model address `<provider>/<model>`; the `default_model` setting when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The user asked to use this tool for the message (approval rules unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_hint: Option<String>,
+    /// Context the daemon resolves and attaches (at most [`MAX_CONTEXT_REFS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_refs: Vec<ContextRef>,
 }
 
 /// `POST /v1/threads/{id}/messages` response (sent before the answer).
@@ -215,6 +232,18 @@ pub struct TokenUsage {
 pub enum EventKind {
     UserMessage {
         text: String,
+        /// Tool the user asked to use (spec: composer-context).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_hint: Option<String>,
+        /// References the user attached.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        context_refs: Vec<ContextRef>,
+        /// The references resolved by the daemon when the message was posted (bounded).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<String>,
+        /// `context` holds a private memory fact (sent only to local models).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        context_private: bool,
     },
     TurnStarted {
         turn_id: String,
@@ -312,6 +341,17 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// A plain `user_message` (no tool hint, no context).
+    pub fn user(text: impl Into<String>) -> EventKind {
+        EventKind::UserMessage {
+            text: text.into(),
+            tool_hint: None,
+            context_refs: Vec::new(),
+            context: None,
+            context_private: false,
+        }
+    }
+
     /// The `type` tag.
     pub fn type_name(&self) -> &'static str {
         match self {

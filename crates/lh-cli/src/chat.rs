@@ -6,8 +6,9 @@ use std::process::ExitCode;
 
 use futures::StreamExt;
 use lh_proto::{
-    ApprovalResolved, Decision, EventKind, EventList, MessagePosted, PostMessage, ResolveApproval,
-    Risk, Stopped, Thread, ThreadEvent, ThreadList,
+    ApprovalResolved, ContextRef, Decision, EventKind, EventList, FactSource, MemoryCandidate,
+    MessagePosted, PostMessage, ProposeCandidate, ResolveApproval, Risk, SlashCommand, Stopped,
+    Thread, ThreadEvent, ThreadList, ThreadPatch,
 };
 
 /// Exit status when the daemon cannot be reached.
@@ -34,25 +35,39 @@ pub(crate) fn report(f: Failure, base: &str) -> ExitCode {
     }
 }
 
-pub async fn chat(
-    base: &str,
-    thread: Option<String>,
-    model: Option<String>,
-    text: &str,
-) -> ExitCode {
+/// `lh chat` arguments (spec: cli-chat, composer-context).
+pub struct ChatArgs {
+    pub thread: Option<String>,
+    pub model: Option<String>,
+    /// Task project outcome or id to link first; `none`/`-` unlinks.
+    pub project: Option<String>,
+    /// `kind:id` context references.
+    pub refs: Vec<String>,
+    pub text: String,
+}
+
+pub async fn chat(base: &str, a: ChatArgs) -> ExitCode {
+    let mut refs = Vec::new();
+    for r in &a.refs {
+        match ContextRef::parse(r) {
+            Ok(r) => refs.push(r),
+            Err(e) => {
+                eprintln!("error: --ref {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if let Some(cmd) = SlashCommand::parse(&a.text) {
+        return command(base, a, cmd).await;
+    }
     let d = Daemon::from_env(base);
-    match chat_inner(&d, thread, model, text).await {
+    match chat_inner(&d, a, refs).await {
         Ok(code) => code,
         Err(f) => report(f, d.base()),
     }
 }
 
-async fn chat_inner(
-    d: &Daemon,
-    thread: Option<String>,
-    model: Option<String>,
-    text: &str,
-) -> Result<ExitCode, Failure> {
+async fn thread_or_new(d: &Daemon, thread: Option<String>) -> Result<String, Failure> {
     let id = match thread {
         Some(id) => id,
         None => {
@@ -62,12 +77,163 @@ async fn chat_inner(
         }
     };
     eprintln!("thread: {id}");
+    Ok(id)
+}
+
+/// A project id for `--project`/`/project`: `None` for `none`/`-`; an id; else an active or
+/// someday project whose outcome equals (or, when unique, contains) the text.
+async fn find_project(d: &Daemon, s: &str) -> Result<Option<String>, Failure> {
+    let s = s.trim();
+    if s.is_empty() || s == "-" || s.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    let mut all = d.projects("active").await?.projects;
+    all.extend(d.projects("someday").await?.projects);
+    if let Some(p) = all.iter().find(|p| p.id == s) {
+        return Ok(Some(p.id.clone()));
+    }
+    let low = s.to_lowercase();
+    if let Some(p) = all.iter().find(|p| p.outcome.to_lowercase() == low) {
+        return Ok(Some(p.id.clone()));
+    }
+    let hits: Vec<_> = all
+        .iter()
+        .filter(|p| p.outcome.to_lowercase().contains(&low))
+        .collect();
+    match hits.as_slice() {
+        [p] => Ok(Some(p.id.clone())),
+        [] => Err(Failure::Other(format!(
+            "no open project matches «{s}»; see lh projects"
+        ))),
+        many => Err(Failure::Other(format!(
+            "«{s}» matches several projects: {}",
+            many.iter()
+                .map(|p| format!("«{}»", p.outcome))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<Thread, Failure> {
+    let pid = find_project(d, project).await?;
+    d.patch(
+        &format!("/v1/threads/{id}"),
+        &ThreadPatch {
+            project_id: Some(pid),
+            model: None,
+        },
+    )
+    .await
+}
+
+/// A built-in `/command` (spec: composer-context, "Command menu"): runs without the model.
+async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
+    let d = Daemon::from_env(base);
+    let need_args = |what: &str| {
+        eprintln!("usage: /{} {what}", cmd.name);
+        ExitCode::from(2)
+    };
+    let r: Result<ExitCode, Failure> = async {
+        match cmd.name.as_str() {
+            "capture" => {
+                if cmd.args.is_empty() {
+                    return Ok(need_args("<текст>"));
+                }
+                Ok(
+                    crate::capture::capture(base, std::slice::from_ref(&cmd.args), &[], false)
+                        .await,
+                )
+            }
+            "brief" => Ok(crate::brief::run(base, false, None, false).await),
+            "now" => {
+                let contexts = cmd
+                    .args
+                    .split_whitespace()
+                    .filter(|w| w.starts_with('@'))
+                    .map(str::to_string)
+                    .collect();
+                Ok(crate::tasks::actions(
+                    base,
+                    crate::tasks::ActionsArgs {
+                        contexts,
+                        time: None,
+                        energy: None,
+                        now: true,
+                        deferred: false,
+                        limit: None,
+                        json: false,
+                    },
+                )
+                .await)
+            }
+            "remember" => {
+                if cmd.args.is_empty() {
+                    return Ok(need_args("<факт>"));
+                }
+                let id = thread_or_new(&d, a.thread).await?;
+                let seq = d.events(&id, 0).await?.last().map_or(0, |e| e.seq);
+                let c: MemoryCandidate = d
+                    .post(
+                        "/v1/memory/candidates",
+                        &ProposeCandidate {
+                            text: cmd.args.clone(),
+                            kind: None,
+                            entities: vec![],
+                            source: FactSource::Thread { thread_id: id, seq },
+                        },
+                    )
+                    .await?;
+                println!("proposed for memory: {} (review: lh memory review)", c.text);
+                Ok(ExitCode::SUCCESS)
+            }
+            "model" => {
+                if cmd.args.is_empty() {
+                    return Ok(need_args("<provider/model>"));
+                }
+                let id = thread_or_new(&d, a.thread).await?;
+                let t: Thread = d
+                    .patch(
+                        &format!("/v1/threads/{id}"),
+                        &ThreadPatch {
+                            project_id: None,
+                            model: Some(Some(cmd.args.clone())),
+                        },
+                    )
+                    .await?;
+                println!("model: {}", t.model.unwrap_or_default());
+                Ok(ExitCode::SUCCESS)
+            }
+            "project" => {
+                if cmd.args.is_empty() {
+                    return Ok(need_args("<название | ->"));
+                }
+                let id = thread_or_new(&d, a.thread).await?;
+                let t = link_project(&d, &id, &cmd.args).await?;
+                println!("project: {}", t.project.as_deref().unwrap_or("none"));
+                Ok(ExitCode::SUCCESS)
+            }
+            _ => unreachable!("SlashCommand::parse returns built-in commands only"),
+        }
+    }
+    .await;
+    r.unwrap_or_else(|f| report(f, d.base()))
+}
+
+async fn chat_inner(d: &Daemon, a: ChatArgs, refs: Vec<ContextRef>) -> Result<ExitCode, Failure> {
+    let id = thread_or_new(d, a.thread).await?;
+    if let Some(p) = &a.project {
+        let t = link_project(d, &id, p).await?;
+        eprintln!("project: {}", t.project.as_deref().unwrap_or("none"));
+    }
     let posted: MessagePosted = d
         .post(
             &format!("/v1/threads/{id}/messages"),
             &PostMessage {
-                text: text.to_string(),
-                model,
+                text: a.text.clone(),
+                model: a.model,
+                tool_hint: None,
+                context_refs: refs,
             },
         )
         .await?;
@@ -426,11 +592,15 @@ pub async fn threads(base: &str) -> ExitCode {
             let tz = crate::localtime::user_zone(&d).await;
             for t in l.threads {
                 println!(
-                    "{}  {:<7}  {}  {}",
+                    "{}  {:<7}  {}  {}{}",
                     t.id,
                     t.status.as_str(),
                     crate::localtime::minutes(&t.updated_at, &tz),
-                    t.title.as_deref().unwrap_or("(untitled)")
+                    t.title.as_deref().unwrap_or("(untitled)"),
+                    t.project
+                        .as_deref()
+                        .map(|p| format!("  [проект: {p}]"))
+                        .unwrap_or_default()
                 );
             }
             ExitCode::SUCCESS
@@ -449,7 +619,21 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
     let mut model = String::new();
     for e in events {
         match &e.kind {
-            EventKind::UserMessage { text } => out.push_str(&format!("\nyou: {text}\n")),
+            EventKind::UserMessage {
+                text,
+                tool_hint,
+                context_refs,
+                ..
+            } => {
+                out.push_str(&format!("\nyou: {text}\n"));
+                if let Some(t) = tool_hint {
+                    out.push_str(&format!("  [tool: {t}]\n"));
+                }
+                if !context_refs.is_empty() {
+                    let r: Vec<String> = context_refs.iter().map(|r| r.to_string()).collect();
+                    out.push_str(&format!("  [context: {}]\n", r.join(", ")));
+                }
+            }
             EventKind::TurnStarted { model: m, .. } => model = m.clone(),
             EventKind::AssistantMessage { text, partial, .. } => {
                 let mark = if *partial { ", partial" } else { "" };

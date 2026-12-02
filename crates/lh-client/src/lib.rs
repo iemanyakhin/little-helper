@@ -250,9 +250,56 @@ impl Daemon {
             &PostMessage {
                 text: text.to_string(),
                 model,
+                ..PostMessage::default()
             },
         )
         .await
+    }
+
+    /// `POST /v1/threads/{id}/messages` with a tool hint and context references (spec:
+    /// composer-context).
+    pub async fn post_message_full(
+        &self,
+        id: &str,
+        msg: &PostMessage,
+    ) -> Result<MessagePosted, Error> {
+        self.post(&format!("/v1/threads/{id}/messages"), msg).await
+    }
+
+    /// `PATCH /v1/threads/{id}` (project, model).
+    pub async fn patch_thread(
+        &self,
+        id: &str,
+        patch: &lh_proto::ThreadPatch,
+    ) -> Result<Thread, Error> {
+        self.patch(&format!("/v1/threads/{id}"), patch).await
+    }
+
+    /// `GET /v1/composer/commands`.
+    pub async fn composer_commands(&self) -> Result<lh_proto::ComposerCommands, Error> {
+        self.get("/v1/composer/commands").await
+    }
+
+    /// `GET /v1/composer/context?q=&model=&thread=`.
+    pub async fn composer_context(
+        &self,
+        q: &str,
+        model: Option<&str>,
+        thread: Option<&str>,
+    ) -> Result<lh_proto::ContextSearch, Error> {
+        let mut url = reqwest::Url::parse("http://x/v1/composer/context").expect("static url");
+        {
+            let mut qp = url.query_pairs_mut();
+            qp.append_pair("q", q);
+            if let Some(m) = model {
+                qp.append_pair("model", m);
+            }
+            if let Some(t) = thread {
+                qp.append_pair("thread", t);
+            }
+        }
+        let path = format!("{}?{}", url.path(), url.query().unwrap_or(""));
+        self.get(&path).await
     }
 
     pub async fn stop(&self, id: &str) -> Result<Stopped, Error> {

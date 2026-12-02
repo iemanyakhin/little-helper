@@ -190,9 +190,26 @@ async fn propose(
             return MemoryError::Invalid(format!("invalid JSON body: {e}")).into_response();
         }
     };
+    // `/remember` in a chat client: a review candidate from a thread (spec: composer-context)
+    if let FactSource::Thread { thread_id, .. } = &req.source {
+        if let Err(e) = t.get(thread_id).await {
+            return e.into_response();
+        }
+        let r = async {
+            let kind = parse_kind(req.kind.as_deref())?;
+            t.memory()
+                .propose_external(&req.text, kind, req.entities.clone(), req.source.clone())
+                .await
+        }
+        .await;
+        return match r {
+            Ok(c) => (StatusCode::CREATED, Json(c)).into_response(),
+            Err(e) => e.into_response(),
+        };
+    }
     let FactSource::Mcp { client } = &req.source else {
         return MemoryError::Invalid(
-            "only external proposals are accepted here: `source` must be {\"type\": \"mcp\", \"client\": ...}".into(),
+            "`source` must be {\"type\": \"mcp\", \"client\": ...} or {\"type\": \"thread\", \"thread_id\": ..., \"seq\": ...}".into(),
         )
         .into_response();
     };

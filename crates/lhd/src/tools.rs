@@ -84,6 +84,9 @@ pub struct ToolCtx {
     pub event_seq: u64,
     /// The turn's model runs on a local provider (memory tools may show private facts).
     pub model_local: bool,
+    /// Task project the thread is linked to (spec: composer-context): task tools default new
+    /// tasks to it.
+    pub project_id: Option<String>,
 }
 
 /// One tool. `call` returns the text for the model, or an error message.
@@ -103,6 +106,11 @@ pub trait Tool: Send + Sync {
     /// approval request (a diff, the exact command). `Err` fails the call without asking.
     fn prepare(&self, _args: &Value) -> Result<Option<String>, String> {
         Ok(None)
+    }
+
+    /// [`Tool::prepare`] knowing where the call runs (the thread's project).
+    fn prepare_in(&self, args: &Value, _ctx: &ToolCtx) -> Result<Option<String>, String> {
+        self.prepare(args)
     }
 
     /// Ask for approval on every call, even after `allow_thread` (spec: settings,
@@ -324,10 +332,44 @@ impl Registry {
 
     /// [`Tool::prepare`] for a call with valid arguments; unknown tools describe nothing.
     pub fn prepare(&self, name: &str, args: &Value) -> Result<Option<String>, String> {
+        self.prepare_in(name, args, &ToolCtx::default())
+    }
+
+    /// [`Tool::prepare_in`]: [`Registry::prepare`] knowing where the call runs.
+    pub fn prepare_in(
+        &self,
+        name: &str,
+        args: &Value,
+        ctx: &ToolCtx,
+    ) -> Result<Option<String>, String> {
         match self.get(name) {
-            Some(t) => t.prepare(args),
+            Some(t) => t.prepare_in(args, ctx),
             None => Ok(None),
         }
+    }
+
+    /// `(name, description, risk, module)` of the tools offered while `active` modules are on,
+    /// sorted by name (spec: composer-context, "Command menu").
+    pub fn infos_for(&self, active: &Active) -> Vec<(String, String, Risk, Option<String>)> {
+        self.tools
+            .iter()
+            .filter(|(_, e)| self.active_in(e, active))
+            .map(|(n, e)| {
+                (
+                    n.clone(),
+                    e.tool.description().to_string(),
+                    e.tool.risk(),
+                    e.scope.as_ref().map(|(m, _)| m.clone()),
+                )
+            })
+            .collect()
+    }
+
+    /// Whether `name` is a tool offered while `active` modules are on.
+    pub fn offered(&self, name: &str, active: &Active) -> bool {
+        self.tools
+            .get(name)
+            .is_some_and(|e| self.active_in(e, active))
     }
 
     /// Validate and run one call. Never fails: problems become error outcomes.
