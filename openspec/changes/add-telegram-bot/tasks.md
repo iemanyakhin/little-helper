@@ -23,7 +23,7 @@
 
 - [x] 4.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 4.2 Live check (with the user; real data dir; `scripts/build-dev.sh && target/debug/lh service restart`):
-  1. `lh telegram status` → `@little_helper_13_bot`, `not paired`.
+  1. `lh telegram status` → `@little_helper_13_bot`, `not paired`. The first read of the `telegram` secret by `lhd` shows a Keychain dialog (the item was stored by `lh`): «Always Allow» once. 2026-12-02 06:10 UTC: the agent's first `lh telegram status` opened that dialog and timed out after 30 s (left for the user).
   2. `lh telegram pair` → open the printed `t.me/…?start=…` link on the phone and press Start (or send `/start <code>`); the command prints «Paired with …».
   3. In the bot: «купить подарок маме до пятницы» → the reply «Во «Входящих»: … (срок: …)» within 2 s; `lh inbox list` shows it with source `telegram`.
   4. Send a message to the bot from another Telegram account → no reply, nothing in `lh inbox list`.
