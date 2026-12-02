@@ -1,4 +1,4 @@
-//! `lh service install|uninstall|status|restart|logs` (spec: service-autostart).
+//! `lh service install|update|uninstall|status|restart|logs` (spec: service-autostart).
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -10,8 +10,10 @@ use lh_platform::autostart::{self, State, Status};
 /// Lines `lh service logs` prints before following.
 pub const TAIL_LINES: usize = 200;
 
-pub use lh_client::service::Ctx;
 use lh_client::service::is_executable;
+pub use lh_client::service::{Ctx, Pinned};
+use lh_platform::paths::Os;
+use lh_platform::signing::BinaryInfo;
 
 /// The `lhd` to run: `--lhd <path>` if given, else the `lhd` next to the running `lh`.
 pub fn find_lhd(explicit: Option<&Path>, exe: &Path) -> anyhow::Result<PathBuf> {
@@ -39,10 +41,113 @@ pub fn find_lhd(explicit: Option<&Path>, exe: &Path) -> anyhow::Result<PathBuf> 
     Ok(candidate.canonicalize()?)
 }
 
-/// Write the definition and (re)start the service. Nothing is written when `lhd` is missing.
-pub fn install(ctx: &Ctx, lhd: Option<&Path>, exe: &Path) -> anyhow::Result<PathBuf> {
+/// Copy `lhd` to the pinned location, write the definition for the copy and (re)start the
+/// service. Nothing is written when `lhd` is missing or refused (macOS: ad-hoc/unsigned without
+/// `allow_unsigned`).
+pub fn install(
+    ctx: &Ctx,
+    lhd: Option<&Path>,
+    exe: &Path,
+    allow_unsigned: bool,
+) -> anyhow::Result<(PathBuf, Pinned)> {
     let lhd = find_lhd(lhd, exe)?;
-    lh_client::service::install(ctx, &lhd)
+    lh_client::service::install(ctx, &lhd, allow_unsigned)
+}
+
+/// Replace the pinned copy with `lhd` (default: the one next to `lh`) and restart the service,
+/// only when the build differs.
+pub fn update(
+    ctx: &Ctx,
+    lhd: Option<&Path>,
+    exe: &Path,
+    allow_unsigned: bool,
+) -> anyhow::Result<Pinned> {
+    let lhd = find_lhd(lhd, exe)?;
+    lh_client::service::update(ctx, &lhd, allow_unsigned)
+}
+
+/// What `lh service install|update` prints about the copy.
+pub fn pinned_text(p: &Pinned, os: Os) -> String {
+    let mut out = String::new();
+    if !p.changed {
+        out.push_str(&format!(
+            "binary:  {} is already this build ({}); not replaced\n",
+            p.path.display(),
+            p.new.summary()
+        ));
+        return out;
+    }
+    if let Some(old) = &p.old {
+        out.push_str(&format!("old:     {}\n", old.summary()));
+    }
+    out.push_str(&format!(
+        "new:     {} (copied from {})\nbinary:  {}\n",
+        p.new.summary(),
+        p.source.display(),
+        p.path.display()
+    ));
+    if let Some(w) = p.keychain_warning(os) {
+        out.push_str(&w);
+        out.push('\n');
+    }
+    out
+}
+
+/// Which binary the service runs, and whether a newer build waits next to `lh`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinaryReport {
+    /// The `lhd` the definition runs.
+    pub program: PathBuf,
+    /// Whether `program` is the pinned copy (`<data>/bin/lhd`).
+    pub pinned: bool,
+    pub info: BinaryInfo,
+    /// A build (e.g. `target/debug/lhd`) modified after the running copy and with another code
+    /// hash: `lh service update` would switch to it.
+    pub newer_build: Option<(PathBuf, BinaryInfo)>,
+}
+
+fn modified(p: &Path) -> Option<std::time::SystemTime> {
+    p.metadata().ok()?.modified().ok()
+}
+
+/// Inspect the binary of an installed service; `candidate` is the build `lh service update`
+/// would take (the `lhd` next to `lh`).
+pub fn binary_report(ctx: &Ctx, s: &Status, candidate: Option<&Path>) -> Option<BinaryReport> {
+    let program = s.program.clone()?;
+    let os = ctx.os();
+    let pinned = program == ctx.pinned_lhd();
+    let info = (ctx.probe)(os, &program);
+    let newer_build = candidate
+        .filter(|c| *c != program.as_path())
+        .filter(|c| match (modified(c), modified(&program)) {
+            (Some(c), Some(p)) => c > p,
+            (Some(_), None) => true,
+            _ => false,
+        })
+        .map(|c| (c.to_path_buf(), (ctx.probe)(os, c)))
+        .filter(|(_, ci)| ci.code_hash.is_none() || ci.code_hash != info.code_hash);
+    Some(BinaryReport {
+        program,
+        pinned,
+        info,
+        newer_build,
+    })
+}
+
+/// Lines about the binary for `lh service status` (and the doctor message).
+pub fn binary_text(r: &BinaryReport) -> String {
+    let mut out = format!("build:   {}\n", r.info.summary());
+    if !r.pinned {
+        out.push_str("warning: the service runs a build path, not a pinned copy: every rebuild changes what it runs (on macOS: Keychain dialogs). Pin it with `lh service install`\n");
+    }
+    if let Some((path, info)) = &r.newer_build {
+        out.push_str(&format!(
+            "newer:   {} ({}) is newer than the installed copy; switch with `lh service update`\n",
+            path.display(),
+            info.summary()
+        ));
+    }
+    out
 }
 
 /// Stop, unregister and delete the definition; data stays.
@@ -175,6 +280,26 @@ mod tests {
     use lh_platform::autostart::{Launchd, ServiceManager, Systemd};
     use lh_platform::paths;
 
+    /// Fake [`lh_client::service::Probe`]: a script containing `adhoc` is ad-hoc signed, any
+    /// other file dev-signed; the code hash is the content hash.
+    fn fake_probe(os: paths::Os, p: &Path) -> BinaryInfo {
+        use lh_platform::signing::{Signature, content_hash};
+        let text = std::fs::read_to_string(p).unwrap_or_default();
+        BinaryInfo {
+            version: Some("lhd 0.0.1".into()),
+            signature: (os == paths::Os::Macos).then(|| {
+                Ok(if text.contains("adhoc") {
+                    Signature::AdHoc
+                } else {
+                    Signature::Certificate {
+                        identifier: "dev.littlehelper.lhd".into(),
+                    }
+                })
+            }),
+            code_hash: content_hash(p).ok().map(|h| format!("content:{h}")),
+        }
+    }
+
     struct Env {
         t: tempfile::TempDir,
         runner: FakeRunner,
@@ -204,6 +329,7 @@ mod tests {
                 home,
                 lh_home: None,
                 manager,
+                probe: fake_probe,
             };
             Env { t, runner, ctx }
         }
@@ -215,7 +341,7 @@ mod tests {
             let lh = dir.join("lh");
             std::fs::write(&lh, "").unwrap();
             let lhd = dir.join("lhd");
-            std::fs::write(&lhd, "#!/bin/sh\n").unwrap();
+            std::fs::write(&lhd, format!("#!/bin/sh\n# {bin}\n")).unwrap();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -227,6 +353,10 @@ mod tests {
         fn lhd(&self, bin: &str) -> PathBuf {
             self.t.path().join(bin).join("lhd").canonicalize().unwrap()
         }
+
+        fn pinned(&self) -> PathBuf {
+            self.ctx.pinned_lhd()
+        }
     }
 
     /// service-autostart "Install on macOS": the plist with RunAtLoad and KeepAlive is written,
@@ -236,7 +366,8 @@ mod tests {
     fn install_on_macos() {
         let e = Env::new(paths::Os::Macos);
         let lh = e.binaries("bin");
-        let plist = install(&e.ctx, None, &lh).unwrap();
+        let (plist, pinned) = install(&e.ctx, None, &lh, false).unwrap();
+        assert!(pinned.changed);
         assert_eq!(
             plist,
             e.t.path()
@@ -246,8 +377,12 @@ mod tests {
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"), "{text}");
         assert!(text.contains("<key>KeepAlive</key>"), "{text}");
         assert!(
-            text.contains(&format!("<string>{}</string>", e.lhd("bin").display())),
+            text.contains(&format!("<string>{}</string>", e.pinned().display())),
             "{text}"
+        );
+        assert!(
+            e.pinned()
+                .ends_with("home/Library/Application Support/Little Helper/bin/lhd")
         );
         assert!(
             text.contains("home/Library/Logs/Little Helper/lhd.log</string>"),
@@ -265,24 +400,29 @@ mod tests {
         assert_eq!(s.state, State::Running { pid: Some(pid) });
         let out = status_text(&s);
         assert!(out.contains(&format!("running (pid {pid})")), "{out}");
-        assert!(out.contains(&e.lhd("bin").display().to_string()), "{out}");
+        assert!(out.contains(&e.pinned().display().to_string()), "{out}");
     }
 
-    /// service-autostart "Reinstall updates": a second install with another `--lhd` rewrites
-    /// the definition and restarts the service.
+    /// service-autostart "Reinstall updates": a second install with another `--lhd` replaces
+    /// the pinned copy, the definition keeps pointing at the copy, and the service is restarted.
     #[test]
     fn reinstall_updates() {
         for os in [paths::Os::Macos, paths::Os::Linux] {
             let e = Env::new(os);
             let lh = e.binaries("old");
             e.binaries("new");
-            let def = install(&e.ctx, None, &lh).unwrap();
+            let (def, _) = install(&e.ctx, None, &lh, false).unwrap();
             let first_pid = e.runner.pid();
             e.runner.clear();
             let new = e.lhd("new");
-            install(&e.ctx, Some(&new), &lh).unwrap();
+            let (_, pinned) = install(&e.ctx, Some(&new), &lh, false).unwrap();
+            assert!(pinned.changed);
             let s = status(&e.ctx).unwrap();
-            assert_eq!(s.program.as_ref(), Some(&new), "{os:?}");
+            assert_eq!(s.program, Some(e.pinned()), "{os:?}");
+            assert_eq!(
+                std::fs::read(e.pinned()).unwrap(),
+                std::fs::read(&new).unwrap()
+            );
             let text = std::fs::read_to_string(&def).unwrap();
             assert!(!text.contains(&e.lhd("old").display().to_string()));
             assert!(
@@ -299,6 +439,155 @@ mod tests {
         }
     }
 
+    /// service-autostart "Install pins a copy": the definition runs `<data>/bin/lhd`, and a later
+    /// rebuild at the build path does not change the pinned copy.
+    #[test]
+    fn install_pins_a_copy() {
+        for os in [paths::Os::Macos, paths::Os::Linux] {
+            let e = Env::new(os);
+            let lh = e.binaries("target");
+            install(&e.ctx, None, &lh, false).unwrap();
+            let s = status(&e.ctx).unwrap();
+            assert_eq!(s.program, Some(e.pinned()), "{os:?}");
+            assert_ne!(e.pinned(), e.lhd("target"));
+            // A rebuild: the build path changes, the pinned copy does not.
+            let before = std::fs::read(e.pinned()).unwrap();
+            std::fs::write(e.lhd("target"), "#!/bin/sh\n# rebuilt\n").unwrap();
+            assert_eq!(std::fs::read(e.pinned()).unwrap(), before);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(e.pinned()).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o755);
+            }
+        }
+    }
+
+    /// service-autostart "Ad-hoc build refused on macOS": nothing is written or registered;
+    /// `--allow-unsigned` installs it; Linux does not check signatures.
+    #[test]
+    fn adhoc_build_refused_on_macos() {
+        let e = Env::new(paths::Os::Macos);
+        let lh = e.binaries("bin");
+        std::fs::write(e.lhd("bin"), "#!/bin/sh\n# adhoc\n").unwrap();
+        let err = format!("{:#}", install(&e.ctx, None, &lh, false).unwrap_err());
+        assert!(err.contains("ad-hoc"), "{err}");
+        assert!(err.contains("scripts/build-dev.sh"), "{err}");
+        assert!(err.contains("--allow-unsigned"), "{err}");
+        assert!(!e.pinned().exists(), "nothing copied");
+        assert!(!e.ctx.dir.exists(), "nothing written");
+        assert!(e.runner.calls().is_empty(), "{:?}", e.runner.calls());
+        let (_, p) = install(&e.ctx, None, &lh, true).unwrap();
+        assert!(p.changed && e.pinned().exists());
+
+        let l = Env::new(paths::Os::Linux);
+        let lh = l.binaries("bin");
+        std::fs::write(l.lhd("bin"), "#!/bin/sh\n# adhoc\n").unwrap();
+        install(&l.ctx, None, &lh, false).unwrap();
+    }
+
+    /// service-autostart "Update replaces the copy only on request": without changes nothing is
+    /// replaced or restarted; after a rebuild `update` prints old and new hash and restarts.
+    #[test]
+    fn update_replaces_the_copy_only_on_request() {
+        let e = Env::new(paths::Os::Macos);
+        let lh = e.binaries("target");
+        install(&e.ctx, None, &lh, false).unwrap();
+        e.runner.clear();
+        let same = update(&e.ctx, None, &lh, false).unwrap();
+        assert!(!same.changed);
+        assert!(e.runner.calls().iter().all(|c| !c.contains("kickstart")));
+        assert!(pinned_text(&same, paths::Os::Macos).contains("not replaced"));
+
+        std::fs::write(e.lhd("target"), "#!/bin/sh\n# rebuilt\n").unwrap();
+        let pid = e.runner.pid();
+        let p = update(&e.ctx, None, &lh, false).unwrap();
+        assert!(p.changed);
+        assert_ne!(p.old.as_ref().unwrap().code_hash, p.new.code_hash);
+        assert_eq!(
+            std::fs::read_to_string(e.pinned()).unwrap(),
+            "#!/bin/sh\n# rebuilt\n"
+        );
+        assert_ne!(e.runner.pid(), pid, "restarted");
+        let out = pinned_text(&p, paths::Os::Macos);
+        let (old, new) = (
+            p.old.as_ref().unwrap().code_hash.clone().unwrap(),
+            p.new.code_hash.clone().unwrap(),
+        );
+        assert!(out.contains(&old) && out.contains(&new), "{out}");
+        assert!(out.contains("lhd 0.0.1"), "{out}");
+        assert!(out.contains("Keychain"), "{out}");
+        assert!(!pinned_text(&p, paths::Os::Linux).contains("Keychain"));
+
+        // An ad-hoc rebuild is refused by update too, and the copy stays.
+        std::fs::write(e.lhd("target"), "#!/bin/sh\n# adhoc\n").unwrap();
+        assert!(update(&e.ctx, None, &lh, false).is_err());
+        assert_eq!(
+            std::fs::read_to_string(e.pinned()).unwrap(),
+            "#!/bin/sh\n# rebuilt\n"
+        );
+
+        // Not installed: update refuses.
+        let n = Env::new(paths::Os::Linux);
+        let lh = n.binaries("bin");
+        let err = update(&n.ctx, None, &lh, false).unwrap_err().to_string();
+        assert!(err.contains("lh service install"), "{err}");
+        assert!(!n.pinned().exists());
+    }
+
+    /// service-autostart "Update migrates an unpinned service": a definition that runs the build
+    /// path is rewritten to the pinned copy.
+    #[test]
+    fn update_migrates_an_unpinned_service() {
+        let e = Env::new(paths::Os::Linux);
+        let lh = e.binaries("target");
+        let cfg = lh_platform::autostart::ServiceConfig {
+            lhd: e.lhd("target"),
+            logs: e.ctx.paths.logs.clone(),
+            home: e.ctx.home.clone(),
+            log_level: "info".into(),
+            lh_home: None,
+        };
+        autostart::install(&e.ctx.dir, e.ctx.manager.as_ref(), &cfg).unwrap();
+        let s = status(&e.ctx).unwrap();
+        let r = binary_report(&e.ctx, &s, None).unwrap();
+        assert!(!r.pinned);
+        assert!(binary_text(&r).contains("lh service install"));
+        update(&e.ctx, None, &lh, false).unwrap();
+        assert_eq!(status(&e.ctx).unwrap().program, Some(e.pinned()));
+    }
+
+    /// service-autostart "Status shows a newer build".
+    #[test]
+    fn status_shows_a_newer_build() {
+        let e = Env::new(paths::Os::Macos);
+        let lh = e.binaries("target");
+        install(&e.ctx, None, &lh, false).unwrap();
+        let s = status(&e.ctx).unwrap();
+        let build = e.lhd("target");
+        let r = binary_report(&e.ctx, &s, Some(&build)).unwrap();
+        assert!(r.pinned);
+        assert_eq!(r.newer_build, None, "same build: nothing newer");
+        let text = binary_text(&r);
+        assert!(text.contains("lhd 0.0.1"), "{text}");
+        assert!(!text.contains("lh service update"), "{text}");
+
+        // A rebuild, modified after the copy.
+        std::fs::write(&build, "#!/bin/sh\n# rebuilt\n").unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&build)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let r = binary_report(&e.ctx, &s, Some(&build)).unwrap();
+        assert_eq!(r.newer_build.as_ref().map(|(p, _)| p), Some(&build));
+        let text = binary_text(&r);
+        assert!(text.contains("lh service update"), "{text}");
+        assert!(text.contains(&build.display().to_string()), "{text}");
+    }
+
     /// service-autostart "Missing lhd binary": the error names the searched path and nothing
     /// is written or registered.
     #[test]
@@ -308,7 +597,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let lh = dir.join("lh");
         std::fs::write(&lh, "").unwrap();
-        let err = install(&e.ctx, None, &lh).unwrap_err().to_string();
+        let err = install(&e.ctx, None, &lh, false).unwrap_err().to_string();
         let searched = dir.canonicalize().unwrap().join("lhd");
         assert!(err.contains(&searched.display().to_string()), "{err}");
         assert!(err.contains("--lhd"), "{err}");
@@ -317,7 +606,9 @@ mod tests {
         assert!(e.runner.calls().is_empty(), "{:?}", e.runner.calls());
         // An explicit --lhd that does not exist is named too.
         let bad = e.t.path().join("nope/lhd");
-        let err = install(&e.ctx, Some(&bad), &lh).unwrap_err().to_string();
+        let err = install(&e.ctx, Some(&bad), &lh, false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains(&bad.display().to_string()), "{err}");
     }
 
@@ -331,7 +622,7 @@ mod tests {
             std::fs::create_dir_all(&e.ctx.paths.data).unwrap();
             let db = e.ctx.paths.data.join("lh.db");
             std::fs::write(&db, "db").unwrap();
-            let def = install(&e.ctx, None, &lh).unwrap();
+            let (def, _) = install(&e.ctx, None, &lh, false).unwrap();
             let msg = uninstall(&e.ctx).unwrap();
             assert!(msg.contains("kept"), "{msg}");
             assert!(!def.exists(), "{os:?}: definition still there");
@@ -359,7 +650,7 @@ mod tests {
     fn restart_uses_manager() {
         let e = Env::new(paths::Os::Macos);
         let lh = e.binaries("bin");
-        install(&e.ctx, None, &lh).unwrap();
+        install(&e.ctx, None, &lh, false).unwrap();
         let before = e.runner.pid();
         restart(&e.ctx).unwrap();
         assert!(

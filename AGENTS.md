@@ -20,7 +20,7 @@ cargo test --workspace
 openspec validate --all --strict
 ```
 
-On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + `scripts/dev-sign.sh`): ad-hoc signed builds trigger a Keychain dialog after every rebuild, which blocks `lhd` running as a service. One-time setup by the user: `scripts/dev-cert.sh`, then "Always Allow" once per Keychain item. Never run `dev-cert.sh` or trigger Keychain dialogs from an agent. `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test dev_signing` exercises the scripts in a throwaway keychain (no dialogs).
+On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + `scripts/dev-sign.sh`): ad-hoc signed builds trigger a Keychain dialog after every rebuild, which blocks `lhd` running as a service. One-time setup by the user: `scripts/dev-cert.sh`, then "Always Allow" once per Keychain item. Never run `dev-cert.sh` or trigger Keychain dialogs from an agent. `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test dev_signing` exercises the scripts in a throwaway keychain (no dialogs). The service runs a pinned copy of `lhd` (`<data dir>/bin/lhd`, see `paths::service_binary`), so builds never change what it runs; only `lh service install|update` replace it, and on macOS each new build then costs one Keychain approval per item — agents never run them against the user's real service.
 
 On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.
 

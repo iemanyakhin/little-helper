@@ -16,7 +16,13 @@ fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> Check {
 pub async fn run(daemon: &str, json: bool) -> ExitCode {
     let ollama = std::env::var("LH_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
     let (model, daemon_check) = tokio::join!(local_model(&ollama), daemon_reachable(daemon));
-    let service_status = crate::service::status(&crate::service::Ctx::system());
+    let ctx = crate::service::Ctx::system();
+    let service_status = crate::service::status(&ctx);
+    let binary = service_status.as_ref().ok().and_then(|s| {
+        let exe = std::env::current_exe().ok();
+        let candidate = exe.and_then(|e| crate::service::find_lhd(None, &e).ok());
+        crate::service::binary_report(&ctx, s, candidate.as_deref())
+    });
     let report = DoctorReport::new(vec![
         os(),
         data_dir(),
@@ -25,7 +31,7 @@ pub async fn run(daemon: &str, json: bool) -> ExitCode {
         office(),
         sandbox(),
         daemon_check,
-        service_check(service_status.as_ref()),
+        service_check(service_status.as_ref(), binary.as_ref()),
         signing(service_status.as_ref().ok()),
     ]);
     if json {
@@ -189,6 +195,7 @@ async fn daemon_reachable(base: &str) -> Check {
 /// spec: service-autostart, "Doctor service check".
 pub(crate) fn service_check(
     status: Result<&lh_platform::autostart::Status, &anyhow::Error>,
+    binary: Option<&crate::service::BinaryReport>,
 ) -> Check {
     use lh_platform::autostart::State;
     match status {
@@ -198,18 +205,32 @@ pub(crate) fn service_check(
             "not installed; run `lh service install` to start lhd at login",
         ),
         Ok(s) => match s.state {
-            State::Running { .. } => check(
-                "service",
-                CheckStatus::Ok,
-                format!(
+            State::Running { .. } => {
+                let mut msg = format!(
                     "{} ({})",
                     crate::service::state_text(s.state),
                     s.program
                         .as_ref()
                         .map(|p| p.display().to_string())
                         .unwrap_or_default()
-                ),
-            ),
+                );
+                let mut status = CheckStatus::Ok;
+                if let Some(b) = binary {
+                    msg.push_str(&format!(", {}", b.info.summary()));
+                    if !b.pinned {
+                        status = CheckStatus::Warn;
+                        msg.push_str("; runs a build path, not a pinned copy, so every rebuild changes what runs: pin it with `lh service install`");
+                    }
+                    if let Some((p, info)) = &b.newer_build {
+                        msg.push_str(&format!(
+                            "; newer build {} ({}): switch with `lh service update`",
+                            p.display(),
+                            info.summary()
+                        ));
+                    }
+                }
+                check("service", status, msg)
+            }
             st => check(
                 "service",
                 CheckStatus::Warn,
@@ -248,8 +269,7 @@ pub(crate) fn signing_check(
     service_installed: bool,
 ) -> Check {
     use lh_platform::signing::Signature;
-    const FIX: &str =
-        "run `scripts/dev-sign.sh` (once: `scripts/dev-cert.sh`), then `lh service restart`";
+    const FIX: &str = "build with `scripts/build-dev.sh` (it runs `scripts/dev-sign.sh`; once: `scripts/dev-cert.sh`), then `lh service update`";
     if os != lh_platform::paths::Os::Macos {
         return check(
             "signing",
@@ -326,19 +346,64 @@ mod tests {
     /// covered in tests/cli.rs).
     #[test]
     fn doctor_without_service() {
-        let c = service_check(Ok(&status(false, State::NotLoaded)));
+        let c = service_check(Ok(&status(false, State::NotLoaded)), None);
         assert_eq!((c.id.as_str(), c.status), ("service", CheckStatus::Warn));
         assert!(c.message.contains("lh service install"), "{}", c.message);
     }
 
     #[test]
     fn doctor_service_states() {
-        let c = service_check(Ok(&status(true, State::Running { pid: Some(7) })));
+        let c = service_check(Ok(&status(true, State::Running { pid: Some(7) })), None);
         assert_eq!(c.status, CheckStatus::Ok);
         assert!(c.message.contains("pid 7") && c.message.contains("/x/lhd"));
-        let c = service_check(Ok(&status(true, State::Stopped)));
+        let c = service_check(Ok(&status(true, State::Stopped)), None);
         assert_eq!(c.status, CheckStatus::Warn);
         assert!(c.message.contains("lh service restart"), "{}", c.message);
+    }
+
+    /// service-autostart "Doctor shows the service binary": the build, an unpinned path (warn)
+    /// and a newer build with the `lh service update` hint.
+    #[test]
+    fn doctor_shows_the_service_binary() {
+        use crate::service::BinaryReport;
+        use lh_platform::signing::BinaryInfo;
+        let info = |h: &str| BinaryInfo {
+            version: Some("lhd 0.0.1".into()),
+            signature: None,
+            code_hash: Some(format!("cdhash:{h}")),
+        };
+        let running = status(true, State::Running { pid: Some(7) });
+        let pinned = BinaryReport {
+            program: "/x/lhd".into(),
+            pinned: true,
+            info: info("aaaa"),
+            newer_build: None,
+        };
+        let c = service_check(Ok(&running), Some(&pinned));
+        assert_eq!(c.status, CheckStatus::Ok, "{}", c.message);
+        assert!(
+            c.message.contains("lhd 0.0.1, cdhash:aaaa"),
+            "{}",
+            c.message
+        );
+        let newer = BinaryReport {
+            newer_build: Some(("/src/target/debug/lhd".into(), info("bbbb"))),
+            ..pinned.clone()
+        };
+        let c = service_check(Ok(&running), Some(&newer));
+        assert_eq!(c.status, CheckStatus::Ok, "{}", c.message);
+        assert!(
+            c.message.contains("/src/target/debug/lhd") && c.message.contains("lh service update"),
+            "{}",
+            c.message
+        );
+        let unpinned = BinaryReport {
+            pinned: false,
+            ..pinned
+        };
+        let c = service_check(Ok(&running), Some(&unpinned));
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.message.contains("lh service install"), "{}", c.message);
     }
 
     /// dev-signing "Ad-hoc daemon as a service" (check logic with fake codesign output; the

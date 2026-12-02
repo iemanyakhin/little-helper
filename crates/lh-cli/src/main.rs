@@ -313,11 +313,25 @@ enum EvalCommand {
 
 #[derive(Subcommand)]
 enum ServiceCommand {
-    /// Install (or update) the service and start it now.
+    /// Install (or reinstall) the service and start it now. Copies `lhd` to a pinned location in
+    /// the data directory, so later builds do not change what the service runs.
     Install {
-        /// The `lhd` binary to run (default: the `lhd` next to `lh`).
+        /// The `lhd` binary to copy (default: the `lhd` next to `lh`).
         #[arg(long)]
         lhd: Option<PathBuf>,
+        /// macOS: accept an ad-hoc signed or unsigned `lhd` (each such build costs one Keychain
+        /// approval per item).
+        #[arg(long)]
+        allow_unsigned: bool,
+    },
+    /// Replace the pinned `lhd` with a new build and restart the service (only if it differs).
+    Update {
+        /// The `lhd` binary to copy (default: the `lhd` next to `lh`).
+        #[arg(long)]
+        lhd: Option<PathBuf>,
+        /// macOS: accept an ad-hoc signed or unsigned `lhd`.
+        #[arg(long)]
+        allow_unsigned: bool,
     },
     /// Stop and remove the service (your data is kept).
     Uninstall,
@@ -868,17 +882,33 @@ async fn memory_command(daemon: &str, command: MemoryCommand) -> ExitCode {
 
 async fn service_command(daemon: &str, command: ServiceCommand) -> ExitCode {
     let ctx = service::Ctx::system();
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lh"));
     let res = match command {
-        ServiceCommand::Install { lhd } => {
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("lh"));
-            match service::install(&ctx, lhd.as_deref(), &exe) {
-                Ok(def) => {
-                    println!("service installed: {}", def.display());
-                    return wait_for_daemon(daemon, &ctx).await;
-                }
-                Err(e) => Err(e),
+        ServiceCommand::Install {
+            lhd,
+            allow_unsigned,
+        } => match service::install(&ctx, lhd.as_deref(), &exe, allow_unsigned) {
+            Ok((def, pinned)) => {
+                print!("{}", service::pinned_text(&pinned, ctx.os()));
+                println!("service installed: {}", def.display());
+                return wait_for_daemon(daemon, &ctx).await;
             }
-        }
+            Err(e) => Err(e),
+        },
+        ServiceCommand::Update {
+            lhd,
+            allow_unsigned,
+        } => match service::update(&ctx, lhd.as_deref(), &exe, allow_unsigned) {
+            Ok(pinned) => {
+                print!("{}", service::pinned_text(&pinned, ctx.os()));
+                if !pinned.changed {
+                    return ExitCode::SUCCESS;
+                }
+                println!("service restarted");
+                return wait_for_daemon(daemon, &ctx).await;
+            }
+            Err(e) => Err(e),
+        },
         ServiceCommand::Uninstall => service::uninstall(&ctx).map(|m| println!("{m}")),
         ServiceCommand::Restart => match service::restart(&ctx) {
             Ok(()) => {
@@ -890,6 +920,10 @@ async fn service_command(daemon: &str, command: ServiceCommand) -> ExitCode {
         ServiceCommand::Status => match service::status(&ctx) {
             Ok(s) => {
                 print!("{}", service::status_text(&s));
+                let candidate = service::find_lhd(None, &exe).ok();
+                if let Some(r) = service::binary_report(&ctx, &s, candidate.as_deref()) {
+                    print!("{}", service::binary_text(&r));
+                }
                 match fetch_health(daemon).await {
                     Ok(h) if s.installed => println!("daemon:  lhd {} at {daemon}", h.version),
                     Ok(h) => println!(
