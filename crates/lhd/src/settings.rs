@@ -61,16 +61,14 @@ pub struct SettingsFile {
     /// Goal reminders (spec: settings, "Nudge settings schema"; behavior comes later).
     #[serde(default)]
     pub nudges: NudgeSettings,
-    /// Desktop app view (spec: daemon-insights, "UI mode setting").
-    #[serde(default)]
-    pub ui: UiSettings,
     /// Cost of model usage (spec: daemon-insights, "Usage report").
     #[serde(default)]
     pub usage: UsageSettings,
     /// Telegram bot (spec: telegram-bot).
     #[serde(default)]
     pub telegram: TelegramSettings,
-    /// User interface (spec: localization).
+    /// User interface: language (spec: localization) and the desktop app's mode (spec:
+    /// daemon-insights, "UI mode setting").
     #[serde(default)]
     pub ui: UiSettings,
 }
@@ -81,12 +79,7 @@ pub struct SettingsFile {
 pub struct UiSettings {
     /// Language of the texts the daemon writes for people (`ru` or `en`, default `ru`).
     pub language: lh_core::i18n::Lang,
-}
-
-/// `ui:` section: how the desktop app shows itself.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UiSettings {
+    /// How the desktop app shows itself.
     pub mode: UiMode,
 }
 
@@ -1410,6 +1403,23 @@ mod tests {
         let m = invalid(&s, serde_json::json!({"ui": {"mode": "expert"}}));
         assert!(m.contains("expert") || m.contains("ui"), "{m}");
         assert_eq!(Settings::load(t.path()).current().ui.mode, UiMode::Extended);
+    }
+
+    /// `ui:` holds both the language (localization) and the mode (daemon-insights); changing
+    /// one keeps the other.
+    #[test]
+    fn ui_language_and_mode_together() {
+        let t = tempfile::tempdir().unwrap();
+        let s = Settings::load(t.path());
+        s.patch(&serde_json::json!({"ui": {"language": "en"}}), &ok)
+            .unwrap();
+        s.patch(&serde_json::json!({"ui": {"mode": "extended"}}), &ok)
+            .unwrap();
+        let ui = Settings::load(t.path()).current().ui;
+        assert_eq!(
+            (ui.language, ui.mode),
+            (lh_core::i18n::Lang::En, UiMode::Extended)
+        );
     }
 
     /// daemon-insights "Invalid prices rejected"; addresses with `/` survive the YAML edit.
