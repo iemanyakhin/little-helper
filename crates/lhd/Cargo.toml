@@ -23,6 +23,7 @@ lh-time.workspace = true
 lh-calendar.workspace = true
 lh-projects.workspace = true
 lh-office.workspace = true
+blake3 = { version = "1.8", default-features = false, features = ["std"] }
 lh-index.workspace = true
 lh-skills.workspace = true
 lh-memory-relate = { workspace = true, optional = true }

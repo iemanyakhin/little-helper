@@ -355,6 +355,11 @@ impl Daemon {
                             env: o.fs_env.clone(),
                             files: files.clone(),
                         }))
+                        .with(Arc::new(files::office_edit::OfficeEdit::new(
+                            o.fs_env.clone(),
+                            &o.data_dir,
+                            &o.cache_dir,
+                        )))
                         .with(Arc::new(tools::skills::SkillRead(skills.clone())))
                         .with_in(
                             calendar::MODULE,

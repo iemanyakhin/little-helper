@@ -27,7 +27,7 @@ pub fn read(path: &Path, sink: &mut Sink) -> Result<()> {
 }
 
 /// Style id → heading level (0 = title).
-fn heading_styles(xml: &str) -> HashMap<String, u8> {
+pub(crate) fn heading_styles(xml: &str) -> HashMap<String, u8> {
     let mut out = HashMap::new();
     let mut r = quick_xml::Reader::from_str(xml);
     let mut id: Option<String> = None;

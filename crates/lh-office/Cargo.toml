@@ -1,6 +1,6 @@
 [package]
 name = "lh-office"
-description = "Little Helper office documents, read-only: XLSX/XLS/ODS, DOCX, PPTX, PDF, CSV, Markdown and text as blocks with locators (sheet!A1, slide N, page N, paragraph N)"
+description = "Little Helper office documents: XLSX/XLS/ODS, DOCX, PPTX, PDF, CSV, Markdown and text as blocks with locators (sheet!A1, slide N, page N, paragraph N); surgical XLSX/DOCX/PPTX edits by typed operations with versions; LibreOffice previews"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,6 +22,9 @@ jiff.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+serde_json.workspace = true
+blake3 = { version = "1.8", default-features = false, features = ["std"] }
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

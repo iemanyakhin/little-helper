@@ -15,11 +15,15 @@
 //! clock budget; a read that overruns the budget fails with [`Error::Timeout`].
 
 mod docx;
+pub mod edit;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+#[cfg(feature = "fixtures")]
+pub mod fixtures_rich;
 mod ooxml;
 mod pdf;
 mod pptx;
+pub mod preview;
 mod sheet;
 mod text;
 
