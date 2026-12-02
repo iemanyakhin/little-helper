@@ -544,18 +544,25 @@ async fn scheduled_brief_runs_at_the_brief_time() {
 async fn missed_runs_after_sleep() {
     let e = start(&yaml(false, true, ""), tuesday_8()).await;
     e.daemon.scheduler().tick().await;
-    // asleep until 22:00 the same day: inside quiet hours, skipped
+    // asleep until 22:00 the same day: inside quiet hours, skipped (goal reminders at 12:00
+    // too)
     e.set_clock(at("2026-12-01T19:00:00Z"));
     assert_eq!(
         e.daemon.scheduler().tick().await,
-        [("morning_brief".to_string(), "skipped_missed".to_string())]
+        [
+            ("morning_brief".to_string(), "skipped_missed".to_string()),
+            ("goal_nudges".to_string(), "skipped_missed".to_string())
+        ]
     );
     assert!(e.briefs().await.is_empty());
     // asleep from Wed 08:00 to Fri 13:00: one late brief for Friday
     e.set_clock(at("2026-12-04T10:00:00Z"));
     assert_eq!(
         e.daemon.scheduler().tick().await,
-        [("morning_brief".to_string(), "ran".to_string())]
+        [
+            ("morning_brief".to_string(), "ran".to_string()),
+            ("goal_nudges".to_string(), "ran".to_string())
+        ]
     );
     assert!(e.daemon.scheduler().tick().await.is_empty());
     let list = e.briefs().await;

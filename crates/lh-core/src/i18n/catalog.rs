@@ -570,6 +570,67 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Step «{step}» gone through.",
     ),
     ("cli.review.done_mark", "(пройден)", "(gone through)"),
+    // ---- reminders (texts by code; the model only rephrases goal reminders)
+    (
+        "reminder.message",
+        "Напоминание: {text}",
+        "Reminder: {text}",
+    ),
+    (
+        "reminder.message_late",
+        "Напоминание (было на {when}): {text}",
+        "Reminder (was due {when}): {text}",
+    ),
+    ("reminder.action_at", "Пора: {title}", "Time for: {title}"),
+    (
+        "reminder.action_before",
+        "Через {n} мин: {title}",
+        "In {n} min: {title}",
+    ),
+    (
+        "reminder.waiting",
+        "Пора напомнить ({who}): {title}",
+        "Time to follow up ({who}): {title}",
+    ),
+    (
+        "reminder.waiting_nobody",
+        "Пора проверить: {title}",
+        "Time to check: {title}",
+    ),
+    (
+        "reminder.goal",
+        "По цели «{goal}» {days} дн. без отметок. Следующее действие — {next}. Оставить, перенести или пересмотреть?",
+        "Goal «{goal}»: no movement for {days} days. Next action: {next}. Keep, move or revise?",
+    ),
+    (
+        "reminder.goal_no_next",
+        "По цели «{goal}» {days} дн. без отметок, следующего действия нет. Оставить, перенести или пересмотреть?",
+        "Goal «{goal}»: no movement for {days} days and no next action. Keep, move or revise?",
+    ),
+    ("brief.reminders", "Напоминания:", "Reminders:"),
+    (
+        "approval.reminder_add",
+        "Напомнить: {text}",
+        "Remind: {text}",
+    ),
+    ("approval.reminder_when", "Когда: {when}", "When: {when}"),
+    (
+        "approval.reminder_quiet",
+        "(это в тихие часы; напоминание всё равно придёт)",
+        "(inside the quiet hours; it will still come)",
+    ),
+    // ---- lh remind / lh reminders
+    (
+        "cli.remind.added",
+        "Напомню {when}: {text}",
+        "Will remind {when}: {text}",
+    ),
+    ("cli.reminders.none", "Напоминаний нет.", "No reminders."),
+    (
+        "cli.reminders.cancelled",
+        "Напоминание отменено: {id}",
+        "Reminder cancelled: {id}",
+    ),
     // ---- module registry
     (
         "module.productivity.title",

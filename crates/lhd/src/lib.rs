@@ -25,6 +25,8 @@ pub mod memory;
 pub mod memory_api;
 pub mod models;
 pub mod modules;
+pub mod reminders;
+pub mod reminders_api;
 pub mod review;
 pub mod review_api;
 pub mod scheduler;
@@ -158,6 +160,7 @@ pub struct Daemon {
     scheduler: Arc<scheduler::Scheduler>,
     telegram: Arc<telegram::Telegram>,
     reviews: Arc<review::Reviews>,
+    reminders: Arc<reminders::Reminders>,
 }
 
 impl Daemon {
@@ -266,6 +269,15 @@ impl Daemon {
             briefs.clone(),
         ));
         scheduler.set_reviews(&reviews);
+        let reminders = Arc::new(reminders::Reminders::new(
+            store.clone(),
+            time.clone(),
+            modules.clone(),
+            goals.clone(),
+            channel.clone(),
+        ));
+        scheduler.set_reminders(&reminders);
+        briefs.set_reminders(&reminders);
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -292,6 +304,7 @@ impl Daemon {
                         .with(Arc::new(tools::memory::Search::new(memory.clone())))
                         .with(Arc::new(tools::settings::SettingsGet(st.clone())))
                         .with(Arc::new(tools::settings::SettingsChange(st)))
+                        .with(Arc::new(tools::reminders::ReminderAdd(reminders.clone())))
                         .with_in(
                             calendar::MODULE,
                             None,
@@ -394,6 +407,7 @@ impl Daemon {
             }
         }
         Ok(Daemon {
+            reminders,
             reviews,
             telegram,
             briefs,
@@ -459,6 +473,10 @@ impl Daemon {
         &self.reviews
     }
 
+    pub fn reminders(&self) -> &Arc<reminders::Reminders> {
+        &self.reminders
+    }
+
     /// Before exit: commit a scheduled memory backup (best effort, at most 10 s).
     pub async fn shutdown(&self) {
         self.telegram.stop();
@@ -488,6 +506,7 @@ impl Daemon {
             }))
             .merge(telegram_api::routes().with_state(self.telegram.clone()))
             .merge(review_api::routes().with_state(self.reviews.clone()))
+            .merge(reminders_api::routes().with_state(self.reminders.clone()))
             .merge(
                 secrets_api::routes()
                     .with_state(secrets_api::SecretsState::new(self.telegram.clone())),

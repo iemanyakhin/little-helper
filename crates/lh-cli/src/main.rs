@@ -16,6 +16,7 @@ mod localtime;
 mod mcp;
 mod memory;
 mod models;
+mod remind;
 mod review;
 mod secrets;
 mod service;
@@ -245,6 +246,29 @@ enum Command {
         /// The day, YYYY-MM-DD (default today).
         #[arg(long)]
         date: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a reminder: `lh remind завтра в 10 позвонить Олегу`, or the text with --at.
+    Remind {
+        /// What to remind of; with the time phrase unless --at is given.
+        #[arg(required = true)]
+        text: Vec<String>,
+        /// When: an ISO date/datetime or a phrase («завтра в 10»).
+        #[arg(long)]
+        at: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reminders that have not gone out yet (--all: every one); cancel one.
+    Reminders {
+        #[command(subcommand)]
+        command: Option<remind::RemindersCommand>,
+        /// Every reminder, also delivered and cancelled ones.
+        #[arg(long)]
+        all: bool,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -834,6 +858,10 @@ async fn main() -> ExitCode {
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
         Command::Goals { command } => goals::run(&cli.daemon, command).await,
         Command::Brief { now, date, json } => brief::run(&cli.daemon, now, date, json).await,
+        Command::Remind { text, at, json } => remind::remind(&cli.daemon, text, at, json).await,
+        Command::Reminders { command, all, json } => {
+            remind::reminders(&cli.daemon, command, all, json).await
+        }
         Command::Review {
             command,
             fresh,

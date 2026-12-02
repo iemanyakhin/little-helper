@@ -51,8 +51,7 @@ pub struct JobDef {
     pub kind: Kind,
 }
 
-/// Jobs with an implementation. The registry declares `goal_nudges` too; it joins here when
-/// it is built.
+/// Jobs with an implementation (every job the registry declares).
 pub const JOBS: &[JobDef] = &[
     JobDef {
         id: "morning_brief",
@@ -66,7 +65,27 @@ pub const JOBS: &[JobDef] = &[
         part: Some("weekly_review"),
         kind: Kind::Brief,
     },
+    JobDef {
+        id: "goal_nudges",
+        module: "productivity",
+        part: Some("goals"),
+        kind: Kind::Reminder,
+    },
 ];
+
+/// Local time the `goal_nudges` job plans reminders about goals without movement (they are
+/// then delivered by the reminder policy).
+pub const GOAL_NUDGE_TIME: Time = Time::constant(12, 0, 0, 0);
+
+/// [`GOAL_NUDGE_TIME`], moved to the end of the quiet hours when inside them.
+pub fn goal_nudge_time(s: &SettingsFile) -> Time {
+    let (from, to) = quiet(&s.nudges);
+    if in_quiet(GOAL_NUDGE_TIME, from, to) {
+        to
+    } else {
+        GOAL_NUDGE_TIME
+    }
+}
 
 /// When a job recurs, in the user's zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,7 +196,8 @@ pub fn in_quiet(t: Time, from: Time, to: Time) -> bool {
     }
 }
 
-fn quiet(n: &NudgeSettings) -> (Time, Time) {
+/// Start and end of the quiet hours (defaults 21:00–09:00).
+pub fn quiet(n: &NudgeSettings) -> (Time, Time) {
     (
         parse_hhmm(&n.quiet_hours.from).unwrap_or(Time::constant(21, 0, 0, 0)),
         parse_hhmm(&n.quiet_hours.to).unwrap_or(Time::constant(9, 0, 0, 0)),
@@ -327,6 +347,8 @@ pub struct Scheduler {
     briefs: Arc<Briefs>,
     /// The weekly review (set once the service exists).
     reviews: std::sync::OnceLock<Arc<crate::review::Reviews>>,
+    /// Reminders: planned by `goal_nudges`, delivered on every tick.
+    reminders: std::sync::OnceLock<Arc<crate::reminders::Reminders>>,
     /// One tick at a time.
     busy: Mutex<()>,
 }
@@ -355,8 +377,14 @@ impl Scheduler {
             modules,
             briefs,
             reviews: std::sync::OnceLock::new(),
+            reminders: std::sync::OnceLock::new(),
             busy: Mutex::new(()),
         }
+    }
+
+    /// The reminder service: `goal_nudges` and delivery on every tick.
+    pub fn set_reminders(&self, r: &Arc<crate::reminders::Reminders>) {
+        let _ = self.reminders.set(r.clone());
     }
 
     /// The weekly review job's service.
@@ -369,6 +397,7 @@ impl Scheduler {
         let zone = self.time.zone();
         let plan = match def.id {
             "weekly_review" => review_plan(s),
+            "goal_nudges" => Plan::Daily(goal_nudge_time(s)),
             _ => Plan::Daily(brief_time(s)),
         };
         let key = plan.key(&zone);
@@ -390,6 +419,9 @@ impl Scheduler {
                 Ok(None) => {}
                 Err(e) => tracing::warn!(job = def.id, "scheduler: {e}"),
             }
+        }
+        if let Some(r) = self.reminders.get() {
+            r.tick().await;
         }
         out
     }
@@ -468,6 +500,14 @@ impl Scheduler {
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
+            "goal_nudges" => match self.reminders.get() {
+                Some(r) => r
+                    .plan_goal_nudges()
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+                None => Err("reminders are not set up".into()),
+            },
             "weekly_review" => match self.reviews.get() {
                 Some(r) => r.scheduled().await.map(|_| ()).map_err(|e| e.to_string()),
                 None => Err("the weekly review is not set up".into()),

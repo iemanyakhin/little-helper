@@ -182,6 +182,7 @@ pub fn build(as_of: &ZonedDateTime, f: Facts, quiet_day: bool) -> BriefData {
         stalled_projects: ranked.stalled_projects,
         inbox: f.inbox,
         goals: f.goals,
+        reminders: Vec::new(),
     }
 }
 
@@ -379,6 +380,22 @@ pub fn render(d: &BriefData, lang: Lang) -> String {
             .collect(),
         lang,
     );
+    section(
+        &mut out,
+        t(lang, "brief.reminders"),
+        d.reminders
+            .iter()
+            .map(|r| match r.due.parse::<Timestamp>() {
+                Ok(due) => format!(
+                    "• {} — {}",
+                    r.text,
+                    crate::reminders::when_text(due, &now, lang)
+                ),
+                Err(_) => format!("• {}", r.text),
+            })
+            .collect(),
+        lang,
+    );
     if let Some(line) = crate::goals::brief_line(&d.goals, lang) {
         out.push(String::new());
         out.push(line);
@@ -568,6 +585,8 @@ pub struct Briefs {
     events: broadcast::Sender<BriefReady>,
     /// Goals for the brief line (add-goals), set once the service exists.
     goals: std::sync::OnceLock<std::sync::Weak<crate::goals::Goals>>,
+    /// Reminders held back into the brief (add-reminders).
+    reminders: std::sync::OnceLock<std::sync::Weak<crate::reminders::Reminders>>,
 }
 
 impl Briefs {
@@ -586,7 +605,13 @@ impl Briefs {
             telegram,
             events: broadcast::channel(16).0,
             goals: std::sync::OnceLock::new(),
+            reminders: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Reminders folded into the brief (add-reminders).
+    pub fn set_reminders(&self, r: &Arc<crate::reminders::Reminders>) {
+        let _ = self.reminders.set(Arc::downgrade(r));
     }
 
     /// Goals for the brief line (add-goals).
@@ -656,7 +681,17 @@ impl Briefs {
             }),
             None => Vec::new(),
         };
-        Ok(build(
+        // held-back reminders belong to the next brief: today's
+        let reminders = match self.reminders.get().and_then(std::sync::Weak::upgrade) {
+            Some(r) if as_of.date() == self.time.now().date() => {
+                r.folded().await.unwrap_or_else(|e| {
+                    tracing::warn!("brief: reminders unreadable: {e}");
+                    Vec::new()
+                })
+            }
+            _ => Vec::new(),
+        };
+        let mut d = build(
             &as_of,
             Facts {
                 items,
@@ -666,7 +701,9 @@ impl Briefs {
                 goals,
             },
             quiet,
-        ))
+        );
+        d.reminders = reminders;
+        Ok(d)
     }
 
     /// The model's phrasing of the plain text, or why there is none.
@@ -732,6 +769,14 @@ impl Briefs {
         }
         let row = brief.clone();
         self.store.call(move |db| db.insert_brief(&row)).await?;
+        if !brief.data.reminders.is_empty()
+            && let Some(r) = self.reminders.get().and_then(std::sync::Weak::upgrade)
+        {
+            let ids: Vec<String> = brief.data.reminders.iter().map(|r| r.id.clone()).collect();
+            if let Err(e) = r.mark_briefed(&ids).await {
+                tracing::warn!("brief: cannot mark reminders as shown: {e}");
+            }
+        }
         let _ = self.events.send(BriefReady {
             id: brief.id.clone(),
             date: brief.date.clone(),

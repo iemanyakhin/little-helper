@@ -671,15 +671,27 @@ async fn scheduled_review_on_sunday_with_a_telegram_prompt() {
         .await
         .unwrap()
         .bytes_stream();
-    // Sunday 09:00:30: only the brief
+    // Sunday 09:00:30: the brief (Saturday's goal reminder run was missed)
     e.set_clock(at("2026-12-06T06:00:30Z"));
     let ran = e.daemon.scheduler().tick().await;
-    assert_eq!(ran, [("morning_brief".to_string(), "ran".to_string())]);
+    assert_eq!(
+        ran,
+        [
+            ("morning_brief".to_string(), "ran".to_string()),
+            ("goal_nudges".to_string(), "skipped_missed".to_string())
+        ]
+    );
     fake.0.lock().unwrap().clear();
-    // Sunday 18:00:20: the review
+    // Sunday 18:00:20: the review (and the 12:00 goal reminder run, late the same day)
     e.set_clock(at("2026-12-06T15:00:20Z"));
     let ran = e.daemon.scheduler().tick().await;
-    assert_eq!(ran, [("weekly_review".to_string(), "ran".to_string())]);
+    assert_eq!(
+        ran,
+        [
+            ("weekly_review".to_string(), "ran".to_string()),
+            ("goal_nudges".to_string(), "ran".to_string())
+        ]
+    );
     assert!(e.daemon.scheduler().tick().await.is_empty(), "once");
     let r: Review = ok(e.get("/v1/reviews/current").send().await.unwrap()).await;
     assert_eq!(r.trigger, "scheduled");

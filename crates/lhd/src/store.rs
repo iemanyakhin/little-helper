@@ -17,6 +17,7 @@ pub mod calendar;
 pub mod goals;
 mod inbox;
 pub mod insights;
+pub mod reminders;
 pub mod review;
 pub mod tasks;
 pub mod telegram;
@@ -38,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0010_thread_project.sql"),
     include_str!("../migrations/0011_goals.sql"),
     include_str!("../migrations/0012_reviews.sql"),
+    include_str!("../migrations/0013_reminders.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

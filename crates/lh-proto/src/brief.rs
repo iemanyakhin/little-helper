@@ -47,6 +47,9 @@ pub struct BriefData {
     /// Active goals behind schedule, stalled or due for a reflection (part `goals` on).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub goals: Vec<crate::goals::BriefGoal>,
+    /// Reminders held back by a quiet day, the daily limit or a missing channel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<crate::reminders::BriefReminder>,
 }
 
 /// Delivery of a brief to one channel.

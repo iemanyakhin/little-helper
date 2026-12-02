@@ -192,6 +192,14 @@ impl Daemon {
         self.send(reqwest::Method::PATCH, path, body).await
     }
 
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        let r = self
+            .req(&self.http, reqwest::Method::DELETE, path)
+            .send()
+            .await?;
+        Ok(Self::check(r).await?.json().await?)
+    }
+
     /// `post` with its own total timeout (for slow operations such as a restore that clones).
     pub async fn post_with_timeout<T: DeserializeOwned>(
         &self,
