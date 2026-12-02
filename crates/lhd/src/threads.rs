@@ -723,6 +723,14 @@ impl Turn<'_> {
     /// and the call goes out without memory.
     async fn system_with_memory(&mut self, messages: &[Message]) -> Result<String> {
         let mut system = system_prompt();
+        let hints = self
+            .threads
+            .modules
+            .off_hints(&self.threads.active_modules());
+        if !hints.is_empty() {
+            system.push_str("\n\n");
+            system.push_str(&hints);
+        }
         let query: String = messages
             .iter()
             .rev()

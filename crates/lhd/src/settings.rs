@@ -158,14 +158,17 @@ pub struct ProductivitySettings {
     /// Part `weekly_review`.
     pub weekly_review: bool,
     /// Model that clarifies Inbox items (add-tasks-clarify); `default_model` when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // serialized as null so the key exists in the schema (PATCH / `lh settings set`)
+    #[serde(default)]
     pub clarify_model: Option<String>,
     /// Local time `HH:MM` of the morning brief (add-daily-brief); the end of the quiet hours
     /// when unset or inside them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // serialized as null so the key exists in the schema (PATCH / `lh settings set`)
+    #[serde(default)]
     pub brief_time: Option<String>,
     /// Model that phrases the brief; `default_model` when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // serialized as null so the key exists in the schema (PATCH / `lh settings set`)
+    #[serde(default)]
     pub brief_model: Option<String>,
 }
 

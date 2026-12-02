@@ -24,8 +24,13 @@
 - **THEN** the item is stored and the output says how to enable the module
 
 ### Requirement: Inbox CLI
-`lh inbox list` SHALL print the items with status `inbox`, oldest first (`--all` or `--status <s>` for others, `--json` for raw items); `lh inbox show <id>` SHALL print one item with its source, suggested date and attachments; `lh inbox rm <id>` SHALL delete it.
+`lh inbox list` SHALL print the items with status `inbox`, oldest first (`--all` or `--status <s>` for others, `--json` for raw items); `lh inbox show <id>` SHALL print one item with its source, suggested date and attachments; `lh inbox rm <id>` SHALL delete it. Capture times SHALL be printed in the user's zone (`time.tz` in settings, else the system zone), not UTC; `--json` keeps the API's UTC timestamps.
 
 #### Scenario: List and remove
 - **WHEN** the user captures two items, removes the first with `lh inbox rm`, and runs `lh inbox list`
 - **THEN** only the second item is listed
+
+#### Scenario: Times in the user's zone
+- **GIVEN** `time.tz` is Europe/Moscow and the `lh` process runs with `TZ=UTC`
+- **WHEN** the user captures an item and runs `lh inbox list` and `lh inbox show <id>`
+- **THEN** both print the capture time in Europe/Moscow (UTC+3), not in UTC

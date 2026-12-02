@@ -122,6 +122,7 @@ pub async fn list(base: &str, status: &str, json: bool) -> ExitCode {
             if l.items.is_empty() {
                 println!("Inbox is empty.");
             }
+            let tz = crate::localtime::user_zone(&d).await;
             for it in &l.items {
                 let mut extra = String::new();
                 if let Some(v) = it.suggested_due.as_ref().and_then(|s| s.display.clone()) {
@@ -138,7 +139,7 @@ pub async fn list(base: &str, status: &str, json: bool) -> ExitCode {
                 println!(
                     "{}  {status}{}  {}{extra}",
                     it.id,
-                    &it.created_at[..16.min(it.created_at.len())],
+                    crate::localtime::minutes(&it.created_at, &tz),
                     first_line(&it.text, 70)
                 );
             }
@@ -165,7 +166,11 @@ pub async fn show(base: &str, id: &str, json: bool) -> ExitCode {
                 None => it.source.channel.clone(),
             };
             println!("source: {src}");
-            println!("captured: {}", it.created_at);
+            let tz = crate::localtime::user_zone(&d).await;
+            println!(
+                "captured: {}",
+                crate::localtime::minutes(&it.created_at, &tz)
+            );
             if let Some(due) = describe_due(&it) {
                 println!("suggested date: {due}");
             }

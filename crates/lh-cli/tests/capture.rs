@@ -172,6 +172,34 @@ fn module_off_hint() {
     assert_eq!(e.items(&[]).len(), 2);
 }
 
+/// cli-capture "Times in the user's zone": `lh inbox list` and `lh inbox show` print the capture
+/// time in `time.tz` (Europe/Moscow here), not UTC, whatever the process zone is.
+#[test]
+fn times_in_the_users_zone() {
+    let e = Env::start();
+    e.lh().args(["capture", "тест времени"]).assert().success();
+    let it = e.items(&[]).remove(0);
+    let utc: jiff::Timestamp = it.created_at.parse().unwrap();
+    let local = utc
+        .to_zoned_datetime(jiff::tz::TimeZone::get("Europe/Moscow").unwrap())
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string();
+    let in_utc = utc
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%d %H:%M")
+        .to_string();
+    assert_ne!(local, in_utc);
+    for args in [vec!["inbox", "list"], vec!["inbox", "show", it.id.as_str()]] {
+        e.lh()
+            .env("TZ", "UTC")
+            .args(&args)
+            .assert()
+            .success()
+            .stdout(contains(local.as_str()))
+            .stdout(contains(in_utc.as_str()).not());
+    }
+}
+
 /// cli-capture "List and remove".
 #[test]
 fn list_and_remove() {

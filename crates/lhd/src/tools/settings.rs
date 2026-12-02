@@ -19,12 +19,16 @@ pub const PROTECTED: &[&str] = &["tools", "mcp", "backup", "memory.engine"];
 /// Checks that need the daemon (the model provider of `default_model`).
 pub type Extra = Arc<dyn Fn(&SettingsFile) -> Result<(), String> + Send + Sync>;
 
+/// `(name, module, part)` of a module-scoped tool.
+pub type ScopedTool = (String, String, Option<String>);
+
 /// Shared by both tools.
 pub struct SettingsTools {
     pub settings: Settings,
     pub modules: Arc<ModuleRegistry>,
-    /// `(name, module, part)` of module tools, for describing module toggles.
-    pub scoped: Vec<(String, String, Option<String>)>,
+    /// `(name, module, part)` of module tools, for describing module toggles. Filled once the
+    /// whole tool registry is built (module tools are registered after the settings tools).
+    pub scoped: Arc<std::sync::OnceLock<Vec<ScopedTool>>>,
     pub extra: Extra,
 }
 
@@ -157,7 +161,11 @@ impl SettingsTools {
                 };
                 out.push_str(&format!(
                     "\n\n{verb}: {}",
-                    self.modules.describe(m, part, &self.scoped)
+                    self.modules.describe(
+                        m,
+                        part,
+                        self.scoped.get().map(Vec::as_slice).unwrap_or_default(),
+                    )
                 ));
             }
         }

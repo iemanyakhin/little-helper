@@ -423,12 +423,13 @@ pub async fn threads(base: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(l) => {
+            let tz = crate::localtime::user_zone(&d).await;
             for t in l.threads {
                 println!(
                     "{}  {:<7}  {}  {}",
                     t.id,
                     t.status.as_str(),
-                    t.updated_at,
+                    crate::localtime::minutes(&t.updated_at, &tz),
                     t.title.as_deref().unwrap_or("(untitled)")
                 );
             }

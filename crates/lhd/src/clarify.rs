@@ -35,6 +35,8 @@ pub const BATCH_MAX: usize = 50;
 const MAX_FIELD_CHARS: usize = 300;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_CONTEXT_CHARS: usize = 40;
+/// Warning of an accept with `remember_rule` whose ambiguity has no rule (e.g. a bare hour).
+pub const NO_RULE_WARNING: &str = "no rule was saved: this kind of ambiguity has no rule to remember; the chosen date applies to this item only";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClarifyError {
@@ -868,19 +870,21 @@ impl Clarify {
                 fields.kind
             )));
         }
+        let mut warnings = Vec::new();
         let rule = if req.remember_rule {
             let Some(c) = &chosen else {
                 return Err(ClarifyError::Invalid(
                     "`remember_rule` needs `due` set to one of the candidates of an ambiguous due date".into(),
                 ));
             };
-            let Some(o) = base.rule_options.iter().find(|o| &o.value == c) else {
-                return Err(ClarifyError::Invalid(
-                    "this ambiguity has no rule to remember; the choice applies to this item only"
-                        .into(),
-                ));
-            };
-            Some(o.clone())
+            // e.g. a bare hour «в 7»: no rule to store; the choice still applies to this item
+            match base.rule_options.iter().find(|o| &o.value == c) {
+                Some(o) => Some(o.clone()),
+                None => {
+                    warnings.push(NO_RULE_WARNING.to_string());
+                    None
+                }
+            }
         } else {
             None
         };
@@ -1004,7 +1008,13 @@ impl Clarify {
             };
             match self.time.memory.add(f).await {
                 Ok(fact) => rule_fact_id = Some(fact.id),
-                Err(e) => tracing::warn!("cannot store the time rule: {e}"),
+                Err(e) => {
+                    tracing::warn!("cannot store the time rule: {e}");
+                    warnings.push(
+                        "the time rule could not be saved; the choice applies to this item only"
+                            .into(),
+                    );
+                }
             }
         }
         Ok(ClarifyOutcome {
@@ -1013,6 +1023,7 @@ impl Clarify {
             project,
             example_saved,
             rule_fact_id,
+            warnings,
         })
     }
 

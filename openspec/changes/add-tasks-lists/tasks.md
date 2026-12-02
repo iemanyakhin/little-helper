@@ -40,6 +40,8 @@
   7. `lh chat "что мне сделать сейчас, у меня 15 минут и я на телефоне"` → the model calls `tasks_now`; `lh chat "отметь звонок Олегу выполненным"` → `task_update` approval names the item.
   8. `lh module disable productivity`; `lh done <id>` exits 1 with the hint; `lh actions` still lists.
 
+  Result 2026-12-02 (chatgpt/gpt-6-luna, test data created over the API and deleted afterwards): steps 1–8 pass. 2: groups by context; `--context @телефон --time 15m --energy low` ranked the overdue call first, then «Написать маме», with reasons; the stalled project was flagged. 3–4: `lh done` on the project's last action printed the hint and `lh projects` marked both projects. 5: overdue follow-up marked in `lh waiting`; `lh someday` lists. 6: `/v1/now?energy=low` returns reasons and `stalled_projects`. 7: the model called `tasks_now` with context and time and answered with the overdue call first; «отметь звонок Олегу выполненным» → `tasks_list` then `task_update` with an approval naming the item. 8: module off → `lh done` exit 1 with the hint, `lh actions` still lists.
+
 ## 7. Not in this change
 
 - Available time from the calendar (B6/B7), importance, areas, recurring actions, follow-up drafts, weekly review, desktop screens, Markdown export, the `lh-tasks` crate.

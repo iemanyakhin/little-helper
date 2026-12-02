@@ -29,6 +29,13 @@ A tool that belongs to a module SHALL be offered to the model only while the mod
 - **WHEN** the module is off and the model calls one of its tools
 - **THEN** the tool does not run and the model gets an error result saying the module is off
 
+### Requirement: Off modules named in the prompt
+While a module is off, the system prompt of every chat model call SHALL carry one line naming the module, what is unavailable and how to enable it (Settings → Modules or a phrase such as «включи модуль продуктивности»), so the assistant suggests enabling it instead of improvising. No tools SHALL be added for it; the line SHALL be absent while the module is on.
+
+#### Scenario: Off module named in the prompt
+- **WHEN** the productivity module is off and the user writes «разбери входящие», then the module is enabled and the user writes it again
+- **THEN** the first model request's system prompt says the module «Productivity and goals» is off and how to enable it, and lists none of its tools; the second has no such line
+
 ### Requirement: Partial toggles
 Each part SHALL be on by default and switchable with `modules.<id>.<part>`. Turning a part off SHALL deactivate only that part's screens, tools and jobs; the rest of the module stays active.
 

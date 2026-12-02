@@ -209,14 +209,16 @@ impl Daemon {
                         tracing::warn!(tool = %name, module = %module, "tool scoped to an unknown module or part; it is never offered");
                     }
                 }
-                // Settings tools describe module toggles with the module tools registered so far.
+                // Settings tools describe module toggles with every module tool; the list is
+                // filled below, once the registry is complete.
+                let scoped = Arc::new(std::sync::OnceLock::new());
                 let st = Arc::new(tools::settings::SettingsTools {
                     settings: settings.clone(),
                     modules: modules.clone(),
-                    scoped: r.scoped(),
+                    scoped: scoped.clone(),
                     extra: Arc::new(settings_api::daemon_checks(o.models.clone())),
                 });
-                Arc::new(tools::time::register(
+                let full = Arc::new(tools::time::register(
                     r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
                         .with(Arc::new(tools::memory::Forget::new(memory.clone())))
                         .with(Arc::new(tools::memory::Search::new(memory.clone())))
@@ -268,7 +270,9 @@ impl Daemon {
                             Arc::new(tools::tasks::TaskUpdate(tasks.clone())),
                         ),
                     time.clone(),
-                ))
+                ));
+                let _ = scoped.set(full.scoped());
+                full
             }
             Err(shared) => {
                 tracing::warn!("tool registry is shared; memory tools not registered");

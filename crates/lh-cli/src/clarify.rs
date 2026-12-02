@@ -260,6 +260,9 @@ pub async fn clarify(base: &str, ids: &[String], json: bool) -> ExitCode {
             match d.accept_card(&it.id, &req).await {
                 Ok(o) => {
                     println!("{}", outcome_text(&o));
+                    for w in &o.warnings {
+                        eprintln!("  warning: {w}");
+                    }
                     if done {
                         t.done += 1;
                     } else {
@@ -301,6 +304,9 @@ pub async fn accept(base: &str, id: &str, a: AcceptArgs) -> ExitCode {
         }
         Ok(o) => {
             println!("{}", outcome_text(&o));
+            for w in &o.warnings {
+                eprintln!("warning: {w}");
+            }
             ExitCode::SUCCESS
         }
         Err(f) => report(f, d.base()),

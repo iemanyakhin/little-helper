@@ -36,3 +36,5 @@
   2. `lh calendar list` shows the iCloud calendars; `lh calendar events --days 14` matches; a recurring event with a deleted occurrence is shown without it.
   3. Wrong password → `auth_failed`, nothing stored. Wi-Fi off → `lh calendar events` shows cached events marked stale.
   4. `lh calendar disconnect <id>` → the account disappears and `security find-generic-password -s "Little Helper" -a calendar:<id>` finds nothing.
+
+  Result 2026-12-02 (MacBook Pro, signed dev build): 4.2 passes — the user granted access via `lh calendar connect eventkit`; `lh calendar list` shows 9 calendars (iCloud, Google, subscribed, birthdays); `lh calendar events` lists today's events with locations; `lh brief --now` includes them. Found and fixed: multi-line locations broke the one-event-per-line CLI output (now collapsed; unit test `multi_line_location_printed_on_one_line`). 4.3 (real CalDAV account) not run yet: no CalDAV account is set up; Linux path covered by mock-server tests.

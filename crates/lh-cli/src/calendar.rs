@@ -173,9 +173,11 @@ fn line(e: &CalendarEvent) -> (String, String) {
             format!("{s} → {} {t}", heading(end_day))
         }
     };
-    let mut l = format!("  {when}  {}", e.title);
+    // titles and locations can hold newlines (multi-line addresses): keep one event per line
+    let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut l = format!("  {when}  {}", one_line(&e.title));
     if let Some(loc) = &e.location {
-        l.push_str(&format!(" — {loc}"));
+        l.push_str(&format!(" — {}", one_line(loc)));
     }
     l.push_str(&format!("  [{}]", e.calendar));
     match e.status.as_str() {
@@ -304,4 +306,35 @@ async fn connect(d: &Daemon, source: ConnectSource) -> Result<ExitCode, Failure>
         println!("  {}  {}", c.id, c.name);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_line_location_printed_on_one_line() {
+        let e = CalendarEvent {
+            calendar_id: "c".into(),
+            account_id: "a".into(),
+            calendar: "Домашний".into(),
+            uid: "u".into(),
+            instance: "i".into(),
+            title: "Встреча".into(),
+            location: Some("Кутузовский проезд, 36\nMoscow\nRussia".into()),
+            start: "2026-12-02T17:30:00+03:00".into(),
+            end: "2026-12-02T18:30:00+03:00".into(),
+            all_day: false,
+            tz: None,
+            status: "confirmed".into(),
+            busy: true,
+            recurring: false,
+        };
+        let (_, l) = line(&e);
+        assert!(!l.contains('\n'), "{l}");
+        assert!(
+            l.contains("— Кутузовский проезд, 36 Moscow Russia  [Домашний]"),
+            "{l}"
+        );
+    }
 }

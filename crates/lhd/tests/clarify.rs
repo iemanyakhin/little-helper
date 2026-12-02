@@ -356,6 +356,46 @@ async fn choose_and_remember() {
     assert_eq!(due.value.as_deref(), Some("2026-12-17"), "{due:?}");
 }
 
+/// tasks-clarify "Remember on an ambiguity without a rule": a bare hour has candidates but no
+/// rule; `remember_rule` accepts with the chosen date and warns that no rule was saved.
+#[tokio::test]
+async fn remember_on_an_ambiguity_without_a_rule() {
+    let (h, _clock) = start_at(ON, monday()).await;
+    let it = captured(&h, "позвонить Олегу в 7").await;
+    let card = clarify(
+        &h,
+        &it.id,
+        &answer(
+            "action",
+            Some("Позвонить Олегу"),
+            None,
+            Some("@телефон"),
+            Some("в 7"),
+            None,
+            None,
+            Some(10),
+        ),
+    )
+    .await;
+    let due = card.suggestion.fields.due.clone().expect("due");
+    assert_eq!(due.value, None, "{due:?}");
+    assert_eq!(due.candidates.len(), 2, "{due:?}");
+    assert!(card.suggestion.rule_options.is_empty(), "{card:?}");
+    let chosen = due.candidates[1].clone();
+    let o: ClarifyOutcome = ok(accept(
+        &h,
+        &it.id,
+        json!({"edit": {"due": chosen}, "remember_rule": true}),
+    )
+    .await)
+    .await;
+    let item = o.item.expect("item");
+    assert_eq!(item.due.unwrap().value.as_deref(), Some(chosen.as_str()));
+    assert_eq!(o.inbox.status, "processed");
+    assert_eq!(o.rule_fact_id, None);
+    assert_eq!(o.warnings, [lhd::clarify::NO_RULE_WARNING]);
+}
+
 /// tasks-clarify "Done at once".
 #[tokio::test]
 async fn done_at_once() {
