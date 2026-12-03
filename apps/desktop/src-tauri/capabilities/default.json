@@ -151,6 +151,7 @@
     "allow-calendar-connect-eventkit",
     "allow-stt-transcribe",
     "allow-stt-model-status",
-    "allow-stt-model-download"
+    "allow-stt-model-download",
+    "allow-save-export"
   ]
 }

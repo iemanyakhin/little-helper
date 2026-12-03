@@ -361,6 +361,11 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Could not answer: something went wrong inside the assistant. Try again; if it keeps happening, open the app.",
     ),
     (
+        "telegram.diagram_note",
+        "📊 Диаграмма — в приложении",
+        "📊 Diagram — open the app",
+    ),
+    (
         "telegram.chat_empty",
         "Ассистент ничего не ответил.",
         "The assistant gave no answer.",

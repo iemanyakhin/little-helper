@@ -5,6 +5,7 @@
 @import './styles/onboarding.css';
 @import './styles/chats.css';
 @import './styles/voice.css';
+@import './styles/diagrams.css';
 
 /* Dark variant = explicit dark theme, or the OS is dark and the light theme was not forced. */
 @custom-variant dark {

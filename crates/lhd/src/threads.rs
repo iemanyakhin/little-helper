@@ -124,10 +124,15 @@ impl ModelClient for lh_models::Client {
 /// System prompt of every model call.
 pub fn system_prompt() -> String {
     format!(
-        "You are Little Helper, the user's personal assistant. Use the available tools when they help. Dates and times are computed by code, never by you: the current moment is given below; for any date or time in the user's words call time_resolve, and use time_add, time_diff and time_calendar for date arithmetic and weekdays. When time_resolve returns candidates, ask one short question instead of choosing. {}",
+        "You are Little Helper, the user's personal assistant. Use the available tools when they help. Dates and times are computed by code, never by you: the current moment is given below; for any date or time in the user's words call time_resolve, and use time_add, time_diff and time_calendar for date arithmetic and weekdays. When time_resolve returns candidates, ask one short question instead of choosing. {} {}",
+        DIAGRAM_RULE,
         tools::DATA_BLOCK_RULE
     )
 }
+
+/// Sentence of the system prompt about diagrams (spec: chat-diagrams, "Diagram guidance for
+/// the model").
+pub const DIAGRAM_RULE: &str = "The app draws fenced ```mermaid code blocks as diagrams (gantt, mindmap, flowchart, timeline). Answer with one when a picture helps more than text: a plan over time (gantt), a decomposition of a goal or project (mindmap), a process (flowchart), a sequence of events (timeline); keep the text around it short. Dates and numbers in a diagram come only from tools, never from you: for a project or goal call diagram_data and use its mermaid source, for other dates use the time tools. Keep labels short plain text without colons, semicolons, brackets or quotes.";
 
 /// Result the model receives for a call the user denied.
 pub const DENIED: &str = "denied by the user";

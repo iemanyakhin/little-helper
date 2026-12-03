@@ -146,4 +146,5 @@ pub const COMMANDS: &[&str] = &[
     "stt_transcribe",
     "stt_model_status",
     "stt_model_download",
+    "save_export",
 ];

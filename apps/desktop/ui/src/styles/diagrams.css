@@ -1,0 +1,9 @@
+/* Mermaid diagrams in answers (change add-chat-diagrams): a bordered frame on the surface with
+   a small toolbar; wide diagrams scroll inside the frame. */
+@layer components {
+  .diagram { margin: 0 0 var(--lh-space-2); border: 1px solid var(--lh-border-subtle); border-radius: var(--lh-radius-md); background: var(--lh-bg-surface); overflow: hidden; }
+  .diagram-toolbar { display: flex; gap: 2px; justify-content: flex-end; padding: 2px 4px; border-bottom: 1px solid var(--lh-border-subtle); background: var(--lh-bg-app); }
+  .diagram-canvas { overflow-x: auto; padding: var(--lh-space-3); }
+  .diagram-canvas svg { display: block; max-width: none; height: auto; margin: 0 auto; }
+  .diagram > pre.code { border-radius: 0; }
+}
