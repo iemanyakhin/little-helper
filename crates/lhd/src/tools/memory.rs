@@ -1,6 +1,7 @@
 //! Agent memory tools (spec: memory-facts, "Agent memory tools"; design §7): `memory_remember`
-//! and `memory_forget`, both risk `write`, so the user approves each call; the approval card
-//! shows the exact fact text. Neither can erase. `memory_search` (risk `read`; spec:
+//! and `memory_forget`, both risk `write`. After an explicit «запомни»/«забудь» they run
+//! without a card and report «Запомнил: … · Отменить» (change undoable-actions); otherwise a
+//! remembered fact becomes a suggestion and forgetting asks, the card showing the exact text. Neither can erase. `memory_search` (risk `read`; spec:
 //! memory-retrieval, "Search tool") looks facts up, with history on request.
 
 use lh_core::tr;
@@ -125,7 +126,7 @@ impl Tool for Remember {
     }
 
     fn description(&self) -> &str {
-        "Save one durable fact about the user to long-term memory (the user approves it first). Use it when the user asks you to remember something, or states a lasting preference, rule or fact about themselves. Write the fact as one short sentence in the user's language, without a subject (\"Не пьёт кофе\", \"Prefers dark mode\"). Returns {fact_id, text}."
+        "Save one durable fact about the user to long-term memory. Use it when the user asks you to remember something (stored at once, the user can undo it), or states a lasting preference, rule or fact about themselves (then it becomes a suggestion the user confirms). Write the fact as one short sentence in the user's language, without a subject (\"Не пьёт кофе\", \"Prefers dark mode\"). Returns {fact_id, text}."
     }
 
     fn parameters(&self) -> Value {
@@ -144,6 +145,14 @@ impl Tool for Remember {
 
     fn risk(&self) -> Risk {
         Risk::Write
+    }
+
+    /// No card (ux-research §6.2 group B): an explicit «запомни» is stored at once with
+    /// «Отменить»; otherwise the fact becomes a suggestion in «Предложено запомнить». Only a
+    /// project-scope fact the user did not ask for still asks (suggestions are user-scope).
+    fn without_asking(&self, args: &Value, ctx: &ToolCtx) -> bool {
+        crate::undo::explicit_memory_request(&ctx.user_text, false)
+            || args.get("scope").and_then(Value::as_str) != Some("project")
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
@@ -212,6 +221,8 @@ impl Tool for Remember {
                 } else {
                     f.text.clone()
                 };
+                ctx.done
+                    .push(tr!(ctx.lang, "done.remember_dup", text = shown), None);
                 return Ok(json!({
                     "already_remembered": true,
                     "fact_id": f.id,
@@ -225,6 +236,38 @@ impl Tool for Remember {
             }
             let private = p.persons.is_some() || extract::sensitive(&text);
             let person = p.person.clone();
+            let explicit = crate::undo::explicit_memory_request(&ctx.user_text, false);
+            if !explicit && p.scope == lh_memory::USER_SCOPE {
+                // not asked for: a suggestion the user confirms in Memory
+                let c = self
+                    .memory
+                    .propose(
+                        vec![extract::Draft {
+                            text: text.clone(),
+                            kind: p.kind,
+                            entities: p.entities.clone(),
+                            private,
+                            replaces: None,
+                        }],
+                        &ctx.thread_id,
+                        ctx.event_seq,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .pop()
+                    .ok_or("the suggestion was not stored")?;
+                ctx.done.push(
+                    tr!(ctx.lang, "done.remember_suggested", text = text),
+                    Some(crate::undo::UndoOp::CandidateReject { id: c.id.clone() }),
+                );
+                return Ok(json!({
+                    "suggested": true,
+                    "candidate_id": c.id,
+                    "text": text,
+                    "message": "The user did not ask to remember this, so it was saved as a suggestion: the user confirms it in Memory → «Предложено запомнить». Tell the user so in one short sentence.",
+                })
+                .to_string());
+            }
             let f = NewFact {
                 text,
                 kind: p.kind,
@@ -240,6 +283,12 @@ impl Tool for Remember {
                 scope: p.scope,
             };
             let fact = self.memory.add(f).await.map_err(|e| e.to_string())?;
+            ctx.done.push(
+                tr!(ctx.lang, "done.remember", text = fact.text),
+                Some(crate::undo::UndoOp::FactErase {
+                    id: fact.id.clone(),
+                }),
+            );
             let mut out = json!({"fact_id": fact.id, "text": fact.text});
             if let Some(e) = person.as_deref().and_then(|id| dir.get(id)) {
                 out["person"] = json!({"id": e.id, "name": e.name});
@@ -269,7 +318,7 @@ impl Tool for Forget {
     }
 
     fn description(&self) -> &str {
-        "Stop remembering one fact (the user approves it first). The fact is no longer current but stays in the history. Use the fact id from a memory_remember result or from memory shown to you."
+        "Stop remembering one fact (when the user said to forget it, at once with undo; otherwise the user approves it first). The fact is no longer current but stays in the history. Use the fact id from a memory_remember result or from memory shown to you."
     }
 
     fn parameters(&self) -> Value {
@@ -287,6 +336,11 @@ impl Tool for Forget {
         Risk::Write
     }
 
+    /// No card when the user said «забудь» (group B); the fact can be brought back.
+    fn without_asking(&self, _args: &Value, ctx: &ToolCtx) -> bool {
+        crate::undo::explicit_memory_request(&ctx.user_text, true)
+    }
+
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
         self.prepare_in(args, &ToolCtx::default())
     }
@@ -300,10 +354,18 @@ impl Tool for Forget {
         }
     }
 
-    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let id = args["fact_id"].as_str().unwrap_or("");
+            let before = self.memory.get(id).await.map_err(|e| e.to_string())?;
             let f = self.memory.forget(id).await.map_err(|e| e.to_string())?;
+            // a private fact's text never goes to a cloud model, but the line is for the user
+            ctx.done.push(
+                tr!(ctx.lang, "done.forget", text = f.text),
+                Some(crate::undo::UndoOp::FactRestore {
+                    fact: Box::new(before),
+                }),
+            );
             Ok(json!({"forgotten": f.id, "text": f.text}).to_string())
         })
     }

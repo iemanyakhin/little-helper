@@ -128,7 +128,7 @@ async fn handle(
             }
             Json(json!({"ok": true, "result": {"message_id": body["message_id"], "text": text}})).into_response()
         }
-        "answerCallbackQuery" | "sendChatAction" => Json(json!({"ok": true, "result": true})).into_response(),
+        "answerCallbackQuery" | "sendChatAction" | "setMyCommands" => Json(json!({"ok": true, "result": true})).into_response(),
         _ => err(StatusCode::NOT_FOUND, "Not Found"),
     }
 }

@@ -88,6 +88,8 @@ impl From<reqwest::Error> for Error {
 /// One item of a thread stream: a committed journal event or an ephemeral text delta.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+// Events dominate the stream, so boxing them would only add an allocation per item.
+#[allow(clippy::large_enum_variant)]
 pub enum StreamItem {
     Event(ThreadEvent),
     Delta(TextDelta),

@@ -40,6 +40,61 @@ pub fn question(text: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+/// Button data of «Это вопрос — ответить» under a capture: `q:<inbox item id>`.
+const CB_QUESTION: &str = "q:";
+/// Button data of «Отменить» under a done action: `u:<undo id>`.
+const CB_UNDO: &str = "u:";
+
+/// Whether a captured text reads like a question to the assistant (it ends with «?» or starts
+/// with a question word), so the capture reply offers to answer it (change telegram-ux-p1).
+pub fn looks_like_question(text: &str) -> bool {
+    let t = text.trim();
+    if t.ends_with('?') || t.ends_with('？') {
+        return true;
+    }
+    let first = lh_memory::fold(t.split_whitespace().next().unwrap_or(""));
+    const WORDS: &[&str] = &[
+        "что",
+        "как",
+        "когда",
+        "сколько",
+        "где",
+        "куда",
+        "почему",
+        "зачем",
+        "кто",
+        "какой",
+        "какая",
+        "какое",
+        "какие",
+        "можно",
+        "what",
+        "how",
+        "when",
+        "where",
+        "why",
+        "who",
+        "which",
+    ];
+    WORDS.contains(&first.trim_matches(|c: char| !c.is_alphanumeric()))
+}
+
+/// The keyboard under a capture that looks like a question.
+pub fn question_keyboard(item_id: &str, lang: Lang) -> Value {
+    json!({"inline_keyboard": [[{
+        "text": t(lang, "telegram.answer_question"),
+        "callback_data": format!("{CB_QUESTION}{item_id}"),
+    }]]})
+}
+
+/// The keyboard under a done action that can be undone.
+pub fn undo_keyboard(undo_id: &str, lang: Lang) -> Value {
+    json!({"inline_keyboard": [[{
+        "text": t(lang, "telegram.undo"),
+        "callback_data": format!("{CB_UNDO}{undo_id}"),
+    }]]})
+}
+
 // ---- Markdown → MarkdownV2 (pure) ----
 
 /// Escape what MarkdownV2 requires inside `code` and ```pre``` entities.
@@ -220,7 +275,7 @@ pub fn parse_callback(data: &str) -> Option<(u64, Decision)> {
 
 fn decision_note(d: Decision, lang: Lang) -> &'static str {
     match d {
-        Decision::Allow => t(lang, "telegram.approved_allow"),
+        Decision::Allow | Decision::AllowProject => t(lang, "telegram.approved_allow"),
         Decision::Deny => t(lang, "telegram.approved_deny"),
         Decision::AllowThread => t(lang, "telegram.approved_thread"),
     }
@@ -540,6 +595,27 @@ impl Telegram {
                     decision,
                     ..
                 } if mine(&turn_id) => self.approval_resolved(token, &call_id, decision).await,
+                // «Сделано · Отменить» as its own message with a button (change
+                // telegram-ux-p1)
+                EventKind::ActionDone {
+                    turn_id,
+                    summary,
+                    undo_id,
+                    ..
+                } if mine(&turn_id) => {
+                    if s.dirty {
+                        self.flush_when_allowed(token, &mut s).await;
+                    }
+                    let kb = undo_id.as_deref().map(|id| undo_keyboard(id, lang));
+                    let text = format!("✓ {summary}");
+                    if let Err(e) = self
+                        .api
+                        .send(token, chat, &text, false, None, kb.as_ref())
+                        .await
+                    {
+                        tracing::warn!("telegram: done line not sent: {e}");
+                    }
+                }
                 EventKind::TurnFinished { turn_id, .. } if mine(&turn_id) => break,
                 EventKind::TurnFailed { turn_id, class, .. } if mine(&turn_id) => {
                     tracing::warn!(thread = %thread, class = %class, "telegram: the answer failed");
@@ -694,7 +770,7 @@ impl Telegram {
     }
 
     /// A button press. Only the owner's chat may resolve approvals.
-    pub(super) async fn callback(&self, token: &str, update: i64, q: CallbackQuery) {
+    pub(super) async fn callback(self: &Arc<Self>, token: &str, update: i64, q: CallbackQuery) {
         let owner = self.owner().await;
         let chat = q.message.as_ref().map(|m| m.chat.id);
         let from_owner = owner
@@ -709,6 +785,13 @@ impl Telegram {
             return;
         }
         let lang = self.lang();
+        let data = q.data.clone().unwrap_or_default();
+        if let Some(id) = data.strip_prefix(CB_QUESTION) {
+            return self.answer_captured(token, &q, id).await;
+        }
+        if let Some(id) = data.strip_prefix(CB_UNDO) {
+            return self.undo_pressed(token, &q, id).await;
+        }
         let parsed = q.data.as_deref().and_then(parse_callback);
         let target = parsed.and_then(|(n, d)| {
             let map = self.chat.shown.lock().expect("shown");
@@ -743,6 +826,67 @@ impl Telegram {
                     .api
                     .edit(token, m.chat.id, m.message_id, &text, false, None)
                     .await;
+            }
+        }
+    }
+
+    /// «Это вопрос — ответить»: the capture leaves the Inbox and goes to the assistant.
+    async fn answer_captured(self: &Arc<Self>, token: &str, q: &CallbackQuery, item_id: &str) {
+        let lang = self.lang();
+        let item = self
+            .inbox
+            .get(item_id)
+            .await
+            .ok()
+            .filter(|i| i.status == "inbox");
+        let Some(item) = item else {
+            let _ = self
+                .api
+                .answer_callback(token, &q.id, t(lang, "telegram.approval_gone"))
+                .await;
+            return;
+        };
+        if let Err(e) = self.inbox.delete(&item.id).await {
+            tracing::warn!("telegram: capture not removed before the answer: {e}");
+        }
+        let _ = self.api.answer_callback(token, &q.id, "").await;
+        if let Some(m) = &q.message {
+            let text = m.text.clone().unwrap_or_default();
+            let _ = self
+                .api
+                .edit(token, m.chat.id, m.message_id, &text, false, None)
+                .await;
+            self.start_chat(token, m.chat.id, m.message_id, item.text);
+        }
+    }
+
+    /// «Отменить» under a done action.
+    async fn undo_pressed(&self, token: &str, q: &CallbackQuery, undo_id: &str) {
+        let lang = self.lang();
+        let Some(threads) = self.threads() else {
+            return;
+        };
+        match threads.undo(undo_id).await {
+            Ok(e) => {
+                let _ = self
+                    .api
+                    .answer_callback(token, &q.id, t(lang, "telegram.undone"))
+                    .await;
+                if let Some(m) = &q.message {
+                    let text = format!("{}: {}", t(lang, "telegram.undone"), e.summary);
+                    let _ = self
+                        .api
+                        .edit(token, m.chat.id, m.message_id, &text, false, None)
+                        .await;
+                }
+            }
+            Err(e) => {
+                tracing::info!("telegram: undo failed: {e}");
+                let text = match &e {
+                    ThreadsError::Conflict(code, _) => lh_core::errors::app_text(lang, code),
+                    _ => t(lang, "telegram.undo_failed").to_string(),
+                };
+                let _ = self.api.answer_callback(token, &q.id, &text).await;
             }
         }
     }
@@ -807,14 +951,41 @@ mod tests {
     }
 
     #[test]
+    fn question_detection_and_buttons() {
+        assert!(looks_like_question("что у меня завтра"));
+        assert!(looks_like_question("Когда встреча с Иваном"));
+        assert!(looks_like_question("купить хлеб?"));
+        assert!(!looks_like_question("купить хлеб"));
+        let kb = question_keyboard("abc", Lang::Ru);
+        assert_eq!(kb["inline_keyboard"][0][0]["text"], "Это вопрос — ответить");
+        assert_eq!(kb["inline_keyboard"][0][0]["callback_data"], "q:abc");
+        let kb = undo_keyboard(&"0".repeat(36), Lang::Ru);
+        let data = kb["inline_keyboard"][0][0]["callback_data"]
+            .as_str()
+            .unwrap();
+        assert!(data.len() <= 64, "Telegram allows 64 bytes");
+        assert_eq!(kb["inline_keyboard"][0][0]["text"], "Отменить");
+    }
+
+    #[test]
+    fn bot_command_menu() {
+        let c = super::super::bot_commands(Lang::Ru);
+        let names: Vec<&str> = c
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["command"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["chat", "capture", "inbox", "brief", "stop", "help"]);
+        assert_eq!(c[2]["description"], "Что во «Входящих»");
+    }
+
+    #[test]
     fn approval_buttons() {
         let kb = approval_keyboard(7, Lang::Ru);
         assert_eq!(kb["inline_keyboard"][0][0]["text"], "Разрешить");
         assert_eq!(kb["inline_keyboard"][0][1]["text"], "Отклонить");
-        assert_eq!(
-            kb["inline_keyboard"][1][0]["text"],
-            "Разрешить в этой ветке"
-        );
+        assert_eq!(kb["inline_keyboard"][1][0]["text"], "Разрешать сегодня");
         assert_eq!(kb["inline_keyboard"][1][0]["callback_data"], "ap:7:t");
         assert_eq!(parse_callback("ap:7:a"), Some((7, Decision::Allow)));
         assert_eq!(parse_callback("ap:7:d"), Some((7, Decision::Deny)));

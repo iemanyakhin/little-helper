@@ -246,3 +246,42 @@ async fn file_changed_after_the_diff_is_not_overwritten() {
     assert_eq!(std::fs::read(&file).unwrap(), changed);
     assert_eq!(versions(&root), 0);
 }
+
+/// office-edit "Office edit undone from the chat" (change undoable-actions).
+#[tokio::test]
+async fn office_edit_undone_from_the_chat() {
+    let (h, root) = start().await;
+    let file = root.join("Бюджет.xlsx");
+    let original = std::fs::read(&file).unwrap();
+    let t = h.create().await;
+    h.say(&t.id, "поставь связь 1800", Some(M)).await;
+    h.calls.next().await.call_tools(&[(
+        "e1",
+        "office_edit",
+        json!({"path": "Бюджет.xlsx", "ops": [{"op": "set_cell", "cell": "Бюджет!C4", "value": 1800}]}),
+    )]);
+    h.wait_event(&t.id, |k| k.type_name() == "approval_requested")
+        .await;
+    assert_eq!(h.approve(&t.id, "e1", "allow").await, 200);
+    h.calls.next().await.answer(&["Готово."]);
+    let evs = h.wait_until(&t.id, is_end).await;
+    let undo_id = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            lh_proto::EventKind::ActionDone {
+                summary, undo_id, ..
+            } => {
+                assert_eq!(summary, "Изменил документ Бюджет.xlsx");
+                undo_id.clone()
+            }
+            _ => None,
+        })
+        .expect("action_done with undo");
+    assert_ne!(std::fs::read(&file).unwrap(), original);
+    let r = h.post(&format!("/v1/undo/{undo_id}")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    // the version is marked undone: a second undo of it is refused
+    let r = h.post(&format!("/v1/undo/{undo_id}")).send().await.unwrap();
+    assert_eq!(r.status(), 409);
+}

@@ -140,6 +140,10 @@ pub enum Decision {
     Deny,
     /// Allow this call and later calls of the same tool in this thread.
     AllowThread,
+    /// Allow this call and later calls of the same tool in every conversation of the thread's
+    /// project (change undoable-actions); a thread without a project treats it as
+    /// `allow_thread`.
+    AllowProject,
 }
 
 impl Decision {
@@ -148,15 +152,18 @@ impl Decision {
             Decision::Allow => "allow",
             Decision::Deny => "deny",
             Decision::AllowThread => "allow_thread",
+            Decision::AllowProject => "allow_project",
         }
     }
 
-    /// `allow`, `deny`, `allow_thread` (or `allow-thread`).
+    /// `allow`, `deny`, `allow_thread` (or `allow-thread`), `allow_project` (or
+    /// `allow-project`).
     pub fn parse(s: &str) -> Option<Decision> {
         Some(match s {
             "allow" => Decision::Allow,
             "deny" => Decision::Deny,
             "allow_thread" | "allow-thread" => Decision::AllowThread,
+            "allow_project" | "allow-project" => Decision::AllowProject,
             _ => return None,
         })
     }
@@ -398,6 +405,13 @@ pub enum EventKind {
         /// untrusted-content rule overriding `allow_thread`, or a project policy.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// Several calls of one model step asked together (change undoable-actions): the app
+        /// shows them as one card with «Разрешить все (n)».
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        batch: Option<Box<ApprovalBatch>>,
+        /// Name of the thread's project when `allow_project` is offered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
     },
     ApprovalResolved {
         turn_id: String,
@@ -429,6 +443,67 @@ pub enum EventKind {
     GrantRevoked {
         tool: String,
     },
+    /// A call that changed the user's data without asking, or after an approval, finished
+    /// (change undoable-actions): a localized one-line `summary` («Добавил задачу „…“») and,
+    /// while it can be undone, the undo entry and when it expires.
+    ActionDone {
+        turn_id: String,
+        call_id: String,
+        tool: String,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at: Option<String>,
+    },
+    /// The user undid an action (`POST /v1/undo/{id}`).
+    ActionUndone {
+        undo_id: String,
+        call_id: String,
+        summary: String,
+    },
+}
+
+/// Calls asked together in one card: an id shared by the batch and its size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalBatch {
+    pub id: String,
+    pub size: u32,
+}
+
+/// One undoable action (`GET /v1/undo`, change undoable-actions).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UndoEntry {
+    pub id: String,
+    pub thread_id: String,
+    pub turn_id: String,
+    pub call_id: String,
+    pub tool: String,
+    pub summary: String,
+    pub created_at: String,
+    pub expires_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone_at: Option<String>,
+}
+
+/// `GET /v1/undo` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UndoList {
+    pub entries: Vec<UndoEntry>,
+}
+
+/// A tool allowed in every conversation of a project (`allow_project`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectGrant {
+    pub workspace_id: String,
+    pub tool: String,
+    pub granted_at: String,
+}
+
+/// `GET /v1/workspaces/{id}/grants` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectGrants {
+    pub grants: Vec<ProjectGrant>,
 }
 
 impl EventKind {
@@ -460,13 +535,17 @@ impl EventKind {
             EventKind::MemoryContext { .. } => "memory_context",
             EventKind::TemporalFix { .. } => "temporal_fix",
             EventKind::GrantRevoked { .. } => "grant_revoked",
+            EventKind::ActionDone { .. } => "action_done",
+            EventKind::ActionUndone { .. } => "action_undone",
         }
     }
 
     /// The turn this event belongs to (none for `user_message`).
     pub fn turn_id(&self) -> Option<&str> {
         match self {
-            EventKind::UserMessage { .. } | EventKind::GrantRevoked { .. } => None,
+            EventKind::UserMessage { .. }
+            | EventKind::GrantRevoked { .. }
+            | EventKind::ActionUndone { .. } => None,
             EventKind::TurnStarted { turn_id, .. }
             | EventKind::AssistantMessage { turn_id, .. }
             | EventKind::TurnFinished { turn_id, .. }
@@ -478,7 +557,8 @@ impl EventKind {
             | EventKind::ApprovalResolved { turn_id, .. }
             | EventKind::SteerApplied { turn_id, .. }
             | EventKind::MemoryContext { turn_id, .. }
-            | EventKind::TemporalFix { turn_id, .. } => Some(turn_id),
+            | EventKind::TemporalFix { turn_id, .. }
+            | EventKind::ActionDone { turn_id, .. } => Some(turn_id),
         }
     }
 }

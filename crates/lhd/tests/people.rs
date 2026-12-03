@@ -523,29 +523,11 @@ async fn interaction_add_needs_approval() {
         "interaction_add",
         json!({"people": ["Олега"], "kind": "conversation", "when": "вчера"}),
     )]);
-    let evs = h
-        .wait_event(&th.id, |k| {
-            matches!(k, lh_proto::EventKind::ApprovalRequested { .. })
-        })
-        .await;
-    let description = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            lh_proto::EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert!(description.contains("разговор — Олег"), "{description}");
-    assert_eq!(
-        show(&h, "Олег").await.interactions.len(),
-        0,
-        "nothing before approval"
-    );
-    assert_eq!(h.approve(&th.id, "c1", "allow").await, 200);
     let c = h.calls.next().await;
     let (out, err) = c.result("c1");
     assert!(!err, "{out}");
     c.answer(&["ok"]);
+    let evs = h.wait_until(&th.id, is_end).await;
     let d = show(&h, "Олег").await;
     assert_eq!(d.interactions.len(), 1);
     assert_eq!(d.interactions[0].date, "2026-12-02");
@@ -553,6 +535,26 @@ async fn interaction_add_needs_approval() {
         d.interactions[0].source,
         lh_proto::people::InteractionSource::Chat { .. }
     ));
+    // no card; undo deletes the record (change undoable-actions)
+    assert!(
+        !evs.iter()
+            .any(|e| e.kind.type_name() == "approval_requested")
+    );
+    let undo_id = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            lh_proto::EventKind::ActionDone {
+                summary, undo_id, ..
+            } => {
+                assert_eq!(summary, "Записал встречу: Олег");
+                undo_id.clone()
+            }
+            _ => None,
+        })
+        .unwrap();
+    let r = h.post(&format!("/v1/undo/{undo_id}")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(show(&h, "Олег").await.interactions.len(), 0);
 }
 
 /// people "Calendar meetings count as contacts" (attendee emails).

@@ -62,6 +62,19 @@ pub(crate) const MD2_SPECIAL: &str = "_*[]()~`>#+-=|{}.!\\";
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 /// The `/help` text.
+/// The bot's command menu (`setMyCommands`), in the interface language.
+pub fn bot_commands(lang: Lang) -> Value {
+    let c = |cmd: &str, key: &'static str| json!({"command": cmd, "description": t(lang, key)});
+    json!([
+        c("chat", "telegram.cmd.chat"),
+        c("capture", "telegram.cmd.capture"),
+        c("inbox", "telegram.cmd.inbox"),
+        c("brief", "telegram.cmd.brief"),
+        c("stop", "telegram.cmd.stop"),
+        c("help", "telegram.cmd.help"),
+    ])
+}
+
 pub fn help(lang: Lang) -> &'static str {
     t(lang, "telegram.help")
 }
@@ -309,6 +322,15 @@ impl BotApi {
         reply_to: Option<i64>,
     ) -> Result<(), ApiError> {
         self.send(token, chat_id, text, markdown, reply_to, None)
+            .await
+            .map(|_| ())
+    }
+
+    /// `setMyCommands`: the command menu shown when the user types «/» (change
+    /// telegram-ux-p1).
+    pub async fn set_commands(&self, token: &str, lang: Lang) -> Result<(), ApiError> {
+        let body = json!({ "commands": bot_commands(lang) });
+        self.call::<bool>(token, "setMyCommands", &body, CALL_TIMEOUT)
             .await
             .map(|_| ())
     }
@@ -755,6 +777,10 @@ impl Telegram {
             };
             if !self.polling.swap(true, Ordering::SeqCst) {
                 tracing::info!("telegram: polling started");
+                // the command menu; best effort, the bot works without it
+                if let Err(e) = self.api.set_commands(&token, self.lang()).await {
+                    tracing::warn!("telegram: setMyCommands failed: {e}");
+                }
             }
             let got = tokio::select! {
                 _ = self.cancel.cancelled() => break,
@@ -855,7 +881,11 @@ impl Telegram {
                         Ok(_) => {
                             tracing::info!(chat, "telegram: paired with the owner chat");
                             let lang = self.lang();
-                            let hello = format!("{}\n\n{}", t(lang, "telegram.paired"), help(lang));
+                            let hello = format!(
+                                "{}\n\n{}",
+                                t(lang, "telegram.paired"),
+                                t(lang, "telegram.greeting")
+                            );
                             self.reply(token, chat, &hello, None).await;
                         }
                         Err(e) => tracing::error!("telegram: cannot store the owner: {e}"),
@@ -963,8 +993,15 @@ impl Telegram {
                 attachments: vec![],
             })
             .await;
+        let mut keyboard = None;
         let answer = match r {
-            Ok(it) => capture_reply(&it, self.inbox.module_enabled(), self.lang()),
+            Ok(it) => {
+                // a question captured by mistake: one press sends it to the assistant
+                if chat::looks_like_question(&it.text) {
+                    keyboard = Some(chat::question_keyboard(&it.id, self.lang()));
+                }
+                capture_reply(&it, self.inbox.module_enabled(), self.lang())
+            }
             Err(e) => {
                 tracing::warn!(message = message_id, "telegram: capture refused: {e}");
                 if too_long {
@@ -978,7 +1015,20 @@ impl Telegram {
                 }
             }
         };
-        self.reply(token, chat, &answer, Some(message_id)).await;
+        if let Err(e) = self
+            .api
+            .send(
+                token,
+                chat,
+                &answer,
+                false,
+                Some(message_id),
+                keyboard.as_ref(),
+            )
+            .await
+        {
+            tracing::warn!("telegram: reply failed: {e}");
+        }
     }
 
     /// The text for `/brief`: a brief built now (stored like any other), so it shows the

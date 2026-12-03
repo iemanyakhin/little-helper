@@ -41,10 +41,102 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Ближайшие выходные или следующие?",
         "This coming weekend or the one after?",
     ),
+    // ---- done actions (change undoable-actions): one line after a change, with «Отменить»
+    (
+        "done.inbox_add",
+        "Записал во «Входящие»: {text}",
+        "Added to the Inbox: {text}",
+    ),
+    (
+        "done.task_add",
+        "Добавил дело «{title}»",
+        "Added the task «{title}»",
+    ),
+    (
+        "done.task_complete",
+        "Отметил сделанным: «{title}»",
+        "Marked done: «{title}»",
+    ),
+    (
+        "done.task_update",
+        "Изменил дело «{title}»",
+        "Changed the task «{title}»",
+    ),
+    (
+        "done.reminder_add",
+        "Напомню {when}: {text}",
+        "I'll remind you {when}: {text}",
+    ),
+    (
+        "done.goal_checkin",
+        "Отметил прогресс: {goal}",
+        "Recorded progress: {goal}",
+    ),
+    (
+        "done.interaction_add",
+        "Записал встречу: {people}",
+        "Recorded the meeting: {people}",
+    ),
+    ("done.remember", "Запомнил: {text}", "Remembered: {text}"),
+    (
+        "done.remember_dup",
+        "Уже помню: {text}",
+        "Already remembered: {text}",
+    ),
+    (
+        "done.remember_suggested",
+        "Предложил запомнить: {text}",
+        "Suggested to remember: {text}",
+    ),
+    (
+        "done.forget",
+        "Больше не учитываю: {text}",
+        "No longer used: {text}",
+    ),
+    (
+        "done.office_edit",
+        "Изменил документ {name}",
+        "Edited the document {name}",
+    ),
+    ("telegram.undo", "Отменить", "Undo"),
+    ("telegram.undone", "↩ Отменено", "↩ Undone"),
+    (
+        "telegram.undo_failed",
+        "Отменить не получилось",
+        "Could not undo",
+    ),
+    (
+        "telegram.answer_question",
+        "Это вопрос — ответить",
+        "It's a question — answer",
+    ),
+    (
+        "telegram.greeting",
+        "Пишите сюда мысли и дела — они попадут во «Входящие». Чтобы спросить помощника, начните с «?», например: «? что у меня завтра». Команды — по «/».",
+        "Write thoughts and to-dos here: they go to the Inbox. To ask the assistant, start with «?», e.g. «? what do I have tomorrow». Commands: type «/».",
+    ),
+    (
+        "telegram.cmd.chat",
+        "Чат с помощником: on или off",
+        "Chat with the assistant: on or off",
+    ),
+    (
+        "telegram.cmd.capture",
+        "Записать мысль во «Входящие»",
+        "Capture a thought to the Inbox",
+    ),
+    (
+        "telegram.cmd.inbox",
+        "Что во «Входящих»",
+        "What is in the Inbox",
+    ),
+    ("telegram.cmd.brief", "Сводка на сегодня", "Today's brief"),
+    ("telegram.cmd.stop", "Остановить ответ", "Stop the answer"),
+    ("telegram.cmd.help", "Как пользоваться", "How to use"),
     // ---- approval cards
     (
         "approval.reason.untrusted",
-        "После чтения файла или страницы каждое внешнее действие подтверждается — защита от подсказок в документах. «Разрешить для этой ветки» здесь не действует.",
+        "После чтения файла или страницы каждое внешнее действие подтверждается — защита от подсказок в документах. «Разрешать в этом разговоре» здесь не действует.",
         "After a file or page was read, every external action is confirmed: this protects against instructions hidden in documents. \"Allow for this thread\" does not apply here.",
     ),
     (
@@ -288,15 +380,15 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("telegram.approve_deny", "Отклонить", "Deny"),
     (
         "telegram.approve_thread",
-        "Разрешить в этой ветке",
-        "Allow in this thread",
+        "Разрешать сегодня",
+        "Allow today",
     ),
     ("telegram.approved_allow", "✓ Разрешено", "✓ Allowed"),
     ("telegram.approved_deny", "✗ Отклонено", "✗ Denied"),
     (
         "telegram.approved_thread",
-        "✓ Разрешено в этой ветке",
-        "✓ Allowed in this thread",
+        "✓ Разрешено на сегодня",
+        "✓ Allowed for today",
     ),
     (
         "telegram.approval_gone",

@@ -34,6 +34,7 @@ pub const FEATURES: &[&str] = &[
     SEARCH_ALL,
     CHATGPT_LOGIN,
     THREAD_ORGANIZATION,
+    UNDO,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -73,6 +74,8 @@ pub const CHATGPT_LOGIN: &str = "chatgpt_login";
 /// add-chat-organization).
 pub const THREAD_ORGANIZATION: &str = "thread_organization";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
+/// `GET /v1/undo`, `POST /v1/undo/{id}`, project grants (change undoable-actions).
+pub const UNDO: &str = "undo";
 pub const SECRET_VAULT: &str = "secret_vault";
 
 /// Error code clients use when the daemon lacks what they need.
