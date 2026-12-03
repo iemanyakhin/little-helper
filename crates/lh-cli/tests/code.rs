@@ -25,7 +25,7 @@ impl CodexAuth for FakeAuth {
         Box::pin(async {
             Ok(CodexTokens {
                 access_token: "t".into(),
-                account_id: "a".into(),
+                account_id: Some("a".into()),
                 plan: None,
             })
         })

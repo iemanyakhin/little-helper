@@ -99,6 +99,8 @@ pub struct Options {
     pub fs_env: Option<Arc<tools::ToolEnv>>,
     /// ChatGPT tokens for Codex code tasks (`lhd` passes its sign-in; tests a fake).
     pub codex_auth: Option<Arc<dyn codex::CodexAuth>>,
+    /// Codex's own folder with its login (`auth.json`); default `~/.codex` (tests: a temp dir).
+    pub codex_user_dir: Option<PathBuf>,
     /// ChatGPT sign-in for `/v1/auth/chatgpt` and how the daemon opens its URL (`lhd`: the
     /// system browser; tests: a recorder).
     pub chatgpt: Option<Arc<lh_models::auth::chatgpt::ChatgptAuth>>,
@@ -124,6 +126,7 @@ impl Options {
             brief_telegram: None,
             fs_env: None,
             codex_auth: None,
+            codex_user_dir: None,
             chatgpt: None,
             open_url: None,
             run_scheduler: false,
@@ -170,6 +173,12 @@ impl Options {
     /// Use these ChatGPT tokens for Codex code tasks.
     pub fn with_codex_auth(mut self, auth: Arc<dyn codex::CodexAuth>) -> Options {
         self.codex_auth = Some(auth);
+        self
+    }
+
+    /// Look for Codex's own login in this folder instead of `~/.codex`.
+    pub fn with_codex_user_dir(mut self, dir: PathBuf) -> Options {
+        self.codex_user_dir = Some(dir);
         self
     }
 
@@ -577,6 +586,9 @@ impl Daemon {
             o.config_dir.clone(),
             o.data_dir.clone(),
             lh_platform::paths::home(),
+            o.codex_user_dir
+                .clone()
+                .unwrap_or_else(|| lh_platform::paths::codex_user_dir(&lh_platform::paths::home())),
             workspaces.clone(),
             router.clone(),
             o.codex_auth.clone(),

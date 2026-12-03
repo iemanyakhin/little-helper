@@ -13,14 +13,16 @@ use lh_proto::workspaces::CreatedWorkspace;
 use lhd::codex::{CodexAuth, CodexTokens};
 use serde_json::{Value, json};
 
-struct FakeAuth;
+/// A sign-in; `FakeAuth(false)` has a token without a ChatGPT account id.
+struct FakeAuth(bool);
 
 impl CodexAuth for FakeAuth {
     fn tokens(&self) -> BoxFuture<'_, Result<CodexTokens, String>> {
-        Box::pin(async {
+        let with_account = self.0;
+        Box::pin(async move {
             Ok(CodexTokens {
                 access_token: "tok-1".into(),
-                account_id: "acc-1".into(),
+                account_id: with_account.then(|| "acc-1".into()),
                 plan: Some("plus".into()),
             })
         })
@@ -35,6 +37,10 @@ fn script() -> String {
 }
 
 async fn start(auth: bool) -> Harness {
+    start_with(auth.then_some(FakeAuth(true))).await
+}
+
+async fn start_with(auth: Option<FakeAuth>) -> Harness {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
     std::fs::create_dir_all(home.join("config")).unwrap();
@@ -52,11 +58,13 @@ async fn start(auth: bool) -> Harness {
     )
     .unwrap();
     let (model, calls) = common::fake_model();
+    // Codex's own folder lives in the temp home, never the user's ~/.codex
+    let codex_dir = home.join(".codex");
     common::start_opts(dir, common::test_tools, model, calls, move |o| {
-        if auth {
-            o.with_codex_auth(Arc::new(FakeAuth))
-        } else {
-            o
+        let o = o.with_codex_user_dir(codex_dir);
+        match auth {
+            Some(a) => o.with_codex_auth(Arc::new(a)),
+            None => o,
         }
     })
     .await
@@ -124,16 +132,27 @@ fn sent<'a>(log: &'a [Value], method: &str) -> &'a Value {
 }
 
 fn with_log(h: &Harness) {
-    // the fake reads FAKE_CODEX_LOG; codex.yaml has no env, so wrap the command
+    with_env(h, &[], "");
+}
+
+/// The fake with a log and these environment variables (codex.yaml has no env, so the command
+/// is wrapped in `env`), plus extra codex.yaml lines; the log starts empty.
+fn with_env(h: &Harness, env: &[&str], extra: &str) {
+    let _ = std::fs::remove_file(h.home.path().join("codex.log"));
+    let vars: String = env.iter().map(|v| format!("\"{v}\", ")).collect();
     std::fs::write(
         h.config().join("codex.yaml"),
         format!(
-            "command: /usr/bin/env\nargs: [\"FAKE_CODEX_LOG={}\", python3, \"{}\"]\n",
+            "command: /usr/bin/env\nargs: [\"FAKE_CODEX_LOG={}\", {vars}python3, \"{}\"]\n{extra}",
             h.home.path().join("codex.log").display(),
             script()
         ),
     )
     .unwrap();
+}
+
+fn all_sent<'a>(log: &'a [Value], method: &str) -> Vec<&'a Value> {
+    log.iter().filter(|m| m["method"] == method).collect()
 }
 
 /// Scenario: A code task runs in a code project with approvals.
@@ -356,4 +375,134 @@ async fn refusals_and_failures() {
     let (s, t) = code(job_start(&h, json!({"workspace": "app", "task": "x"})).await).await;
     assert_eq!(s, 503);
     assert!(t.contains("lh login chatgpt"), "{t}");
+}
+
+/// Scenario: A sign-in without an account id falls back to Codex's own login.
+#[tokio::test]
+async fn sign_in_without_account_id_falls_back_to_codex_login() {
+    let h = start_with(Some(FakeAuth(false))).await;
+    with_log(&h);
+    project(&h, "app", "code").await;
+    let codex_dir = h.home.path().join(".codex");
+    std::fs::create_dir_all(&codex_dir).unwrap();
+    std::fs::write(codex_dir.join("auth.json"), "{}").unwrap();
+    let r = job_start(&h, json!({"workspace": "app", "task": "x"})).await;
+    assert_eq!(r.status().as_u16(), 201);
+    let j: CodeJob = ok(r).await;
+    assert_eq!(j.auth, "codex");
+    let done = wait(&h, &j.id, |j| j.finished_at.is_some()).await;
+    assert_eq!(done.status, "completed", "{done:#?}");
+    let notice: Vec<&str> = done
+        .events
+        .iter()
+        .filter(|e| e.text.contains("Codex's own login"))
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(notice.len(), 1, "{:#?}", done.events);
+    assert!(notice[0].contains("no account id"), "{notice:?}");
+    // Codex's own login: no login with tokens, no private CODEX_HOME
+    let log = log_of(&h);
+    assert!(all_sent(&log, "account/login/start").is_empty(), "{log:#?}");
+    assert!(!h.home.path().join("data/codex-home").exists());
+
+    // an explicit `auth: siwc` stays strict
+    with_env(&h, &[], "auth: siwc\n");
+    let r = job_start(&h, json!({"workspace": "app", "task": "x"})).await;
+    assert_eq!(r.status().as_u16(), 503);
+    assert!(r.text().await.unwrap().contains("no account id"));
+
+    // without Codex's own login there is nothing to fall back to
+    with_log(&h);
+    std::fs::remove_file(codex_dir.join("auth.json")).unwrap();
+    let r = job_start(&h, json!({"workspace": "app", "task": "x"})).await;
+    assert_eq!(r.status().as_u16(), 503);
+    assert!(r.text().await.unwrap().contains("auth: codex"));
+}
+
+/// Scenarios: Models Codex does not offer to the account are avoided; A model the account cannot
+/// use is retried once and remembered.
+#[tokio::test]
+async fn unsupported_models_are_avoided_and_retried_once() {
+    let h = start(true).await;
+    project(&h, "app", "code").await;
+    let run = |body: Value| {
+        let h = &h;
+        async move {
+            let j: CodeJob = ok(job_start(h, body).await).await;
+            wait(h, &j.id, |j| j.finished_at.is_some()).await
+        }
+    };
+    let models_sent = |h: &Harness| -> Vec<Value> {
+        all_sent(&log_of(h), "thread/start")
+            .iter()
+            .map(|m| m["params"]["model"].clone())
+            .collect()
+    };
+
+    // no model: Codex's configured model is used when Codex offers it
+    with_env(&h, &["FAKE_CODEX_CONFIG_MODEL=gpt-fake-mini"], "");
+    let done = run(json!({"workspace": "app", "task": "x"})).await;
+    assert_eq!(done.status, "completed");
+    assert_eq!(done.model.as_deref(), Some("gpt-fake-mini"));
+    assert_eq!(models_sent(&h), vec![Value::Null]);
+
+    // no model, and the configured one is not offered: Codex's default from model/list
+    with_env(&h, &["FAKE_CODEX_CONFIG_MODEL=gpt-5.5"], "");
+    let done = run(json!({"workspace": "app", "task": "x"})).await;
+    assert_eq!(done.status, "completed", "{done:#?}");
+    assert_eq!(done.model.as_deref(), Some("gpt-fake-codex"));
+    assert_eq!(models_sent(&h), vec![json!("gpt-fake-codex")]);
+    assert!(done.events.iter().any(|e| e.text.contains("gpt-5.5")));
+    let list = all_sent(&log_of(&h), "model/list")[0].clone();
+    assert_eq!(list["params"]["includeHidden"], true);
+
+    // a hidden model may be asked for by name
+    with_env(&h, &[], "");
+    let done = run(json!({"workspace": "app", "task": "x", "model": "gpt-fake-hidden"})).await;
+    assert_eq!(done.model.as_deref(), Some("gpt-fake-hidden"));
+
+    // a listed model the account cannot use: the turn fails, one retry with the default
+    with_env(&h, &["FAKE_CODEX_UNSUPPORTED=gpt-fake-mini"], "");
+    let done = run(json!({"workspace": "app", "task": "x", "model": "gpt-fake-mini"})).await;
+    assert_eq!(done.status, "completed", "{done:#?}");
+    assert_eq!(done.error, None);
+    assert_eq!(done.model.as_deref(), Some("gpt-fake-codex"));
+    assert_eq!(
+        models_sent(&h),
+        vec![json!("gpt-fake-mini"), json!("gpt-fake-codex")]
+    );
+    assert!(
+        done.events
+            .iter()
+            .any(|e| e.text.contains("retrying with gpt-fake-codex"))
+    );
+    // ...and it is remembered: the next job does not try it
+    with_env(&h, &["FAKE_CODEX_UNSUPPORTED=gpt-fake-mini"], "");
+    let done = run(json!({"workspace": "app", "task": "x", "model": "gpt-fake-mini"})).await;
+    assert_eq!(done.status, "completed");
+    assert_eq!(models_sent(&h), vec![json!("gpt-fake-codex")]);
+
+    // without model/list: a refused model is dropped once so Codex uses its default
+    with_env(
+        &h,
+        &["FAKE_CODEX_NO_MODEL_LIST=1", "FAKE_CODEX_UNSUPPORTED=gpt-x"],
+        "",
+    );
+    let done = run(json!({"workspace": "app", "task": "x", "model": "gpt-x"})).await;
+    assert_eq!(done.status, "completed", "{done:#?}");
+    assert_eq!(models_sent(&h), vec![json!("gpt-x"), Value::Null]);
+    // ...but a refused configured default has no alternative: the job fails, no loop
+    with_env(
+        &h,
+        &[
+            "FAKE_CODEX_NO_MODEL_LIST=1",
+            "FAKE_CODEX_CONFIG_MODEL=gpt-y",
+            "FAKE_CODEX_UNSUPPORTED=gpt-y",
+        ],
+        "",
+    );
+    let done = run(json!({"workspace": "app", "task": "x"})).await;
+    assert_eq!(done.status, "failed");
+    assert!(done.error.unwrap().contains("not supported"));
+    assert_eq!(models_sent(&h), vec![Value::Null]);
 }

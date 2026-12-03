@@ -191,6 +191,12 @@ pub fn codex_binary(home: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Codex's own folder (`~/.codex`): its login `auth.json` and `config.toml`. Same on macOS and
+/// Linux.
+pub fn codex_user_dir(home: &Path) -> PathBuf {
+    home.join(".codex")
+}
+
 /// Where [`codex_binary`] looks, in order.
 pub fn codex_candidates(os: Os, home: &Path) -> Vec<PathBuf> {
     let mut v = Vec::new();
