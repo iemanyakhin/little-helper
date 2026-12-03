@@ -46,7 +46,7 @@ function PersonRow({ p }: { p: PersonSummary }) {
           {p.aliases.length > 0 && <p className="m-0 mt-0.5 truncate text-small text-fg-2">{p.aliases.join(', ')}</p>}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 text-small">
-          <span className="tabular text-fg-2">{lastContactText(p)}</span>
+          {(p.kind === 'person' || p.last_contact) && <span className="tabular text-fg-2">{lastContactText(p)}</span>}
           <span className="flex flex-wrap justify-end gap-1">
             {p.open_waiting > 0 && <Badge variant="warning">{pe.waiting(p.open_waiting)}</Badge>}
             {p.next_meeting && <span className="chip date">{pe.nextMeeting(meetingText(p.next_meeting))}</span>}
@@ -63,7 +63,7 @@ function PersonRow({ p }: { p: PersonSummary }) {
  */
 export function PeoplePage() {
   const [q, setQ] = useState('')
-  const [kind, setKind] = useState('all')
+  const [kind, setKind] = useState('person')
   const [sort, setSort] = useState<PeopleSort>('stale')
   const [adding, setAdding] = useState(false)
   const list = useLoad(() => invoke('people_list', { kind, q: q.trim() || undefined }), `${kind}\n${q.trim()}`)
@@ -79,7 +79,7 @@ export function PeoplePage() {
   const sortId = useId()
   const kindId = useId()
   const people = list.data ? sortPeople(list.data.people, sort) : []
-  const filtered = Boolean(q.trim()) || kind !== 'all'
+  const filtered = Boolean(q.trim()) || kind !== 'person'
 
   return (
     <Page

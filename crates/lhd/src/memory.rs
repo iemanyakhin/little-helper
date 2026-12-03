@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
+use lh_memory::people::Directory;
 use lh_memory::search::{SearchIndex, SearchOptions};
 use lh_memory::{Fact, Filter, Kind, MemoryGraph, NewFact, Source, context, extract, similarity};
 use lh_models::{ChatRequest, Event, Message};
@@ -151,6 +152,27 @@ fn all_facts(g: &dyn MemoryGraph) -> lh_memory::Result<Vec<Fact>> {
         include_history: true,
         ..Filter::default()
     })
+}
+
+/// Whether `f` is a non-private fact outside the user scope about other people (spec:
+/// memory-facts, "Facts about other people are person facts").
+fn needs_privacy(dir: &Directory, f: &Fact) -> bool {
+    f.scope != lh_memory::USER_SCOPE
+        && !f.private
+        && extract::third_person(dir, f.kind, &f.text, &f.entities).is_some()
+}
+
+/// The last guard before a fact is stored: a fact about other people outside the user scope
+/// is private, so project memory files (in the project's git) and backups without private
+/// data never carry it, whatever path wrote it (tool, API, template).
+fn guard_project_fact(g: &dyn MemoryGraph, mut f: NewFact) -> lh_memory::Result<NewFact> {
+    if f.scope != lh_memory::USER_SCOPE && !f.private {
+        let dir = Directory::new(g.entities()?);
+        if extract::third_person(&dir, f.kind, &f.text, &f.entities).is_some() {
+            f.private = true;
+        }
+    }
+    Ok(f)
 }
 
 /// Whether a model call of a thread in `project_scope` (none: unlinked thread) may see `f`.
@@ -467,8 +489,41 @@ impl Memory {
     pub async fn add(&self, f: NewFact) -> Result<Fact> {
         let now = self.now();
         self.write(move |g| {
-            let f = g.add(f, &now)?;
+            let f = g.add(guard_project_fact(g, f)?, &now)?;
             Ok((f.clone(), Changed::Put(vec![f])))
+        })
+        .await
+    }
+
+    /// The people directory (typed entities) as it is now.
+    pub async fn directory(&self) -> Result<Directory> {
+        self.call(|g| Ok(Directory::new(g.entities()?))).await
+    }
+
+    /// Facts outside the user scope (project memory) about other people that are not private,
+    /// current and past versions (change fix-acceptance-2026-12-03, `lh memory
+    /// privatize-people`). With `apply` they are marked private, so the project export
+    /// (`.lh/memory/`) and a backup without private data leave them out; else nothing changes.
+    pub async fn privatize_people(&self, apply: bool) -> Result<Vec<Fact>> {
+        let found = self
+            .call(|g| {
+                let dir = Directory::new(g.entities()?);
+                Ok(all_facts(g)?
+                    .into_iter()
+                    .filter(|f| needs_privacy(&dir, f))
+                    .collect::<Vec<_>>())
+            })
+            .await?;
+        if !apply || found.is_empty() {
+            return Ok(found);
+        }
+        let ids: Vec<String> = found.iter().map(|f| f.id.clone()).collect();
+        self.write(move |g| {
+            let mut changed = Vec::new();
+            for id in &ids {
+                changed.push(g.set_flags(id, None, Some(true))?);
+            }
+            Ok((changed.clone(), Changed::Put(changed)))
         })
         .await
     }
@@ -477,7 +532,7 @@ impl Memory {
     async fn supersede(&self, old: String, new: NewFact) -> Result<Fact> {
         let now = self.now();
         self.write(move |g| {
-            let f = g.supersede(&old, new, &now)?;
+            let f = g.supersede(&old, guard_project_fact(g, new)?, &now)?;
             let mut v = vec![f.clone()];
             v.extend(g.get(&old)?);
             Ok((f, Changed::Put(v)))
@@ -772,7 +827,13 @@ async fn extract_inner(threads: &Arc<Threads>, turn: &FinishedTurn) -> Result<()
         .into_iter()
         .map(|c| c.text)
         .collect();
-    let drafts = extract::review(proposed, &current, &pending);
+    let dir = memory.directory().await.map_err(|e| e.to_string())?;
+    // facts about other people become private person facts (fix-acceptance-2026-12-03)
+    let drafts = extract::route_people(
+        extract::review(proposed, &current, &pending),
+        &dir,
+        &current,
+    );
     let n = drafts.len();
     memory
         .propose(drafts, &turn.thread_id, turn.user_seq)

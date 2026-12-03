@@ -5,6 +5,8 @@
 //! - `POST /v1/memory/facts/{id}/forget|erase|pin|private`
 //! - `GET /v1/memory/candidates`, `POST /v1/memory/candidates/{id}/accept|reject`
 //! - `POST /v1/memory/reindex` (spec: memory-retrieval)
+//! - `POST /v1/memory/privatize-people` (change fix-acceptance-2026-12-03; dry run unless
+//!   `apply`)
 //! - `GET /v1/memory/search?q=&limit=&history=&external=&client=`, `GET /v1/memory/facts/{id}`
 //!   with `external=true`, `POST /v1/memory/candidates`, `GET /v1/mcp`, `GET /v1/mcp/log`
 //!   (spec: memory-mcp-server). `external=true` filters private facts here, in the daemon, and
@@ -23,7 +25,7 @@ use lh_memory::{Filter, NewFact};
 use lh_proto::{
     AcceptCandidate, ApiError, CandidateList, CandidateRejected, EditFact, EraseFact, FactErased,
     FactHit, FactHits, FactList, FactSource, McpAccess, McpLog, McpStatus, NewFactRequest,
-    ProposeCandidate, Reindexed, SetPinned, SetPrivate,
+    PeopleFactsPrivatized, PrivatizePeople, ProposeCandidate, Reindexed, SetPinned, SetPrivate,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -45,6 +47,7 @@ pub fn routes() -> Router<Arc<Threads>> {
         .route("/v1/memory/candidates/{id}/accept", post(accept))
         .route("/v1/memory/candidates/{id}/reject", post(reject))
         .route("/v1/memory/reindex", post(reindex))
+        .route("/v1/memory/privatize-people", post(privatize_people))
         .route("/v1/mcp", get(mcp_status))
         .route("/v1/mcp/log", get(mcp_log))
 }
@@ -464,6 +467,20 @@ async fn private(State(t): State<Arc<Threads>>, Path(id): Path<String>, b: Bytes
             Ok(wire(
                 t.memory().set_flags(&id, None, Some(req.private)).await?,
             ))
+        }
+        .await,
+    )
+}
+
+async fn privatize_people(State(t): State<Arc<Threads>>, b: Bytes) -> Response {
+    respond(
+        async {
+            let req: PrivatizePeople = body(&b)?;
+            let facts = t.memory().privatize_people(req.apply).await?;
+            Ok(PeopleFactsPrivatized {
+                facts: facts.into_iter().map(wire).collect(),
+                applied: req.apply,
+            })
         }
         .await,
     )

@@ -161,6 +161,16 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "; about: {list}",
     ),
     (
+        "approval.remember_person",
+        "; приватный факт о человеке «{name}» (в «Людях»)",
+        "; a private fact about «{name}» (in People)",
+    ),
+    (
+        "approval.remember_people",
+        "; о другом человеке — сохранится приватно",
+        "; about another person — stored as private",
+    ),
+    (
         "approval.remember_project",
         "; в памяти проекта «{name}»",
         "; in the memory of project «{name}»",

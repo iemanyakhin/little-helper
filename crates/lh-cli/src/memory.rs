@@ -1,4 +1,4 @@
-//! `lh memory list|show|add|edit|forget|erase|pin|private|review|reindex` through the daemon
+//! `lh memory list|show|add|edit|forget|erase|pin|private|review|reindex|privatize-people` through the daemon
 //! (specs: memory-facts "Memory API and CLI", memory-review "Review queue", memory-retrieval
 //! "Index maintenance and performance").
 
@@ -8,7 +8,8 @@ use std::process::ExitCode;
 use lh_client::{Daemon, Error as Failure};
 use lh_proto::{
     AcceptCandidate, CandidateList, CandidateRejected, EditFact, EraseFact, FactErased, FactList,
-    FactSource, MemoryCandidate, MemoryFact, NewFactRequest, Reindexed, SetPinned, SetPrivate,
+    FactSource, MemoryCandidate, MemoryFact, NewFactRequest, PeopleFactsPrivatized, Reindexed,
+    SetPinned, SetPrivate,
 };
 
 use crate::chat::report;
@@ -215,6 +216,40 @@ pub async fn reindex(base: &str) -> ExitCode {
     let r = async {
         let n: Reindexed = d.post("/v1/memory/reindex", &serde_json::json!({})).await?;
         println!("search index rebuilt: {} facts", n.facts);
+        Ok(())
+    }
+    .await;
+    run(&d, r)
+}
+
+/// `lh memory privatize-people [--apply]` (change fix-acceptance-2026-12-03).
+pub async fn privatize_people(base: &str, apply: bool) -> ExitCode {
+    let d = Daemon::from_env(base);
+    let r = async {
+        let out: PeopleFactsPrivatized = d
+            .post(
+                "/v1/memory/privatize-people",
+                &serde_json::json!({ "apply": apply }),
+            )
+            .await?;
+        if out.facts.is_empty() {
+            println!("no facts about other people in project memory that are not private");
+            return Ok(());
+        }
+        for f in &out.facts {
+            println!("{}  [{}]", fact_line(f), f.scope);
+        }
+        if out.applied {
+            println!(
+                "{} facts marked private; project memory files are rewritten without them (older git commits of the project still have them)",
+                out.facts.len()
+            );
+        } else {
+            println!(
+                "{} facts would be marked private (dry run); run again with --apply",
+                out.facts.len()
+            );
+        }
         Ok(())
     }
     .await;

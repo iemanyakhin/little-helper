@@ -719,6 +719,23 @@ pub struct Reindexed {
     pub facts: usize,
 }
 
+/// `POST /v1/memory/privatize-people` body (change fix-acceptance-2026-12-03).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivatizePeople {
+    /// Mark the found facts private; `false` (default) is a dry run that changes nothing.
+    #[serde(default)]
+    pub apply: bool,
+}
+
+/// `POST /v1/memory/privatize-people` response: non-private facts about other people outside
+/// the user scope (project memory), current and past versions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeopleFactsPrivatized {
+    pub facts: Vec<MemoryFact>,
+    /// Whether they were marked private (else a dry run).
+    pub applied: bool,
+}
+
 /// `GET /v1/memory/facts` and `GET /v1/memory/facts/{id}/history` response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FactList {

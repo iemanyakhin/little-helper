@@ -616,6 +616,12 @@ enum MemoryCommand {
     Review,
     /// Rebuild the memory search index from the store.
     Reindex,
+    /// Find facts about other people in project memory that are not private (they would go to
+    /// the project's `.lh/memory/` in git); a dry run unless --apply, which marks them private.
+    PrivatizePeople {
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1063,6 +1069,7 @@ async fn memory_command(daemon: &str, command: MemoryCommand) -> ExitCode {
         MemoryCommand::Private { id, off } => memory::private(daemon, &id, !off).await,
         MemoryCommand::Review => memory::review(daemon).await,
         MemoryCommand::Reindex => memory::reindex(daemon).await,
+        MemoryCommand::PrivatizePeople { apply } => memory::privatize_people(daemon, apply).await,
     }
 }
 

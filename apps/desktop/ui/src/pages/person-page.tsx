@@ -173,6 +173,14 @@ export function PersonPage({ id }: { id: string }) {
                     {' · '}
                     <span className="tabular">{dateText(f.valid_from)}</span>
                   </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={pe.duplicateLabel(f.text)}
+                    onClick={() => void act(() => invoke('memory_forget', { id: f.id }), pe.duplicateDone)}
+                  >
+                    {pe.duplicate}
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -238,6 +246,11 @@ export function PersonPage({ id }: { id: string }) {
 
         <Section title={pe.upcoming}>
           {!d.upcoming.length && <p className="m-0 text-small text-fg-2">{pe.noUpcoming}</p>}
+          {p.kind === 'person' && (
+            <p className="m-0 mb-2 text-small text-fg-2" data-testid="meeting-match-hint">
+              {d.emails.length ? pe.matchByEmail(d.emails, [p.name, ...p.aliases]) : pe.matchNoEmail([p.name, ...p.aliases])}
+            </p>
+          )}
           {d.upcoming.length > 0 && (
             <ul className="list" aria-label={pe.upcoming}>
               {d.upcoming.map((e) => (

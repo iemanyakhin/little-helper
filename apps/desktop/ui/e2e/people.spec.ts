@@ -32,7 +32,7 @@ for (const theme of ['light', 'dark'] as const) {
     // Simple mode: the sidebar has «Люди»
     await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Люди' }).click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Люди')
-    await expect(page.getByTestId('person-row')).toHaveCount(5)
+    await expect(page.getByTestId('person-row')).toHaveCount(4) // persons only by default (fix-acceptance-2026-12-03)
     await expect(page.getByTestId('people-proposal')).toHaveCount(1)
     await page.screenshot({ path: `test-results/people-${theme}.png`, fullPage: true })
     expect(await axe(page)).toEqual([])

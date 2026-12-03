@@ -212,6 +212,43 @@ pub fn same_name_forms(a: &str, b: &str) -> bool {
             .all(|(x, y)| !word_bases(x).is_disjoint(&word_bases(y)))
 }
 
+/// Folded words of free text (letters and digits; everything else separates).
+fn text_words(text: &str) -> Vec<String> {
+    fold_name(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether every word of the query `q` matches a different word of `name`: equal, a case form
+/// of it, or (three letters or more) its prefix. «Иван», «Ивана», «Петр» are in «Иван
+/// Петров»; «Ив» and «Ванечка» are not.
+pub fn name_contains(name: &str, q: &str) -> bool {
+    let (n, q) = (fold_name(name), fold_name(q));
+    if n.is_empty() || q.is_empty() {
+        return false;
+    }
+    let nw: Vec<&str> = n.split(' ').collect();
+    let qw: Vec<&str> = q.split(' ').collect();
+    if qw.len() > nw.len() {
+        return false;
+    }
+    let mut used = vec![false; nw.len()];
+    qw.iter().all(|x| {
+        let xb = word_bases(x);
+        let hit = (0..nw.len()).find(|&i| {
+            !used[i]
+                && (!xb.is_disjoint(&word_bases(nw[i]))
+                    || (x.chars().count() >= 3 && nw[i].starts_with(x)))
+        });
+        if let Some(i) = hit {
+            used[i] = true;
+        }
+        hit.is_some()
+    })
+}
+
 /// What a meeting record is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -471,13 +508,85 @@ impl Directory {
     }
 
     /// [`Directory::resolve_exact`], then names that are case forms of `q` ([`same_name_forms`]: («Ивана
-    /// Петрова» → «Иван Петров»). Used where the user sees and confirms the match.
+    /// Петрова» → «Иван Петров»), then names that contain every word of `q` as a word, a case
+    /// form or a prefix of at least three letters ([`name_contains`]: «Иван», «Ивана», «Петр» →
+    /// «Иван Петров»; change fix-acceptance-2026-12-03). Each tier answers only when it finds
+    /// something; several roots are [`Resolution::Many`]. Used where the user sees and confirms
+    /// the match.
     pub fn resolve(&self, q: &str, kind: Option<EntityKind>) -> Resolution {
         let exact = self.resolve_exact(q, kind);
         if exact != Resolution::None {
             return exact;
         }
-        Self::verdict(self.roots_where(kind, |n| same_name_forms(n, q)))
+        let forms = self.roots_where(kind, |n| same_name_forms(n, q));
+        if !forms.is_empty() {
+            return Self::verdict(forms);
+        }
+        Self::verdict(self.roots_where(kind, |n| name_contains(n, q)))
+    }
+
+    /// Person roots whose name or alias `text` mentions: every word of the name is a word of
+    /// the text or a case form of one («встретил Ивана Петрова» names «Иван Петров»). Sorted
+    /// by id (change fix-acceptance-2026-12-03).
+    pub fn persons_named(&self, text: &str) -> Vec<String> {
+        let words: Vec<HashSet<String>> = text_words(text).iter().map(|w| word_bases(w)).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        self.roots_where(Some(EntityKind::Person), |n| {
+            let f = fold_name(n);
+            !f.is_empty()
+                && f.split(' ').all(|nw| {
+                    let b = word_bases(nw);
+                    words.iter().any(|tw| !tw.is_disjoint(&b))
+                })
+        })
+    }
+
+    /// `text` without the words that are names of the group of `root` (or case forms of
+    /// them), for comparing what is said about a person («Иван Петров — ищет дизайнера» →
+    /// «ищет дизайнера»).
+    pub fn without_names(&self, root: &str, text: &str) -> String {
+        let names: Vec<HashSet<String>> = self
+            .group_names(root)
+            .iter()
+            .flat_map(|n| fold_name(n).split(' ').map(word_bases).collect::<Vec<_>>())
+            .collect();
+        text_words(text)
+            .into_iter()
+            .filter(|w| {
+                let b = word_bases(w);
+                !names.iter().any(|n| !n.is_disjoint(&b))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Person roots a fact text with its entity names is about: entities that are person ids
+    /// or resolve to one person by name or case form, and persons the text names
+    /// ([`Directory::persons_named`]). Sorted, without duplicates.
+    pub fn persons_of(&self, text: &str, entities: &[String]) -> Vec<String> {
+        let mut out: BTreeSet<String> = self.persons_named(text).into_iter().collect();
+        for e in entities {
+            let hit = match self.root(e) {
+                Some(r) => Some(r.clone()),
+                None => {
+                    let exact = self.resolve_exact(e, Some(EntityKind::Person));
+                    let r = if exact == Resolution::None {
+                        Self::verdict(
+                            self.roots_where(Some(EntityKind::Person), |n| same_name_forms(n, e)),
+                        )
+                    } else {
+                        exact
+                    };
+                    r.one().and_then(|id| self.get(id)).cloned()
+                }
+            };
+            if let Some(r) = hit.filter(|r| r.kind == EntityKind::Person) {
+                out.insert(r.id);
+            }
+        }
+        out.into_iter().collect()
     }
 
     /// Whether `fact` is about the group of `root`: it names an id of the group, or a name
@@ -684,6 +793,83 @@ mod tests {
             d.resolve("сбер", Some(EntityKind::Org)).one(),
             Some(sber.id.as_str())
         );
+    }
+
+    /// Scenario: First name resolves to the only person with it (fix-acceptance-2026-12-03).
+    #[test]
+    fn first_name_resolves_to_the_only_person_with_it() {
+        let ivan = person("Иван Петров", &[]);
+        let anna = person("Анна Смирнова", &["Аня"]);
+        let d = Directory::new(vec![ivan.clone(), anna.clone()]);
+        for q in [
+            "Иван",
+            "иван",
+            "Ивана",
+            "Петров",
+            "Петрова",
+            "Петр",
+            "иван петр",
+        ] {
+            assert_eq!(d.resolve(q, None).one(), Some(ivan.id.as_str()), "{q}");
+        }
+        assert_eq!(
+            d.resolve("Смирнову", Some(EntityKind::Person)).one(),
+            Some(anna.id.as_str())
+        );
+        for q in ["Ив", "Иван Петров Сидоров", "Ванечка", "Олег"] {
+            assert_eq!(d.resolve(q, None), Resolution::None, "{q}");
+        }
+        assert_eq!(d.resolve_exact("Иван", None), Resolution::None);
+    }
+
+    /// Scenario: A first name shared by several persons is ambiguous.
+    #[test]
+    fn shared_first_name_is_ambiguous() {
+        let a = person("Иван Петров", &[]);
+        let b = person("Иван Сидоров", &[]);
+        let d = Directory::new(vec![a.clone(), b.clone()]);
+        let Resolution::Many(v) = d.resolve("Иван", None) else {
+            panic!("expected many")
+        };
+        assert_eq!(v.len(), 2);
+        assert_eq!(d.resolve("Ивана Сидорова", None).one(), Some(b.id.as_str()));
+        assert_eq!(d.resolve("Сидоров", None).one(), Some(b.id.as_str()));
+    }
+
+    #[test]
+    fn persons_named_in_text() {
+        let ivan = person("Иван Петров", &[]);
+        let masha = person("Мария", &["Маша"]);
+        let org = Entity::new(EntityKind::Org, "Сбер", T).validated().unwrap();
+        let d = Directory::new(vec![ivan.clone(), masha.clone(), org]);
+        assert_eq!(
+            d.persons_named("Встретил Ивана Петрова, он ищет дизайнера"),
+            std::slice::from_ref(&ivan.id)
+        );
+        assert_eq!(
+            d.persons_named("Иван Петров — ищет дизайнера; телефон: +7…"),
+            std::slice::from_ref(&ivan.id)
+        );
+        assert!(
+            d.persons_named("Иван ищет дизайнера").is_empty(),
+            "surname missing"
+        );
+        assert_eq!(
+            d.persons_named("Поздравить Машу"),
+            std::slice::from_ref(&masha.id)
+        );
+        assert!(d.persons_named("Работает в Сбере").is_empty());
+        assert!(d.persons_named("Пишу отчёты по ГОСТ").is_empty());
+        let mut both = vec![ivan.id.clone(), masha.id.clone()];
+        both.sort();
+        assert_eq!(
+            d.persons_of(
+                "ищет дизайнера",
+                &["Ивана Петрова".into(), masha.id.clone()]
+            ),
+            both
+        );
+        assert!(d.persons_of("ищет дизайнера", &["сбер".into()]).is_empty());
     }
 
     #[test]
