@@ -12,7 +12,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run && node --test tests/legacy/*.test.js",
     "test:e2e": "playwright test",
-    "compare": "playwright test -c playwright.compare.config.ts"
+    "compare": "playwright test -c playwright.compare.config.ts",
+    "showcase": "playwright test -c playwright.showcase.config.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
