@@ -152,6 +152,7 @@
     "allow-speech-status",
     "allow-speech-speak",
     "allow-speech-control",
-    "allow-speech-voices"
+    "allow-speech-voices",
+    "allow-save-export"
   ]
 }

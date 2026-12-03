@@ -3,6 +3,7 @@
 //! stays in Rust ([`core`]).
 
 pub mod core;
+pub mod export_cmd;
 mod extensions_cmd;
 mod goals_cmd;
 mod onboarding_cmd;
@@ -656,6 +657,7 @@ pub fn run() {
             search_cmd::index_remove_root,
             search_cmd::index_rebuild,
             search_cmd::search_open,
+            export_cmd::save_export,
             extensions_cmd::skills_list,
             extensions_cmd::skills_import,
             extensions_cmd::skill_remove,

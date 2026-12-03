@@ -47,6 +47,13 @@ pub const TOOLS: &[ToolName] = &[
         "Meetings and events from the connected calendar for the chosen days.",
     ),
     n(
+        "diagram_data",
+        "Подготовил данные для диаграммы",
+        "Prepared diagram data",
+        "Сроки задач, вехи и структура проекта или цели для диаграммы Ганта или карты.",
+        "Task dates, milestones and the structure of a project or goal for a Gantt chart or a map.",
+    ),
+    n(
         "files_search",
         "Искал в документах",
         "Searched documents",

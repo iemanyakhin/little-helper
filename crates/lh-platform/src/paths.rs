@@ -261,6 +261,12 @@ pub fn default_roots(home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Where the desktop app saves exports such as diagrams: `~/Downloads` on both systems
+/// (change add-chat-diagrams).
+pub fn downloads_dir(home: &Path) -> PathBuf {
+    home.join("Downloads")
+}
+
 /// Create `dir` (with parents) if missing and check that it is writable.
 pub fn ensure_dir(dir: &Path) -> Result<()> {
     let io = |context, source| Error::Io {

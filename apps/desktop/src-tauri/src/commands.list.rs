@@ -147,4 +147,5 @@ pub const COMMANDS: &[&str] = &[
     "speech_speak",
     "speech_control",
     "speech_voices",
+    "save_export",
 ];

@@ -20,6 +20,7 @@ mod clarify;
 mod cli;
 mod codex;
 mod composer;
+mod diagrams;
 mod files;
 mod goals;
 mod http;

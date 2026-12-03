@@ -16,6 +16,7 @@ pub mod clarify_api;
 pub mod codex;
 pub mod codex_api;
 pub mod composer;
+pub mod diagrams;
 pub mod files;
 pub mod files_api;
 pub mod goals;
@@ -503,6 +504,14 @@ impl Daemon {
                             inbox::MODULE,
                             None,
                             Arc::new(tools::tasks::TaskUpdate(tasks.clone())),
+                        )
+                        .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::diagram::DiagramData {
+                                tasks: tasks.clone(),
+                                goals: goals.clone(),
+                            }),
                         )
                         .with_in(
                             goals::MODULE,
