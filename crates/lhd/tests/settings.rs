@@ -353,6 +353,7 @@ async fn modules_listed() {
         ids(&p.tools),
         [
             "calendar_events",
+            "diagram_data",
             "goal_add",
             "goal_analyze",
             "goal_checkin",
