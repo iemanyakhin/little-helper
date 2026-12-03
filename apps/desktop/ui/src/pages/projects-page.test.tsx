@@ -60,6 +60,10 @@ describe('Projects screens', () => {
   it('Project page overview', async () => {
     const { fake } = renderApp({ workspaces: [REPORT] }, { hash: '#/projects/ws-report' })
     expect(await screen.findByRole('heading', { name: 'Отчёт', level: 1 })).toBeInTheDocument()
+    // «Разговоры» first (add-chat-organization), the rest under «О проекте»
+    const chats = await screen.findByRole('table', { name: 'Разговоры' })
+    expect(within(chats).getByRole('link', { name: 'План сводки' })).toHaveAttribute('href', '#/chat/th-report')
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'О проекте' }))
     const overview = screen.getByRole('region', { name: 'Обзор' })
     expect(overview).toHaveTextContent('/Users/me/Documents/Little Helper/Отчёт')
     expect(overview).toHaveTextContent('Есть изменения')
@@ -69,10 +73,6 @@ describe('Projects screens', () => {
     expect(outcome).toHaveTextContent('Сводка Q4')
     expect(outcome).toHaveTextContent('Собрать PDF')
     expect(within(screen.getByRole('region', { name: 'Цели' })).getByText('Закрыть квартал без авралов')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Разговоры' })).getByRole('link', { name: 'План сводки' })).toHaveAttribute(
-      'href',
-      '#/chat/th-report',
-    )
     await userEvent.setup().click(screen.getByRole('button', { name: 'Открыть в Finder' }))
     await waitFor(() => expect(called(fake, 'workspace_open')).toEqual([{ id: 'ws-report', target: 'finder' }]))
   })
@@ -121,6 +121,7 @@ describe('Projects screens', () => {
   it('links and unlinks an outcome', async () => {
     const { fake } = renderApp({ productivity: true, workspaces: [APP], projects: [OUTCOME_SITE] }, { hash: '#/projects/ws-app' })
     const user = userEvent.setup()
+    await user.click(await screen.findByRole('tab', { name: 'О проекте' }))
     await user.click(await screen.findByRole('button', { name: 'Привязать результат' }))
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Привязать результат' }), OUTCOME_SITE.id)
     await user.click(screen.getByRole('button', { name: 'Привязать' }))

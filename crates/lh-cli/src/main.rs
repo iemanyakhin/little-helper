@@ -31,6 +31,7 @@ mod settings;
 mod skills;
 mod tasks;
 mod telegram;
+mod threads;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -143,8 +144,9 @@ enum Command {
         call_id: String,
         decision: ApprovalDecision,
     },
-    /// List conversation threads, newest first.
-    Threads,
+    /// List conversation threads, pinned first, then newest; filter by project, archive,
+    /// deleted, or find words in titles and messages.
+    Threads(threads::ListArgs),
     /// Work with one thread.
     Thread {
         #[command(subcommand)]
@@ -747,6 +749,26 @@ enum InboxCommand {
 enum ThreadCommand {
     /// Print the thread as a transcript.
     Show { id: String },
+    /// Give the thread a new title.
+    Rename {
+        id: String,
+        #[arg(required = true, num_args = 1..)]
+        title: Vec<String>,
+    },
+    /// Move the thread to a project (name or id), or `none` for no project.
+    Move { id: String, project: String },
+    /// Pin the thread to the top of the list.
+    Pin { id: String },
+    /// Unpin the thread.
+    Unpin { id: String },
+    /// Move the thread to the archive.
+    Archive { id: String },
+    /// Bring the thread back from the archive.
+    Unarchive { id: String },
+    /// Delete the thread; it can be restored for `threads.keep_deleted_days` days (30).
+    Delete { id: String },
+    /// Restore a deleted thread.
+    Restore { id: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -863,10 +885,22 @@ async fn main() -> ExitCode {
             call_id,
             decision,
         } => chat::approve(&cli.daemon, &thread, &call_id, decision.into()).await,
-        Command::Threads => chat::threads(&cli.daemon).await,
-        Command::Thread {
-            command: ThreadCommand::Show { id },
-        } => chat::show(&cli.daemon, &id).await,
+        Command::Threads(a) => threads::list(&cli.daemon, a).await,
+        Command::Thread { command } => {
+            use threads::Action;
+            let (id, action) = match command {
+                ThreadCommand::Show { id } => return chat::show(&cli.daemon, &id).await,
+                ThreadCommand::Rename { id, title } => (id, Action::Rename(title.join(" "))),
+                ThreadCommand::Move { id, project } => (id, Action::Move(project)),
+                ThreadCommand::Pin { id } => (id, Action::Pin(true)),
+                ThreadCommand::Unpin { id } => (id, Action::Pin(false)),
+                ThreadCommand::Archive { id } => (id, Action::Archive(true)),
+                ThreadCommand::Unarchive { id } => (id, Action::Archive(false)),
+                ThreadCommand::Delete { id } => (id, Action::Delete),
+                ThreadCommand::Restore { id } => (id, Action::Restore),
+            };
+            threads::act(&cli.daemon, &id, action).await
+        }
         Command::Memory { command } => memory_command(&cli.daemon, command).await,
         Command::Service { command } => service_command(&cli.daemon, command).await,
         Command::Mcp { command } => match command {

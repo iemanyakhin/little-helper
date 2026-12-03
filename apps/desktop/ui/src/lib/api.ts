@@ -19,6 +19,16 @@ export interface Thread {
   workspace?: string | null
   /** Model used when a message names none (`/model`). */
   model?: string | null
+  /** Pinned to the top of the list (add-chat-organization). */
+  pinned?: boolean
+  archived_at?: string | null
+  deleted_at?: string | null
+  /** `telegram` for the bot's day threads. */
+  source?: string | null
+  /** Model of the latest turn. */
+  last_model?: string | null
+  /** A search hit's text around the match. */
+  snippet?: string | null
 }
 
 /** A reference the daemon resolves into the message's context (`@` chips). */

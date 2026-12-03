@@ -139,6 +139,11 @@ pub enum Live {
     Delta { turn_id: String, text: String },
 }
 
+const DAY_US: i64 = 86_400 * 1_000_000;
+
+/// Longest title a rename keeps, in characters.
+pub const TITLE_MAX_CHARS: usize = 200;
+
 /// Capacity of each thread's broadcast channel; slower subscribers recover from the journal.
 const LIVE_CAPACITY: usize = 256;
 
@@ -232,6 +237,9 @@ pub struct Threads {
     skills: OnceLock<Arc<crate::skills::Skills>>,
     /// Model routing (change add-model-routing).
     router: OnceLock<Arc<crate::routing::Router>>,
+    /// `threads_changed` for list clients (change add-chat-organization).
+    changes: broadcast::Sender<lh_proto::ThreadsChanged>,
+    version: std::sync::atomic::AtomicU64,
 }
 
 impl Threads {
@@ -256,7 +264,26 @@ impl Threads {
             sources: OnceLock::new(),
             skills: OnceLock::new(),
             router: OnceLock::new(),
+            changes: broadcast::channel(LIVE_CAPACITY).0,
+            version: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// `threads_changed` events from now on (spec: thread-organization, "List updates").
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<lh_proto::ThreadsChanged> {
+        self.changes.subscribe()
+    }
+
+    /// Announce that something in the thread list changed.
+    pub fn changed(&self, thread_id: Option<&str>) {
+        let version = self
+            .version
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let _ = self.changes.send(lh_proto::ThreadsChanged {
+            version,
+            thread_id: thread_id.map(String::from),
+        });
     }
 
     /// Set the composer context sources (once; later calls are ignored).
@@ -394,19 +421,84 @@ impl Threads {
     }
 
     pub async fn create(&self, title: Option<String>) -> Result<Thread> {
-        Ok(self
+        let t = self
             .store
             .call(move |db| db.create_thread(title.as_deref()))
-            .await?)
+            .await?;
+        self.changed(Some(&t.id));
+        Ok(t)
     }
 
+    /// A thread that is not deleted (a deleted one is 404 until restored).
     pub async fn get(&self, id: &str) -> Result<Thread> {
+        let t = self.get_any(id).await?;
+        if t.deleted_at.is_some() {
+            return Err(ThreadsError::NotFound(id.to_string()));
+        }
+        Ok(t)
+    }
+
+    /// A thread, deleted or not.
+    async fn get_any(&self, id: &str) -> Result<Thread> {
         let id = id.to_string();
         Ok(self.store.call(move |db| db.get_thread(&id)).await?)
     }
 
+    /// Threads that are neither archived nor deleted.
     pub async fn list(&self) -> Result<Vec<Thread>> {
         Ok(self.store.call(|db| db.list_threads()).await?)
+    }
+
+    /// `GET /v1/threads` with filters (spec: thread-organization, "Listing with filters").
+    pub async fn query(&self, q: lh_proto::ThreadQuery) -> Result<Vec<Thread>> {
+        Ok(self.store.call(move |db| db.query_threads(&q)).await?)
+    }
+
+    /// How long a deleted thread can be restored.
+    pub fn keep_deleted_days(&self) -> u32 {
+        self.settings.current().threads.keep_deleted_days
+    }
+
+    /// `DELETE /v1/threads/{id}`: soft delete; a running turn is stopped first.
+    pub async fn delete(self: &Arc<Self>, id: &str) -> Result<lh_proto::ThreadDeleted> {
+        self.get(id).await?;
+        self.stop(id).await?;
+        let key = id.to_string();
+        let deleted_at = self.store.call(move |db| db.delete_thread(&key)).await?;
+        self.changed(Some(id));
+        let days = i64::from(self.keep_deleted_days());
+        let purge_at = deleted_at
+            .parse::<jiff::Timestamp>()
+            .map(|t| crate::store::format_ts(t.as_microsecond() + days * DAY_US))
+            .unwrap_or_default();
+        Ok(lh_proto::ThreadDeleted {
+            id: id.to_string(),
+            deleted_at,
+            purge_at,
+        })
+    }
+
+    /// `POST /v1/threads/{id}/restore`: undo a delete (404 once purged).
+    pub async fn restore(&self, id: &str) -> Result<Thread> {
+        self.get_any(id).await?;
+        let key = id.to_string();
+        self.store.call(move |db| db.restore_thread(&key)).await?;
+        self.changed(Some(id));
+        self.get(id).await
+    }
+
+    /// Remove threads deleted more than `threads.keep_deleted_days` ago. Returns how many.
+    pub async fn purge_deleted(&self) -> Result<usize> {
+        let days = i64::from(self.keep_deleted_days());
+        let ids = self
+            .store
+            .call(move |db| db.purge_deleted(days * DAY_US))
+            .await?;
+        if !ids.is_empty() {
+            tracing::info!("purged {} deleted thread(s)", ids.len());
+            self.changed(None);
+        }
+        Ok(ids.len())
     }
 
     /// `PATCH /v1/threads/{id}`: link a task project, set the thread's model (spec:
@@ -452,6 +544,30 @@ impl Threads {
                 .call(move |db| db.set_thread_model(&key, model.as_deref()))
                 .await?;
         }
+        // spec: thread-organization, "Rename", "Pin", "Archive"
+        if let Some(title) = p.title {
+            let title = title.trim().to_string();
+            if title.is_empty() {
+                return Err(ThreadsError::InvalidRequest("empty title".into()));
+            }
+            let title: String = title.chars().take(TITLE_MAX_CHARS).collect();
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_title(&key, &title))
+                .await?;
+        }
+        if let Some(archived) = p.archived {
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_archived(&key, archived))
+                .await?;
+        }
+        if let Some(pinned) = p.pinned {
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_pinned(&key, pinned))
+                .await?;
+        }
         // spec: workspace-links, "Thread linked to a project"
         if let Some(ws) = p.workspace_id {
             let ws = ws.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -468,6 +584,7 @@ impl Threads {
                 )));
             }
         }
+        self.changed(Some(id));
         self.get(id).await
     }
 
@@ -490,6 +607,19 @@ impl Threads {
         let id = thread_id.to_string();
         let ev = self.store.call(move |db| db.append(&id, &kind)).await?;
         let _ = runner.live.send(Live::Committed(ev.clone()));
+        // the list shows titles, order and «Нужно решение»: tool steps do not change it
+        if matches!(
+            ev.kind,
+            EventKind::UserMessage { .. }
+                | EventKind::AssistantMessage { .. }
+                | EventKind::ApprovalRequested { .. }
+                | EventKind::ApprovalResolved { .. }
+                | EventKind::TurnFinished { .. }
+                | EventKind::TurnFailed { .. }
+                | EventKind::TurnStopped { .. }
+        ) {
+            self.changed(Some(thread_id));
+        }
         Ok(ev)
     }
 
@@ -614,6 +744,29 @@ impl Threads {
         let id = thread_id.to_string();
         Ok(self.store.call(move |db| db.set_status(&id, s)).await?)
     }
+}
+
+/// How often deleted threads past `threads.keep_deleted_days` are purged.
+pub const PURGE_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// Delay of the first purge after start (the daemon is busy starting; a short-lived daemon in
+/// tests never holds its stores for a purge while another opens them).
+pub const PURGE_FIRST_AFTER: Duration = Duration::from_secs(60);
+
+/// Purge [`PURGE_FIRST_AFTER`] after start and every [`PURGE_EVERY`] while the daemon runs.
+pub fn spawn_purge(threads: &Arc<Threads>) {
+    let weak = Arc::downgrade(threads);
+    tokio::spawn(async move {
+        tokio::time::sleep(PURGE_FIRST_AFTER).await;
+        loop {
+            let Some(t) = weak.upgrade() else { return };
+            if let Err(e) = t.purge_deleted().await {
+                tracing::warn!("purging deleted threads failed: {e}");
+            }
+            drop(t);
+            tokio::time::sleep(PURGE_EVERY).await;
+        }
+    });
 }
 
 async fn run_loop(

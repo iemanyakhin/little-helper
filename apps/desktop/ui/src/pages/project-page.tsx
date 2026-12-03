@@ -6,6 +6,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Kbd } from '@/components/ui/kbd'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ch } from '@/lib/chat/threads'
+import { ProjectThreads } from './project-threads'
 import { NativeSelect } from '@/components/ui/native-select'
 import { toast } from '@/components/ui/toast'
 import { invoke, type Project } from '@/lib/api'
@@ -29,6 +33,7 @@ export function ProjectPage({ id }: { id: string }) {
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState('chats')
 
   const refresh = async () => setData(await invoke('workspace_get', { id }))
   const act = async (f: () => Promise<unknown>) => {
@@ -90,6 +95,12 @@ export function ProjectPage({ id }: { id: string }) {
         </div>
         {!renaming && (
           <div className="btn-row">
+            <Button variant="primary" size="sm" onClick={() => navigate({ page: 'chat', newIn: w.id })}>
+              {ch.newChat}
+              <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">
+                ⌘N
+              </Kbd>
+            </Button>
             <Button variant="ghost" size="sm" onClick={() => setRenaming(true)}>
               {pj.rename}
             </Button>
@@ -112,8 +123,6 @@ export function ProjectPage({ id }: { id: string }) {
         ))}
       </div>
       {actionError && <ErrorLine text={actionError} />}
-
-      <Overview d={d} />
 
       {d.post_create.length > 0 && (
         <Section title={pj.postCreate} lead={pj.postCreateLead}>
@@ -157,59 +166,55 @@ export function ProjectPage({ id }: { id: string }) {
         </Section>
       )}
 
-      <Outcomes d={d} act={act} refresh={refresh} />
+      <Tabs value={tab} onValueChange={setTab} className="mt-5">
+        <TabsList>
+          <TabsTrigger value="chats">{ch.tabChats}</TabsTrigger>
+          <TabsTrigger value="about">{ch.tabAbout}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="chats">
+          <ProjectThreads workspaceId={w.id} name={w.name} />
+        </TabsContent>
+        <TabsContent value="about">
+          <Overview d={d} />
 
-      <Section title={pj.goals}>
-        {d.goals.length ? (
-          <ul className="list">
-            {d.goals.map((g) => (
-              <li key={g.id} className="lh-row">
-                <button type="button" className="link-btn title text-left" onClick={() => navigate({ page: 'goal', goalId: g.id })}>
-                  {g.title}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="m-0 text-small text-fg-2">{pj.noGoals}</p>
-        )}
-      </Section>
+          <Outcomes d={d} act={act} refresh={refresh} />
 
-      <Section title={pj.threads}>
-        {d.threads.length ? (
-          <ul className="list">
-            {d.threads.map((th) => (
-              <li key={th.id} className="lh-row">
-                <a className="title" href={`#/chat/${encodeURIComponent(th.id)}`}>
-                  {th.title || '—'}
-                </a>
-                <span className="meta tabular">{dayOf(th.updated_at)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="m-0 text-small text-fg-2">{pj.noThreads}</p>
-        )}
-      </Section>
+          <Section title={pj.goals}>
+            {d.goals.length ? (
+              <ul className="list">
+                {d.goals.map((g) => (
+                  <li key={g.id} className="lh-row">
+                    <button type="button" className="link-btn title text-left" onClick={() => navigate({ page: 'goal', goalId: g.id })}>
+                      {g.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="m-0 text-small text-fg-2">{pj.noGoals}</p>
+            )}
+          </Section>
 
-      <Section title={pj.facts}>
-        {d.facts.length ? (
-          <ul className="list">
-            {d.facts.map((f) => (
-              <li key={f.id} className="lh-row">
-                <span className="title">{f.text}</span>
-                {f.private && (
-                  <span className="meta">
-                    <Badge variant="outline">{pj.privateFact}</Badge>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="m-0 text-small text-fg-2">{pj.noFacts}</p>
-        )}
-      </Section>
+          <Section title={pj.facts}>
+            {d.facts.length ? (
+              <ul className="list">
+                {d.facts.map((f) => (
+                  <li key={f.id} className="lh-row">
+                    <span className="title">{f.text}</span>
+                    {f.private && (
+                      <span className="meta">
+                        <Badge variant="outline">{pj.privateFact}</Badge>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="m-0 text-small text-fg-2">{pj.noFacts}</p>
+            )}
+          </Section>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={removing} onOpenChange={setRemoving}>
         <DialogContent>

@@ -207,13 +207,15 @@ impl Db {
         }
     }
 
-    /// Threads linked to the workspace or to one of its outcomes, newest first.
+    /// Threads linked to the workspace or to one of its outcomes, pinned first, then newest;
+    /// archived and deleted threads are left out (change add-chat-organization).
     pub fn workspace_threads(&self, workspace_id: &str, limit: usize) -> Result<Vec<Thread>> {
         let c = self.r();
         let mut st = c.prepare(&format!(
-            "SELECT {} FROM {} WHERE t.workspace_id = ?1 OR t.project_id IN
-             (SELECT project_id FROM workspace_outcomes WHERE workspace_id = ?1)
-             ORDER BY t.updated_at DESC, t.id DESC LIMIT ?2",
+            "SELECT {} FROM {} WHERE (t.workspace_id = ?1 OR t.project_id IN
+             (SELECT project_id FROM workspace_outcomes WHERE workspace_id = ?1))
+             AND t.archived_at IS NULL AND t.deleted_at IS NULL
+             ORDER BY t.pinned DESC, t.updated_at DESC, t.id DESC LIMIT ?2",
             super::THREAD_COLS,
             super::THREAD_FROM
         ))?;

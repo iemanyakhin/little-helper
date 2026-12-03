@@ -64,9 +64,7 @@ test('chat: stream, approval, used facts, stop', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Собаку зовут Шарик' })).toBeVisible()
   // the new thread is in the sidebar list
   await expect(page.getByRole('heading', { level: 1, name: /Что любит Шарик\?/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Разговоры' }).click()
-  await expect(page.getByRole('list', { name: 'Разговоры' }).getByRole('link').first()).toContainText('Что любит Шарик?')
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('complementary', { name: 'Разговоры' }).getByRole('link').first()).toContainText('Что любит Шарик?')
 
   // Stop during a slow answer
   await input.fill('Ответь медленно')

@@ -8,6 +8,7 @@ mod goals;
 mod secrets;
 pub mod service;
 mod telegram;
+pub mod threads;
 
 use std::fmt;
 use std::path::Path;

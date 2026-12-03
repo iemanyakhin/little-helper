@@ -22,6 +22,7 @@ export const COMMANDS: Command[] = [
   { id: 'go.mcp', title: 'Журнал MCP', group: 'Расширенный', keywords: ['mcp', 'log', 'claude', 'cursor'] },
   { id: 'go.extensions', title: 'Расширения', group: 'Расширенный', keywords: ['skills', 'навыки', 'mcp', 'серверы', 'routing', 'маршрутизация', 'бюджет', 'budget'] },
   { id: 'go.memdebug', title: 'Отладка памяти', group: 'Расширенный', keywords: ['memory', 'debug', 'search', 'rrf', 'поиск'] },
+  { id: 'chats.archive', title: 'Архив разговоров', group: 'Перейти', keywords: ['archive', 'чаты', 'архивные', 'разговоры'] },
   { id: 'new.chat', title: 'Новый чат', group: 'Создать', keywords: ['chat', 'разговор', 'ветка'], shortcut: '⌘N' },
   { id: 'new.task', title: 'Новая задача', group: 'Создать', keywords: ['task', 'добавить', 'захват'] },
   { id: 'new.fact', title: 'Запомнить факт', group: 'Создать', keywords: ['remember', 'память'] },

@@ -506,6 +506,12 @@ impl SseReader {
                 .unwrap()
                 .starts_with("text/event-stream")
         );
+        SseReader::from_response(r)
+    }
+
+    /// Read any SSE response.
+    #[allow(dead_code)]
+    pub fn from_response(r: reqwest::Response) -> SseReader {
         SseReader {
             stream: r.bytes_stream().boxed(),
             parser: lh_models::sse::SseParser::new(),

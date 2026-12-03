@@ -2,6 +2,8 @@ import { useMemo, useSyncExternalStore } from 'react'
 
 // Hash routes of the main window:
 //   '' | '#/chat'              new chat
+//   '#/chat/new/<projectId>'   new chat in a workspace project (add-chat-organization)
+//   '#/chat/archive'           the chat list shows the archive
 //   '#/chat/<id>[/<seq>]'      a thread (scrolled to event <seq>, from a fact's source link)
 //   '#/memory[/<factId>]'      Memory (the fact highlighted)
 //   '#/settings', '#/components'
@@ -48,6 +50,10 @@ export interface Route {
   query?: string
   /** Settings section (`#/settings/<section>`). */
   section?: string
+  /** New chat in this workspace project (`chat`). */
+  newIn?: string
+  /** The chat list shows the archive (`chat`). */
+  archive?: boolean
 }
 
 export function parseRoute(hash: string): Route {
@@ -77,6 +83,8 @@ export function parseRoute(hash: string): Route {
       return parts[1] ? { page: 'settings', section: parts[1] } : { page: 'settings' }
     case 'chat': {
       if (!parts[1]) return { page: 'chat' }
+      if (parts[1] === 'new') return parts[2] ? { page: 'chat', newIn: parts[2] } : { page: 'chat' }
+      if (parts[1] === 'archive' && !parts[2]) return { page: 'chat', archive: true }
       const seq = Number(parts[2])
       return Number.isInteger(seq) && seq > 0
         ? { page: 'chat', threadId: parts[1], seq }
@@ -91,7 +99,9 @@ export function href(r: Route): string {
   const e = encodeURIComponent
   switch (r.page) {
     case 'chat':
-      return r.threadId ? `#/chat/${e(r.threadId)}${r.seq ? `/${r.seq}` : ''}` : '#/chat'
+      if (r.threadId) return `#/chat/${e(r.threadId)}${r.seq ? `/${r.seq}` : ''}`
+      if (r.newIn) return `#/chat/new/${e(r.newIn)}`
+      return r.archive ? '#/chat/archive' : '#/chat'
     case 'memory':
       return r.factId ? `#/memory/${e(r.factId)}` : '#/memory'
     case 'goals':

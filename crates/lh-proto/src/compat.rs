@@ -33,6 +33,7 @@ pub const FEATURES: &[&str] = &[
     SECRET_VAULT,
     SEARCH_ALL,
     CHATGPT_LOGIN,
+    THREAD_ORGANIZATION,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -68,6 +69,9 @@ pub const SECRETS: &str = "secrets";
 /// ChatGPT sign-in started by a client, run by the daemon (`/v1/auth/chatgpt`; change
 /// add-onboarding-wizard).
 pub const CHATGPT_LOGIN: &str = "chatgpt_login";
+/// Pin, archive, soft delete and restore of threads, `GET /v1/threads/changes` (change
+/// add-chat-organization).
+pub const THREAD_ORGANIZATION: &str = "thread_organization";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
 pub const SECRET_VAULT: &str = "secret_vault";
 

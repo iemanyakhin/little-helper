@@ -537,6 +537,7 @@ impl Daemon {
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             calendar_live::spawn(&calendar);
+            threads::spawn_purge(&threads);
         }
         if o.run_scheduler {
             if tokio::runtime::Handle::try_current().is_ok() {
@@ -759,6 +760,10 @@ impl Daemon {
             .add(
                 &[f::CHATGPT_LOGIN],
                 auth_api::routes().with_state(self.auth.clone()),
+            )
+            .add(
+                &[f::THREAD_ORGANIZATION],
+                api::organization_routes().with_state(self.threads.clone()),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

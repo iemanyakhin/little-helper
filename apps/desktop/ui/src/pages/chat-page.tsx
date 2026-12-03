@@ -8,10 +8,11 @@ import { MessageBubble } from '@/components/lh/message-bubble'
 import { ToolCallLine } from '@/components/lh/tool-call-line'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { follow, invoke, unfollow, type ComposerCommands, type StreamItem } from '@/lib/api'
+import { Badge } from '@/components/ui/badge'
+import { follow, invoke, unfollow, type ComposerCommands, type StreamItem, type Thread } from '@/lib/api'
 import { useBox } from '@/lib/box'
-import { errorText, modelOptions, shortTime } from '@/lib/chat/format'
+import { errorText, modelOptions } from '@/lib/chat/format'
+import { ch } from '@/lib/chat/threads'
 import { humanError } from '@/lib/errors'
 import { toolName } from '@/lib/tools'
 import { ErrorNotice } from '@/components/lh/error-notice'
@@ -24,6 +25,8 @@ import { cn } from '@/lib/utils'
 import { t } from '@/strings'
 import { UsedFacts } from './used-facts'
 import { Composer, ProjectPicker, type Outgoing, type ProjectChoice } from './composer'
+import { ProjectChip, RenameInput, ThreadList, ThreadMenu, useThreadActions, useWorkspaces } from './chat-threads'
+import { Plus } from 'lucide-react'
 
 /** Extraction runs after a turn finishes; look at the review queue again a moment later. */
 const BADGE_AFTER_TURN_MS = [500, 4_000]
@@ -34,6 +37,10 @@ interface Props {
   threadId?: string
   /** Scroll to and highlight this event (a fact's source link). */
   focusSeq?: number
+  /** A new chat starts in this workspace project (`#/chat/new/<id>`). */
+  newIn?: string
+  /** The list shows the archive (`#/chat/archive`). */
+  archive?: boolean
 }
 
 /**
@@ -41,7 +48,7 @@ interface Props {
  * in chat"): the transcript of one thread as it streams, tool-call lines, approval cards,
  * Stop, the model picker. Same behaviour as the legacy `main.js`.
  */
-export function ChatPage({ active, threadId, focusSeq }: Props) {
+export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }: Props) {
   const data = useData()
   const { fail, setBanner, refreshThreads, refreshPending } = data
   const [v, view, version] = useBox(() => stream.initial(null))
@@ -58,6 +65,11 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
   /** The event a source link asked for (the thread it belongs to, and its seq). */
   const [focus, setFocus] = useState<{ threadId: string; seq: number } | null>(null)
   const scrolledTo = useRef<number | null>(null)
+  const workspaces = useWorkspaces()
+  const actions = useThreadActions()
+  const [renaming, setRenaming] = useState(false)
+  /** The open thread when the shell's list lacks it (an archived thread). */
+  const [extra, setExtra] = useState<Thread | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
 
@@ -122,6 +134,28 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
   }, [view, threadId, focusSeq, onItemFor, fail, refreshThreads, setBanner])
 
   const running = stream.running(v)
+
+  // A chat started from a project inherits it (`#/chat/new/<id>`); a plain new chat has none.
+  const pendingKey = threadId ? '#' : (newIn ?? '')
+  const [pendingFor, setPendingFor] = useState(pendingKey)
+  if (pendingKey !== pendingFor) {
+    setPendingFor(pendingKey)
+    if (!threadId) setPendingProject(newIn ? { workspace: { id: newIn, name: '' }, outcome: null } : null)
+  }
+
+  // An archived thread is not in the shell's list: look it up in the archive.
+  const listed = data.threads?.find((th) => th.id === v.threadId)
+  useEffect(() => {
+    if (!v.threadId || listed) return
+    const id = v.threadId
+    let live = true
+    invoke('threads_query', { query: { archived: true } })
+      .then((l) => live && setExtra(l.find((x) => x.id === id) ?? null))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [v.threadId, listed, data.threads])
 
   useEffect(() => {
     if (!active) return
@@ -313,7 +347,7 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
   )
 
   const lastPending = stream.pendingApprovals(v).at(-1)?.callId
-  const thread = data.threads?.find((th) => th.id === v.threadId)
+  const thread = listed ?? (extra?.id === v.threadId ? extra : undefined)
   const baseModel = thread?.model || data.settings.default_model
   const defaultLabel = baseModel ? `${t.defaultModel} (${baseModel})` : t.defaultModel
   const project: ProjectChoice | null = thread
@@ -339,179 +373,229 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
     else blocks.push(e.kind === 'tool' ? [e] : e)
   }
 
-  return (
-    <div className={cn('lh-chat', !active && 'hidden')} data-testid="chat">
-      {data.banner ? (
-        <div
-          role={data.banner.warn ? 'status' : 'alert'}
-          className={cn(
-            'border-b px-6 py-2 text-body',
-            data.banner.warn
-              ? 'border-warning-border bg-warning-bg text-warning-fg'
-              : 'border-danger-border bg-danger-bg text-danger-fg',
-          )}
-        >
-          {data.banner.text}
+  const chipId = thread ? (thread.workspace_id ?? null) : (pendingProject?.workspace?.id ?? null)
+  const chipName = thread
+    ? (thread.workspace ?? null)
+    : pendingProject?.workspace
+      ? pendingProject.workspace.name || workspaces.find((w) => w.id === pendingProject.workspace?.id)?.name || '…'
+      : null
+  const header = (
+    <div className="chat-head">
+      {renaming && thread ? (
+        <div className="min-w-0 flex-1">
+          <RenameInput
+            value={thread.title ?? ''}
+            onDone={(title) => {
+              setRenaming(false)
+              if (title !== null) void actions.rename(thread, title)
+            }}
+          />
         </div>
       ) : (
-        <div />
+        <h1 className="ch-title">{title || t.emptyChatTitle}</h1>
       )}
-      <div ref={box} onScroll={onScroll} className="thread" role="log" aria-label={title || t.emptyChatTitle} aria-live="off">
-        <div className="thread-in">
-          <div className="mb-5 flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="t-section truncate">{title || t.emptyChatTitle}</h1>
-              {thread ? (
-                <span className="text-small text-fg-2">{t.threadStarted(shortTime(thread.created_at))}</span>
-              ) : (
-                <span className="text-small text-fg-2">{t.emptyChatText}</span>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <Extended>
-                {totalTokens > 0 && <span className="mr-2 text-small text-fg-2 tabular">{t.threadTokens(totalTokens)}</span>}
-              </Extended>
-              <ThreadsMenu current={v.threadId} />
-            </div>
+      {thread?.archived_at && <Badge variant="outline">{ch.inArchive}</Badge>}
+      <ProjectChip
+        workspaceId={chipId}
+        name={chipName}
+        workspaces={workspaces}
+        onPick={(w) =>
+          thread ? void actions.move(thread, w) : void setProject({ workspace: w ? { id: w.id, name: w.name } : null }).catch(fail)
+        }
+      />
+      <Extended>
+        {totalTokens > 0 && <span className="text-small text-fg-2 tabular">{t.threadTokens(totalTokens)}</span>}
+      </Extended>
+      <span className="push" />
+      <Button
+        size="sm"
+        aria-label={chipId ? ch.newChatSame : undefined}
+        title={chipId ? ch.newChatSame : undefined}
+        onClick={() => navigate(chipId ? { page: 'chat', newIn: chipId } : { page: 'chat' })}
+      >
+        <Plus aria-hidden className="size-3.5" strokeWidth={1.5} />
+        {ch.newChat}
+      </Button>
+      {thread && (
+        <ThreadMenu
+          thread={thread}
+          workspaces={workspaces}
+          actions={actions}
+          current={v.threadId}
+          onRename={() => setRenaming(true)}
+          label={ch.actionsHead}
+        />
+      )}
+    </div>
+  )
+
+  return (
+    <div className={cn('chat2', !active && 'hidden')}>
+      <ThreadList current={v.threadId} archive={archive} workspaces={workspaces} />
+      <div className="lh-chat" data-testid="chat">
+        {header}
+        {data.banner ? (
+          <div
+            role={data.banner.warn ? 'status' : 'alert'}
+            className={cn(
+              'border-b px-6 py-2 text-body',
+              data.banner.warn
+                ? 'border-warning-border bg-warning-bg text-warning-fg'
+                : 'border-danger-border bg-danger-bg text-danger-fg',
+            )}
+          >
+            {data.banner.text}
           </div>
-          {blocks.map((b) => {
-            if (Array.isArray(b)) {
-              return b.length === 1 ? (
-                <div key={b[0].key} className="activity">
-                  <ToolCallLine tool={toolCall(b[0])} />
-                </div>
-              ) : (
-                <ActivityGroup key={b[0].key} tools={b} />
-              )
-            }
-            const e = b
-            const seqProps =
-              'seq' in e && typeof e.seq === 'number'
-                ? {
-                    'data-seq': e.seq,
-                    'data-highlight': highlight === e.seq || undefined,
-                  }
-                : {}
-            const hl = 'seq' in e && highlight !== null && highlight === e.seq
-            switch (e.kind) {
-              case 'user':
-                return (
-                  <div key={e.key} {...seqProps} className={cn(hl && 'rounded-md ring-2 ring-attention-border')}>
-                    <MessageBubble role="user">{e.text}</MessageBubble>
+        ) : (
+          <div />
+        )}
+        <div ref={box} onScroll={onScroll} className="thread" role="log" aria-label={title || t.emptyChatTitle} aria-live="off">
+          <div className="thread-in">
+            {!thread && v.entries.length === 0 && (
+              <div className="empty-chat">
+                <h2 className="t-title">{ch.newIn(chipName)}</h2>
+                <p className="text-fg-2">{chipName ? ch.newInLead(chipName) : t.emptyChatText}</p>
+              </div>
+            )}
+            {blocks.map((b) => {
+              if (Array.isArray(b)) {
+                return b.length === 1 ? (
+                  <div key={b[0].key} className="activity">
+                    <ToolCallLine tool={toolCall(b[0])} />
                   </div>
-                )
-              case 'assistant': {
-                const ids = stream.usedFacts(v, e)
-                const meta = stream.turnMeta(v, e)
-                const footer =
-                  ids.length > 0 || meta || e.stopped || e.partial ? (
-                    <div className="msg-meta">
-                      {(e.stopped || e.partial) && <span>{e.stopped ? t.stopped : t.partial}</span>}
-                      {ids.length > 0 && <UsedFacts ids={ids} onOpen={(factId) => navigate({ page: 'memory', factId })} />}
-                      <Extended>
-                        {meta && (
-                          <span data-testid="turn-meta">
-                            {[
-                              meta.model,
-                              meta.inputTokens !== null && meta.outputTokens !== null ? t.tokensInOut(meta.inputTokens, meta.outputTokens) : null,
-                              meta.ms !== null ? t.seconds(meta.ms) : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        )}
-                      </Extended>
-                    </div>
-                  ) : null
-                return (
-                  <div key={e.key} {...seqProps} className={cn(hl && 'rounded-md ring-2 ring-attention-border')}>
-                    <MessageBubble role="assistant" streaming={e.streaming} after={footer}>
-                      {e.text}
-                    </MessageBubble>
-                  </div>
+                ) : (
+                  <ActivityGroup key={b[0].key} tools={b} />
                 )
               }
-              case 'approval':
-                return (
-                  <ApprovalCard
-                    key={e.key}
-                    approval={approval(e)}
-                    onDecide={decide}
-                    busy={deciding.has(e.callId)}
-                    autoFocus={active && e.callId === lastPending}
-                  />
-                )
-              case 'error':
-                return (
-                  <div key={e.key} className="msg text-danger-fg" data-testid="turn-error">
-                    <ErrorNotice error={humanError(e.errorClass, e.message)} />
-                  </div>
-                )
-              case 'stopped':
-                return (
-                  <p key={e.key} className="msg text-small text-fg-2" data-testid="turn-stopped">
-                    {t.stopped}
-                  </p>
-                )
-              default:
-                return null
-            }
-          })}
-          {shownNotes.map((n) => (
-            <div key={`note-${n.key}`} className="msg" role="status" data-testid="local-note">
-              <MessageBubble role="assistant" after={<div className="msg-meta">{t.composerLocal}</div>}>
-                {n.text}
-              </MessageBubble>
-            </div>
-          ))}
-          {thinking && (
-            <div className="msg">
-              <span className="thinking" role="status">
-                <span className="dot active" aria-hidden />
-                {t.thinking}
-              </span>
-            </div>
-          )}
+              const e = b
+              const seqProps =
+                'seq' in e && typeof e.seq === 'number'
+                  ? {
+                      'data-seq': e.seq,
+                      'data-highlight': highlight === e.seq || undefined,
+                    }
+                  : {}
+              const hl = 'seq' in e && highlight !== null && highlight === e.seq
+              switch (e.kind) {
+                case 'user':
+                  return (
+                    <div key={e.key} {...seqProps} className={cn(hl && 'rounded-md ring-2 ring-attention-border')}>
+                      <MessageBubble role="user">{e.text}</MessageBubble>
+                    </div>
+                  )
+                case 'assistant': {
+                  const ids = stream.usedFacts(v, e)
+                  const meta = stream.turnMeta(v, e)
+                  const footer =
+                    ids.length > 0 || meta || e.stopped || e.partial ? (
+                      <div className="msg-meta">
+                        {(e.stopped || e.partial) && <span>{e.stopped ? t.stopped : t.partial}</span>}
+                        {ids.length > 0 && <UsedFacts ids={ids} onOpen={(factId) => navigate({ page: 'memory', factId })} />}
+                        <Extended>
+                          {meta && (
+                            <span data-testid="turn-meta">
+                              {[
+                                meta.model,
+                                meta.inputTokens !== null && meta.outputTokens !== null ? t.tokensInOut(meta.inputTokens, meta.outputTokens) : null,
+                                meta.ms !== null ? t.seconds(meta.ms) : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          )}
+                        </Extended>
+                      </div>
+                    ) : null
+                  return (
+                    <div key={e.key} {...seqProps} className={cn(hl && 'rounded-md ring-2 ring-attention-border')}>
+                      <MessageBubble role="assistant" streaming={e.streaming} after={footer}>
+                        {e.text}
+                      </MessageBubble>
+                    </div>
+                  )
+                }
+                case 'approval':
+                  return (
+                    <ApprovalCard
+                      key={e.key}
+                      approval={approval(e)}
+                      onDecide={decide}
+                      busy={deciding.has(e.callId)}
+                      autoFocus={active && e.callId === lastPending}
+                    />
+                  )
+                case 'error':
+                  return (
+                    <div key={e.key} className="msg text-danger-fg" data-testid="turn-error">
+                      <ErrorNotice error={humanError(e.errorClass, e.message)} />
+                    </div>
+                  )
+                case 'stopped':
+                  return (
+                    <p key={e.key} className="msg text-small text-fg-2" data-testid="turn-stopped">
+                      {t.stopped}
+                    </p>
+                  )
+                default:
+                  return null
+              }
+            })}
+            {shownNotes.map((n) => (
+              <div key={`note-${n.key}`} className="msg" role="status" data-testid="local-note">
+                <MessageBubble role="assistant" after={<div className="msg-meta">{t.composerLocal}</div>}>
+                  {n.text}
+                </MessageBubble>
+              </div>
+            ))}
+            {thinking && (
+              <div className="msg">
+                <span className="thinking" role="status">
+                  <span className="dot active" aria-hidden />
+                  {t.thinking}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-      <div className="composer-wrap">
-        <Composer
-          threadId={v.threadId}
-          model={chosen || null}
-          catalog={catalog}
-          disabled={sending}
-          onSend={send}
-          onCommand={runCommand}
-          onEscape={running ? () => void stop() : undefined}
-          bar={
-            <div className="composer-bar">
-              <span className={local ? 'dot local' : 'dot cloud'} aria-hidden />
-              <select className="select-lite" aria-label={t.model} value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value="">{defaultLabel}</option>
-                {modelOptions(data.models).map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-              <ProjectPicker current={project} outcomes={projectsOn} onPick={(p) => void setProject(p).catch(fail)} />
-              <span className="push" />
-              {running ? (
-                <Button type="button" onClick={stop} aria-keyshortcuts="Escape">
-                  <Icon name="stop" size={12} />
-                  {t.stop} <Kbd aria-hidden>Esc</Kbd>
-                </Button>
-              ) : (
-                <Button type="submit" variant="primary" disabled={sending} aria-label={t.send} aria-keyshortcuts="Enter">
-                  <Icon name="send" size={14} strokeWidth={1.8} />
-                  <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">
-                    ⏎
-                  </Kbd>
-                </Button>
-              )}
-            </div>
-          }
-        />
+        <div className="composer-wrap">
+          <Composer
+            threadId={v.threadId}
+            model={chosen || null}
+            catalog={catalog}
+            disabled={sending}
+            onSend={send}
+            onCommand={runCommand}
+            onEscape={running ? () => void stop() : undefined}
+            bar={
+              <div className="composer-bar">
+                <span className={local ? 'dot local' : 'dot cloud'} aria-hidden />
+                <select className="select-lite" aria-label={t.model} value={model} onChange={(e) => setModel(e.target.value)}>
+                  <option value="">{defaultLabel}</option>
+                  {modelOptions(data.models).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <ProjectPicker current={project} outcomes={projectsOn} onPick={(p) => void setProject(p).catch(fail)} />
+                <span className="push" />
+                {running ? (
+                  <Button type="button" onClick={stop} aria-keyshortcuts="Escape">
+                    <Icon name="stop" size={12} />
+                    {t.stop} <Kbd aria-hidden>Esc</Kbd>
+                  </Button>
+                ) : (
+                  <Button type="submit" variant="primary" disabled={sending} aria-label={t.send} aria-keyshortcuts="Enter">
+                    <Icon name="send" size={14} strokeWidth={1.8} />
+                    <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">
+                      ⏎
+                    </Kbd>
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        </div>
       </div>
     </div>
   )
@@ -539,61 +623,5 @@ function ActivityGroup({ tools }: { tools: stream.ToolEntry[] }) {
         </div>
       )}
     </div>
-  )
-}
-
-/** The threads of the chat (prototype: the chat screen owns its conversations). */
-function ThreadsMenu({ current }: { current: string | null }) {
-  const { threads } = useData()
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="sm" aria-label={t.threadsMenu}>
-            {t.threadsMenu}
-            <Icon name="chevronDown" size={12} />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 p-1">
-          {!threads?.length ? (
-            <p className="m-0 px-2 py-1.5 text-small text-fg-2">{t.noThreads}</p>
-          ) : (
-            <ul className="m-0 flex max-h-80 list-none flex-col gap-px overflow-auto p-0" aria-label={t.navThreads}>
-              {threads.map((th) => (
-                <li key={th.id}>
-                  <a
-                    href={`#/chat/${encodeURIComponent(th.id)}`}
-                    aria-current={th.id === current ? 'page' : undefined}
-                    className="nav-item h-auto py-1"
-                    onClick={() => setOpen(false)}
-                  >
-                    <span className="label">
-                      {th.title || t.untitled}
-                      {(th.workspace || th.project) && (
-                        <span className="block truncate text-small text-fg-2">
-                          {t.projectLabel([th.workspace, th.project].filter(Boolean).join(' · '))}
-                        </span>
-                      )}
-                    </span>
-                    {th.status === 'waiting_approval' && <span className="count attn">!</span>}
-                    <span className="count">{shortTime(th.updated_at)}</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </PopoverContent>
-      </Popover>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={`${t.newThread} (⌘N)`}
-        title={`${t.newThread} (⌘N)`}
-        onClick={() => navigate({ page: 'chat' })}
-      >
-        <Icon name="plus" />
-      </Button>
-    </>
   )
 }

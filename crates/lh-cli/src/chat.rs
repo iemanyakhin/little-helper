@@ -8,7 +8,7 @@ use futures::StreamExt;
 use lh_proto::{
     ApprovalResolved, ContextRef, Decision, EventKind, EventList, FactSource, MemoryCandidate,
     MessagePosted, PostMessage, ProposeCandidate, ResolveApproval, Risk, SlashCommand, Stopped,
-    Thread, ThreadEvent, ThreadList, ThreadPatch,
+    Thread, ThreadEvent, ThreadPatch,
 };
 
 /// Exit status when the daemon cannot be reached.
@@ -128,8 +128,7 @@ async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<Thread, Fai
         &format!("/v1/threads/{id}"),
         &ThreadPatch {
             project_id: Some(pid),
-            model: None,
-            workspace_id: None,
+            ..ThreadPatch::default()
         },
     )
     .await
@@ -204,9 +203,8 @@ async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
                     .patch(
                         &format!("/v1/threads/{id}"),
                         &ThreadPatch {
-                            project_id: None,
                             model: Some(Some(cmd.args.clone())),
-                            workspace_id: None,
+                            ..ThreadPatch::default()
                         },
                     )
                     .await?;
@@ -587,34 +585,6 @@ pub async fn approve(base: &str, thread: &str, call_id: &str, decision: Decision
     {
         Ok(r) => {
             println!("{}: {}", r.call_id, r.decision.as_str());
-            ExitCode::SUCCESS
-        }
-        Err(f) => report(f, d.base()),
-    }
-}
-
-pub async fn threads(base: &str) -> ExitCode {
-    let d = Daemon::from_env(base);
-    match d.get::<ThreadList>("/v1/threads").await {
-        Ok(l) if l.threads.is_empty() => {
-            println!("no threads yet; start one with: lh chat \"<text>\"");
-            ExitCode::SUCCESS
-        }
-        Ok(l) => {
-            let tz = crate::localtime::user_zone(&d).await;
-            for t in l.threads {
-                println!(
-                    "{}  {:<7}  {}  {}{}",
-                    t.id,
-                    t.status.as_str(),
-                    crate::localtime::minutes(&t.updated_at, &tz),
-                    t.title.as_deref().unwrap_or("(untitled)"),
-                    t.project
-                        .as_deref()
-                        .map(|p| format!("  [проект: {p}]"))
-                        .unwrap_or_default()
-                );
-            }
             ExitCode::SUCCESS
         }
         Err(f) => report(f, d.base()),
