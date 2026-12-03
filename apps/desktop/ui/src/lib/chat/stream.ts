@@ -10,7 +10,7 @@
 import type { StreamItem, ThreadEvent } from '@/lib/api'
 
 export type ToolState = 'running' | 'awaiting_approval' | 'ok' | 'error' | 'cancelled'
-export type ApprovalState = 'pending' | 'allow' | 'deny' | 'allow_thread' | 'cancelled'
+export type ApprovalState = 'pending' | 'allow' | 'deny' | 'allow_thread' | 'allow_project' | 'cancelled'
 
 export type Entry =
   | { kind: 'user'; key: number; seq: number; text: string }
@@ -46,7 +46,25 @@ export type Entry =
       details: string | null
       /** Why the user is asked although `allow_thread` or the risk would not ask (localized). */
       reason: string | null
+      /** Calls of one model step asked together (`approval_requested.batch`). */
+      batch: { id: string; size: number } | null
+      /** The thread's project when «Разрешать в этом проекте» is offered. */
+      project: string | null
       status: ApprovalState
+    }
+  | {
+      /** A call that changed data without a card, or after one (`action_done`). */
+      kind: 'done'
+      key: number
+      turnId: string
+      seq: number
+      callId: string
+      tool: string
+      summary: string
+      /** Present while the action can be undone (`POST /v1/undo/{id}`). */
+      undoId: string | null
+      expiresAt: string | null
+      undone: boolean
     }
   | { kind: 'error'; key: number; turnId: string; errorClass: string; message: string }
   | { kind: 'stopped'; key: number; turnId: string }
@@ -54,6 +72,7 @@ export type Entry =
 export type AssistantEntry = Extract<Entry, { kind: 'assistant' }>
 export type ToolEntry = Extract<Entry, { kind: 'tool' }>
 export type ApprovalEntry = Extract<Entry, { kind: 'approval' }>
+export type DoneEntry = Extract<Entry, { kind: 'done' }>
 
 export interface ThreadView {
   threadId: string | null
@@ -125,6 +144,11 @@ function endTurn(state: ThreadView, turnId: string) {
     if (e.kind === 'approval' && e.status === 'pending') e.status = 'cancelled'
   }
   if (state.turn === turnId) state.turn = null
+}
+
+const batchOf = (v: unknown): { id: string; size: number } | null => {
+  const b = v as { id?: unknown; size?: unknown } | null | undefined
+  return b && typeof b.id === 'string' && typeof b.size === 'number' && b.size > 1 ? { id: b.id, size: b.size } : null
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : String(v ?? ''))
@@ -227,6 +251,8 @@ export function applyEvent(state: ThreadView, ev: ThreadEvent): ThreadView {
           args: ev.args,
           details: typeof ev.details === 'string' ? ev.details : null,
           reason: typeof ev.reason === 'string' ? ev.reason : null,
+          batch: batchOf(ev.batch),
+          project: typeof ev.project === 'string' && ev.project ? ev.project : null,
           status: 'pending',
         }),
       )
@@ -238,6 +264,26 @@ export function applyEvent(state: ThreadView, ev: ThreadEvent): ThreadView {
       if (e) e.status = ev.decision as ApprovalState
       const tool = findLast(state.entries, isTool(ev.call_id))
       if (tool && tool.status === 'awaiting_approval') tool.status = ev.decision === 'deny' ? 'cancelled' : 'running'
+      break
+    }
+    case 'action_done':
+      state.entries.push(
+        make(state, {
+          kind: 'done',
+          turnId: t,
+          seq: ev.seq,
+          callId: str(ev.call_id),
+          tool: str(ev.tool),
+          summary: str(ev.summary),
+          undoId: typeof ev.undo_id === 'string' ? ev.undo_id : null,
+          expiresAt: typeof ev.expires_at === 'string' ? ev.expires_at : null,
+          undone: false,
+        }),
+      )
+      break
+    case 'action_undone': {
+      const e = findLast(state.entries, (x): x is DoneEntry => x.kind === 'done' && x.undoId === ev.undo_id)
+      if (e) e.undone = true
       break
     }
     case 'turn_finished': {
@@ -334,3 +380,7 @@ export function lastAnswer(state: ThreadView): string {
   }
   return parts.join('\n\n')
 }
+
+/** Whether a done action can still be undone at `now` (ms). */
+export const undoable = (e: DoneEntry, now = Date.now()) =>
+  Boolean(e.undoId) && !e.undone && (!e.expiresAt || Date.parse(e.expiresAt) > now)

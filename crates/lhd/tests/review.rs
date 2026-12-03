@@ -346,7 +346,7 @@ async fn review_steps_computed_by_code() {
     assert_eq!(r.source, "template");
     assert!(r.fallback.as_deref().unwrap().contains("no model"));
     assert!(
-        r.intro.starts_with("Еженедельный обзор, 6 декабря."),
+        r.intro.starts_with("Итоги недели, 6 декабря."),
         "{}",
         r.intro
     );

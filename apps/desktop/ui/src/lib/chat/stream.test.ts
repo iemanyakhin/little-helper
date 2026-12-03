@@ -208,3 +208,27 @@ test("entry keys stay stable across reordering and commit", () => {
   assert.equal(s.entries.at(-1)!.key, draftKey, "the draft becomes the committed answer");
   assert.equal(new Set(s.entries.map((e) => e.key)).size, s.entries.length);
 });
+
+test("action_done becomes a done entry; action_undone marks it; batch and project reach the card", () => {
+  seq = 0;
+  const s = run([
+    ev("turn_started", { turn_id: "t1", model: "m" }),
+    ev("action_done", { turn_id: "t1", call_id: "c1", tool: "task_add", summary: "Добавил дело", undo_id: "u1", expires_at: "2099-01-01T00:00:00Z" }),
+    ev("action_done", { turn_id: "t1", call_id: "c2", tool: "memory_remember", summary: "Уже помню" }),
+    ev("approval_requested", { turn_id: "t1", call_id: "c3", tool: "fs_write", args: {}, risk: "write", batch: { id: "b", size: 2 }, project: "Отчёт" }),
+    ev("approval_requested", { turn_id: "t1", call_id: "c4", tool: "fs_write", args: {}, risk: "write", batch: { id: "b", size: 1 } }),
+  ]);
+  const [d1, d2] = s.entries.filter((e): e is stream.DoneEntry => e.kind === "done");
+  assert.equal(stream.undoable(d1), true);
+  assert.equal(stream.undoable(d2), false, "no undo id: nothing to undo");
+  assert.equal(stream.undoable(d1, Date.parse("2100-01-01T00:00:00Z")), false, "expired");
+  stream.apply(s, ev("action_undone", { undo_id: "u1", call_id: "c1", summary: "Добавил дело" }));
+  assert.equal(d1.undone, true);
+  assert.equal(stream.undoable(d1), false);
+  const cards = s.entries.filter((e): e is stream.ApprovalEntry => e.kind === "approval");
+  assert.deepEqual(cards[0].batch, { id: "b", size: 2 });
+  assert.equal(cards[0].project, "Отчёт");
+  assert.equal(cards[1].batch, null, "a batch of one is a plain card");
+  stream.apply(s, ev("approval_resolved", { turn_id: "t1", call_id: "c3", tool: "fs_write", decision: "allow_project" }));
+  assert.equal(cards[0].status, "allow_project");
+});

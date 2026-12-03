@@ -58,10 +58,13 @@ function PersonRow({ p }: { p: PersonSummary }) {
 }
 
 /**
- * «Люди» (spec: desktop-people): the list with search and sort, «Добавить человека»,
- * «Записать встречу» and the review of capture proposals; live through `people-changed`.
+ * «Люди» (spec: desktop-people; change people-ux-p1): the list with search and sort,
+ * «Добавить человека», «Записать встречу» on demand, and capture proposals behind one banner;
+ * live through `people-changed`. `embedded`: the «Люди» tab of Memory (no page header).
  */
-export function PeoplePage() {
+export function PeoplePage({ embedded = false }: { embedded?: boolean }) {
+  const [reviewing, setReviewing] = useState(false)
+  const [capturing, setCapturing] = useState(false)
   const [q, setQ] = useState('')
   const [kind, setKind] = useState('person')
   const [sort, setSort] = useState<PeopleSort>('stale')
@@ -81,21 +84,35 @@ export function PeoplePage() {
   const people = list.data ? sortPeople(list.data.people, sort) : []
   const filtered = Boolean(q.trim()) || kind !== 'person'
 
-  return (
-    <Page
-      wide
-      title={pe.title}
-      lead={pe.lead}
-      actions={
-        <Button variant="primary" onClick={() => setAdding(true)}>
-          {pe.add}
-        </Button>
-      }
-    >
-      <CaptureBox onProposal={reloadProposals} />
+  const pendingProposals = proposals.data?.proposals.length ?? 0
+  const actions = (
+    <div className="btn-row">
+      <Button variant="primary" onClick={() => setAdding(true)}>
+        {pe.add}
+      </Button>
+      <Button aria-expanded={capturing} onClick={() => setCapturing((c) => !c)}>
+        {pe.addInteraction}
+      </Button>
+    </div>
+  )
+  const body = (
+    <>
+      {embedded && <div className="mb-4">{actions}</div>}
+      {pendingProposals > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-attention-border bg-attention-bg px-3 py-2" role="status" data-testid="people-banner">
+          <span className="flex-1">{pe.bannerProposals(pendingProposals)}</span>
+          <Button size="sm" aria-expanded={reviewing} onClick={() => setReviewing((r) => !r)}>
+            {reviewing ? pe.bannerHide : pe.bannerOpen}
+          </Button>
+        </div>
+      )}
+      {capturing && <CaptureBox onProposal={() => {
+        reloadProposals()
+        setReviewing(true)
+      }} />}
       {proposals.error && <ErrorLine text={proposals.error} />}
-      {proposals.data && proposals.data.proposals.length > 0 && (
-        <Section title={pe.review} lead={pe.reviewLead} data-testid="people-review">
+      {reviewing && proposals.data && proposals.data.proposals.length > 0 && (
+        <Section first={!capturing} title={pe.review} lead={pe.reviewLead} data-testid="people-review">
           <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={pe.review}>
             {proposals.data.proposals.map((p) => (
               <li key={p.id}>
@@ -146,6 +163,12 @@ export function PeoplePage() {
         )}
       </Section>
       <NewPersonDialog open={adding} onOpenChange={setAdding} />
+    </>
+  )
+  if (embedded) return body
+  return (
+    <Page wide title={pe.title} lead={pe.lead} actions={actions}>
+      {body}
     </Page>
   )
 }

@@ -38,3 +38,7 @@ cd apps/desktop/ui && npm ci && npm run lint && npm test && npm run build
 ```
 UI catalog after text changes: `LH_UPDATE_UI_CATALOG=1 cargo test -p lh-core ui_catalog`.
 Disk on the Air: a full lhd test build is ~30 GB in `~/.cargo/build-shared`; delete test executables after each run.
+
+## Update 2026-12-03 evening (MBP): PR 2 done in the same branch
+
+Desktop UI for P1-1…P1-6, P1-8 and the chat-organization review fixes, plus `POST /v1/people/{ref}/prepare`. New changes: nav-v2, renames-p1, quick-capture-field, memory-ux-p1, people-ux-p1 (and `undoable-actions/specs/desktop-app`). Open: «Подготовиться» on Today's meetings, README screenshots (old nav), live checks after `lh service update`.

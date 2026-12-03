@@ -43,8 +43,8 @@ export interface DiffLine {
   text: string
 }
 
-export type Decision = 'allow' | 'deny' | 'allow-thread'
-export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'auto' | 'allowed-thread' | 'cancelled'
+export type Decision = 'allow' | 'deny' | 'allow-thread' | 'allow-project'
+export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'auto' | 'allowed-thread' | 'allowed-project' | 'cancelled'
 
 export interface Approval {
   id: string
@@ -67,6 +67,8 @@ export interface Approval {
   args?: string
   /** Why it asks although «Allow for this thread» was given (`approval_requested.reason`). */
   reason?: string
+  /** The thread's project: «Разрешать в этом проекте» replaces «в этом разговоре». */
+  project?: string
   /** The permission rule that asked, shown in Extended mode. */
   rule?: string
   status: ApprovalStatus

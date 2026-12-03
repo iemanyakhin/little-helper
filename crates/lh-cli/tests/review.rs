@@ -89,7 +89,7 @@ fn start_and_print() {
         .arg("review")
         .assert()
         .success()
-        .stdout(contains("Еженедельный обзор, 6 декабря."))
+        .stdout(contains("Итоги недели, 6 декабря."))
         .stdout(contains("2. Действия: просрочено и срок на неделе"))
         .stdout(contains("• Оплатить счёт — просрочено, срок 1 декабря"))
         .stdout(contains(

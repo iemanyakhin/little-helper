@@ -24,7 +24,8 @@ describe('weekly review screen', () => {
     const user = userEvent.setup()
     // the sidebar shows the screen while the part is on
     await screen.findByRole('navigation', { name: 'Little Helper' })
-    expect(await within(nav()).findByRole('link', { name: 'Обзор' })).toHaveAttribute('aria-current', 'page')
+    // nav-v2: the review has no sidebar item; Today stands for it
+    expect(await within(nav()).findByRole('link', { name: 'Сегодня' })).toHaveAttribute('aria-current', 'page')
     await user.click(await screen.findByRole('button', { name: 'Начать обзор' }))
     expect(await screen.findByTestId('review-intro')).toHaveTextContent('Еженедельный обзор')
     const steps = screen.getByRole('navigation', { name: 'Шаги обзора' })
@@ -107,7 +108,7 @@ describe('reminders in the app', () => {
     act(() => fake.emit('review-ready', 'rv-1'))
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Открыть' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Еженедельный обзор' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Итоги недели' })).toBeInTheDocument()
   })
 
   it('reminder_list_and_cancel on Today; «Напомнить» on a task', async () => {

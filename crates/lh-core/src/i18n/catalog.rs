@@ -267,7 +267,11 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "; в памяти проекта «{name}»",
         "; in the memory of project «{name}»",
     ),
-    ("approval.forget", "Забыть: {text}", "Forget: {text}"),
+    (
+        "approval.forget",
+        "Больше не учитывать: {text}",
+        "Forget: {text}",
+    ),
     (
         "approval.project_create",
         "Создать проект «{name}» по шаблону {template} в папке {path}",
@@ -711,7 +715,7 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "review.intro.head",
-        "Еженедельный обзор, {date}.",
+        "Итоги недели, {date}.",
         "Weekly review, {date}.",
     ),
     ("review.intro.inbox", "Во «Входящих»: {n}.", "Inbox: {n}."),
@@ -873,12 +877,12 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ("module.productivity.part.goals", "Цели", "Goals"),
     (
         "module.productivity.part.weekly_review",
-        "Еженедельный обзор",
+        "Итоги недели",
         "Weekly review",
     ),
     ("module.productivity.screen.today", "Сегодня", "Today"),
     ("module.productivity.screen.inbox", "Входящие", "Inbox"),
-    ("module.productivity.screen.actions", "Действия", "Actions"),
+    ("module.productivity.screen.actions", "Дела", "Actions"),
     ("module.productivity.screen.goals", "Цели", "Goals"),
     (
         "module.productivity.job.morning_brief",
@@ -887,7 +891,7 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "module.productivity.job.weekly_review",
-        "Еженедельный обзор",
+        "Итоги недели",
         "Weekly review",
     ),
     (

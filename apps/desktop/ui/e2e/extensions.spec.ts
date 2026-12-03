@@ -31,8 +31,10 @@ for (const theme of ['light', 'dark'] as const) {
     await withFake(page, { skills: SKILLS, mcpServers: SERVERS, routing: ROUTING })
     await page.goto('/#/chat')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-    await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Расширения' }).click()
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Расширения')
+    // nav-v2: a tab of «Система»
+    await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Система' }).click()
+    await page.getByRole('navigation', { name: 'Система' }).getByRole('link', { name: 'Навыки и подключения' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Навыки и подключения')
     await expect(page.getByTestId('skill')).toHaveCount(2)
     await expect(page.getByTestId('mcp-server')).toHaveCount(2)
     await expect(page.getByTestId('spend')).toContainText('Лимит достигнут')

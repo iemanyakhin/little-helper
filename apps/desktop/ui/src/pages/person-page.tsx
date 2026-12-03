@@ -1,10 +1,11 @@
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, MoreHorizontal } from 'lucide-react'
 import { useCallback, useId, useState, type FormEvent } from 'react'
 import { href, navigate } from '@/app/route'
 import { Icon } from '@/components/lh/icons'
 import { ErrorLine, Section, useLoad } from '@/components/lh/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -25,18 +26,25 @@ import {
   type AliasChange,
   type PersonDetail,
 } from '@/lib/people'
+import { PrepCard } from './person-prep'
+import { t } from '@/strings'
 import { usePeopleChanges } from './people-page'
 
 /**
- * A person page (spec: desktop-people): header with the daemon's last contact and contact
- * count, private toggle, names and emails, merge and split, facts with sources, the
- * interactions timeline, open waiting items, upcoming meetings, «Добавить заметку» and
- * «Добавить взаимодействие». Reloads on `people-changed`.
+ * A person page (spec: desktop-people; change people-ux-p1): read first — header with the
+ * daemon's last contact and contact count, «Подготовиться к встрече», facts with sources, the
+ * interactions timeline, open waiting items, upcoming meetings. Input only by button:
+ * «Записать встречу или разговор», «+ Факт», and «…» → «Изменить» (names, emails, private,
+ * split, delete records) and «Объединить с…». Reloads on `people-changed`.
  */
 export function PersonPage({ id }: { id: string }) {
   const { data: d, setData, error, reload } = useLoad(() => invoke('person_get', { id }), id)
   const [problem, setProblem] = useState<string | null>(null)
   const [merging, setMerging] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [noting, setNoting] = useState(false)
+  const [prep, setPrep] = useState(false)
   const onChange = useCallback(() => reload(), [reload])
   usePeopleChanges(onChange)
 
@@ -66,7 +74,7 @@ export function PersonPage({ id }: { id: string }) {
   const back = (
     <Button variant="ghost" size="sm" className="-ml-2" onClick={() => navigate({ page: 'people' })}>
       <ChevronLeft aria-hidden className="size-3.5" strokeWidth={1.5} />
-      {pe.back}
+      {pe.back2}
     </Button>
   )
   if (!d)
@@ -99,16 +107,44 @@ export function PersonPage({ id }: { id: string }) {
           </div>
         </div>
         <div className="btn-row">
-          <Button onClick={() => setMerging(true)}>{pe.merge}</Button>
+          {p.kind === 'person' && (
+            <Button variant="primary" aria-expanded={prep} onClick={() => setPrep(true)}>
+              {pe.prepare}
+            </Button>
+          )}
+          <Button aria-expanded={recording} onClick={() => setRecording((r) => !r)}>
+            {pe.addInteraction}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={pe.more}>
+                <MoreHorizontal aria-hidden className="size-4" strokeWidth={1.5} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onSelect={() => setEditing((e) => !e)}>{editing ? pe.editDone : pe.edit}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setMerging(true)}>{pe.merge}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-      <label className="mb-4 flex items-center gap-2 text-small">
-        <Switch checked={p.private} onCheckedChange={(v) => void change(() => invoke('person_update', { id: pid, patch: { private: v } }))} />
-        {pe.privateToggle}
-      </label>
       {problem && <ErrorLine text={problem} />}
       <div className="flex flex-col gap-4">
+        {prep && <PrepCard id={pid} name={p.name} onClose={() => setPrep(false)} />}
+        {recording && (
+          <InteractionForm
+            onAdd={async (r) => {
+              await act(() => invoke('interaction_add', { request: { ...r, people: [pid] } }), pe.interactionAdded)
+              setRecording(false)
+            }}
+          />
+        )}
+        {editing && (
         <Section first title={pe.names}>
+          <label className="mb-3 flex items-center gap-2 text-small">
+            <Switch checked={p.private} onCheckedChange={(v) => void change(() => invoke('person_update', { id: pid, patch: { private: v } }))} />
+            {pe.privateToggle}
+          </label>
           <NameList
             items={p.aliases}
             empty={pe.noAliases}
@@ -152,9 +188,21 @@ export function PersonPage({ id }: { id: string }) {
               </ul>
             </>
           )}
+          <Button size="sm" onClick={() => setEditing(false)}>
+            {pe.editDone}
+          </Button>
         </Section>
+        )}
 
-        <Section title={pe.factsTitle}>
+        <Section
+          first={!editing && !prep && !recording}
+          title={pe.factsTitle}
+          aside={
+            <Button variant="link" size="sm" className="h-auto" aria-expanded={noting} onClick={() => setNoting((n) => !n)}>
+              {pe.addFact}
+            </Button>
+          }
+        >
           {!d.facts.length && <p className="m-0 text-small text-fg-2">{pe.noFacts}</p>}
           {d.facts.length > 0 && (
             <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={pe.factsTitle}>
@@ -173,19 +221,32 @@ export function PersonPage({ id }: { id: string }) {
                     {' · '}
                     <span className="tabular">{dateText(f.valid_from)}</span>
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={pe.duplicateLabel(f.text)}
-                    onClick={() => void act(() => invoke('memory_forget', { id: f.id }), pe.duplicateDone)}
-                  >
-                    {pe.duplicate}
-                  </Button>
+                  {editing ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={pe.duplicateLabel(f.text)}
+                      onClick={() => void act(() => invoke('memory_forget', { id: f.id }), pe.duplicateDone)}
+                    >
+                      {pe.duplicate}
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" size="sm" onClick={() => navigate({ page: 'memory', factId: f.id })}>
+                      {t.memoryEdit}
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          <NoteForm onAdd={(text) => act(() => invoke('person_note', { id: pid, note: { text } }), pe.noteAdded)} />
+          {noting && (
+            <NoteForm
+              onAdd={async (text) => {
+                await act(() => invoke('person_note', { id: pid, note: { text } }), pe.noteAdded)
+                setNoting(false)
+              }}
+            />
+          )}
         </Section>
 
         <Section title={pe.interactions}>
@@ -216,19 +277,20 @@ export function PersonPage({ id }: { id: string }) {
                     </div>
                     {x.note && <p className="m-0 mt-1">{x.note}</p>}
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={pe.deleteInteraction(dateText(x.date))}
-                    onClick={() => void act(() => invoke('interaction_delete', { id: x.id }), pe.deleted).catch(() => {})}
-                  >
-                    {pe.delete}
-                  </Button>
+                  {editing && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={pe.deleteInteraction(dateText(x.date))}
+                      onClick={() => void act(() => invoke('interaction_delete', { id: x.id }), pe.deleted).catch(() => {})}
+                    >
+                      {pe.delete}
+                    </Button>
+                  )}
                 </li>
               ))}
             </ol>
           )}
-          <InteractionForm onAdd={(r) => act(() => invoke('interaction_add', { request: { ...r, people: [pid] } }), pe.interactionAdded)} />
         </Section>
 
         {d.waiting.length > 0 && (
@@ -269,6 +331,7 @@ export function PersonPage({ id }: { id: string }) {
         d={d}
         onPick={(from, name) => {
           setMerging(false)
+          setEditing(true)
           void change(() => invoke('person_merge', { id: pid, from }), pe.merged(name))
         }}
       />
@@ -360,7 +423,7 @@ function NoteForm({ onAdd }: { onAdd: (text: string) => Promise<void> }) {
   )
 }
 
-/** «Добавить взаимодействие»: kind, a date or a phrase («вчера»), a note. */
+/** «Записать встречу или разговор»: kind, a date or a phrase («вчера»), a note. */
 function InteractionForm({ onAdd }: { onAdd: (r: { kind: string; date?: string; when?: string; note?: string }) => Promise<void> }) {
   const [kind, setKind] = useState('conversation')
   const [when, setWhen] = useState('')

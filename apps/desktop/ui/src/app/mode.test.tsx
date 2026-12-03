@@ -49,7 +49,7 @@ describe('modes', () => {
   it('approval in both modes', () => {
     for (const mode of ['simple', 'extended'] as const) {
       const { unmount } = renderWith(<ApprovalCard approval={approval} onDecide={() => {}} />, { mode })
-      for (const name of ['Разрешить', 'Отклонить', 'Разрешить для этой ветки'])
+      for (const name of ['Разрешить', 'Отклонить', 'Разрешать в этом разговоре'])
         expect(screen.getByRole('button', { name })).toBeInTheDocument()
       if (mode === 'extended') expect(screen.getByTestId('approval-extended')).toHaveTextContent('notes/plan.md')
       else expect(screen.queryByTestId('approval-extended')).toBeNull()

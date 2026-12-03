@@ -219,6 +219,16 @@ impl Daemon {
         Ok(Self::check(r).await?.json().await?)
     }
 
+    /// A `DELETE` answered with `204 No Content`.
+    pub async fn delete_empty(&self, path: &str) -> Result<(), Error> {
+        let r = self
+            .req(&self.http, reqwest::Method::DELETE, path)
+            .send()
+            .await?;
+        Self::check(r).await?;
+        Ok(())
+    }
+
     /// `post` with its own total timeout (for slow operations such as a restore that clones).
     pub async fn post_with_timeout<T: DeserializeOwned>(
         &self,

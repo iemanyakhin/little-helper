@@ -12,7 +12,7 @@ describe('Extensions screen', () => {
   it('Skills section', async () => {
     const { fake } = page()
     const user = userEvent.setup()
-    expect(await screen.findByRole('heading', { name: 'Расширения', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Навыки и подключения', level: 1 })).toBeInTheDocument()
     const skills = await screen.findAllByTestId('skill')
     expect(skills).toHaveLength(2)
     expect(skills[0]).toHaveTextContent('weekly-review-coach')
@@ -87,11 +87,13 @@ describe('Extensions screen', () => {
     expect(await screen.findByTestId('spend')).toHaveTextContent('из 2,50 $')
   })
 
-  it('appears in the Extended sidebar and ⌘K', async () => {
+  it('is a tab of «Система» in the Extended sidebar', async () => {
     renderApp({}, { mode: 'extended' })
     const nav = await screen.findByRole('navigation', { name: 'Little Helper' })
-    await userEvent.setup().click(within(nav).getByRole('link', { name: 'Расширения' }))
-    expect(await screen.findByRole('heading', { name: 'Расширения', level: 1 })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(await within(nav).findByRole('link', { name: 'Система' }))
+    await user.click(within(await screen.findByRole('navigation', { name: 'Система' })).getByRole('link', { name: 'Навыки и подключения' }))
+    expect(await screen.findByRole('heading', { name: 'Навыки и подключения', level: 1 })).toBeInTheDocument()
     expect(await screen.findByText(/Навыков пока нет/)).toBeInTheDocument()
     expect(await screen.findByText('MCP-серверов нет.')).toBeInTheDocument()
   })

@@ -9,6 +9,9 @@ import { ToolCallLine } from '@/components/lh/tool-call-line'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { Badge } from '@/components/ui/badge'
+import { toast } from '@/components/ui/toast'
+import { UNDO_TOAST_MS } from '@/lib/capture'
+import { commandError } from '@/lib/chat/format'
 import { follow, invoke, unfollow, type ComposerCommands, type StreamItem, type Thread } from '@/lib/api'
 import { useBox } from '@/lib/box'
 import { errorText, modelOptions } from '@/lib/chat/format'
@@ -25,7 +28,7 @@ import { cn } from '@/lib/utils'
 import { t } from '@/strings'
 import { UsedFacts } from './used-facts'
 import { Composer, ProjectPicker, type Outgoing, type ProjectChoice } from './composer'
-import { ProjectChip, RenameInput, ThreadList, ThreadMenu, useThreadActions, useWorkspaces } from './chat-threads'
+import { RenameInput, ThreadList, ThreadMenu, useThreadActions, useWorkspaces } from './chat-threads'
 import { Plus } from 'lucide-react'
 
 /** Extraction runs after a turn finishes; look at the review queue again a moment later. */
@@ -73,6 +76,10 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
   const box = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
 
+  const activeRef = useRef(active)
+  useEffect(() => {
+    activeRef.current = active
+  })
   // One handler per followed thread: items of a thread the window left are ignored.
   const onItemFor = useCallback(
     (id: string) => (item: StreamItem) => {
@@ -87,6 +94,17 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
         setBanner({ text: t.reconnecting, warn: true })
       } else if (item.event) {
         setBanner((b) => (b?.warn ? null : b))
+      }
+      // an action done while another screen is open: «Сделано · Отменить» as a toast
+      const ev = item.event
+      if (ev?.type === 'action_done' && !activeRef.current) {
+        const undoId = typeof ev.undo_id === 'string' ? ev.undo_id : null
+        toast({
+          title: String(ev.summary ?? t.doneLabel),
+          variant: 'success',
+          duration: UNDO_TOAST_MS,
+          action: undoId ? { label: t.undo, onClick: () => void undoAction(undoId) } : undefined,
+        })
       }
       // the title bar's «Нужно решение» follows the thread status
       if (item.event?.type === 'approval_requested' || item.event?.type === 'approval_resolved') void refreshThreads()
@@ -251,6 +269,14 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
     }
   }
 
+  /** The header chip: a thread moves to a workspace project like «…» → «Переместить». */
+  const pickProject = async (p: ProjectChoice) => {
+    if (!thread || p.workspace === undefined || p.outcome) return setProject(p)
+    const ws = p.workspace ? (workspaces.find((w) => w.id === p.workspace!.id) ?? null) : null
+    await actions.move(thread, ws)
+    if (thread.project_id) await setProject({ outcome: null })
+  }
+
   /** Built-in commands run here, without the model (composer-context, "Command menu"). */
   const runCommand = async (name: string, args: string, o: Outgoing) => {
     const usage = catalog?.commands.find((c) => c.name === name)
@@ -365,12 +391,23 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
   const last = v.entries.at(-1)
   const thinking = running && (!last || last.kind === 'user')
 
-  // Consecutive tool calls of a turn are one activity line (prototype .activity).
-  const blocks: (stream.Entry | stream.ToolEntry[])[] = []
+  // Consecutive tool calls of a turn are one activity line (prototype .activity); done
+  // actions of a turn are one «Сделано · Отменить» block; the cards of one batch are one card.
+  const blocks: Block[] = []
+  const batches = new Map<string, BatchBlock>()
   for (const e of v.entries) {
     const prev = blocks.at(-1)
-    if (e.kind === 'tool' && Array.isArray(prev) && prev[0].turnId === e.turnId) prev.push(e)
-    else blocks.push(e.kind === 'tool' ? [e] : e)
+    if (e.kind === 'approval' && e.batch) {
+      const b = batches.get(e.batch.id)
+      if (b) b.cards.push(e)
+      else {
+        const nb: BatchBlock = { cards: [e] }
+        batches.set(e.batch.id, nb)
+        blocks.push(nb)
+      }
+    } else if (e.kind === 'tool' && Array.isArray(prev) && prev[0].turnId === e.turnId) prev.push(e)
+    else if (e.kind === 'done' && prev && 'done' in prev && prev.done[0].turnId === e.turnId) prev.done.push(e)
+    else blocks.push(e.kind === 'tool' ? [e] : e.kind === 'done' ? { done: [e] } : e)
   }
 
   const chipId = thread ? (thread.workspace_id ?? null) : (pendingProject?.workspace?.id ?? null)
@@ -395,14 +432,10 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
         <h1 className="ch-title">{title || t.emptyChatTitle}</h1>
       )}
       {thread?.archived_at && <Badge variant="outline">{ch.inArchive}</Badge>}
-      <ProjectChip
-        workspaceId={chipId}
-        name={chipName}
-        workspaces={workspaces}
-        onPick={(w) =>
-          thread ? void actions.move(thread, w) : void setProject({ workspace: w ? { id: w.id, name: w.name } : null }).catch(fail)
-        }
-      />
+      <ProjectPicker
+        chip
+        current={project?.workspace ? { ...project, workspace: { id: project.workspace.id, name: project.workspace.name || chipName || '…' } } : project}
+        outcomes={projectsOn} onPick={(p) => void pickProject(p).catch(fail)} />
       <Extended>
         {totalTokens > 0 && <span className="text-small text-fg-2 tabular">{t.threadTokens(totalTokens)}</span>}
       </Extended>
@@ -458,6 +491,17 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
               </div>
             )}
             {blocks.map((b) => {
+              if ('done' in b) return <DoneLines key={b.done[0].key} items={b.done} />
+              if ('cards' in b)
+                return (
+                  <BatchCard
+                    key={b.cards[0].key}
+                    items={b.cards}
+                    onDecide={decide}
+                    deciding={deciding}
+                    autoFocus={active && b.cards.some((x) => x.callId === lastPending)}
+                  />
+                )
               if (Array.isArray(b)) {
                 return b.length === 1 ? (
                   <div key={b[0].key} className="activity">
@@ -577,7 +621,6 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
                     </option>
                   ))}
                 </select>
-                <ProjectPicker current={project} outcomes={projectsOn} onPick={(p) => void setProject(p).catch(fail)} />
                 <span className="push" />
                 {running ? (
                   <Button type="button" onClick={stop} aria-keyshortcuts="Escape">
@@ -598,6 +641,158 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
         </div>
       </div>
     </div>
+  )
+}
+
+type BatchBlock = { cards: stream.ApprovalEntry[] }
+type Block = stream.Entry | stream.ToolEntry[] | { done: stream.DoneEntry[] } | BatchBlock
+
+/** Undo one action; the thread gets `action_undone`, errors (409) show as a toast. */
+async function undoAction(id: string) {
+  try {
+    await invoke('undo_action', { id })
+  } catch (e) {
+    toast({ title: commandError(e), variant: 'danger' })
+  }
+}
+
+/**
+ * Actions a turn did without a card (change undoable-actions): one line each, «Отменить»
+ * while the daemon keeps the inverse, «Отменить всё» for several.
+ */
+function DoneLines({ items }: { items: stream.DoneEntry[] }) {
+  const [busy, setBusy] = useState(false)
+  const open = items.filter((x) => stream.undoable(x))
+  const run = async (ids: string[]) => {
+    setBusy(true)
+    for (const id of ids) await undoAction(id)
+    setBusy(false)
+  }
+  return (
+    <div className="done-lines msg" data-testid="done-lines">
+      <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={t.doneLabel}>
+        {items.map((x) => (
+          <li key={x.key} className="flex flex-wrap items-center gap-2 text-small" data-testid="done-line" data-undone={x.undone || undefined}>
+            <span aria-hidden className={x.undone ? 'text-fg-3' : 'text-success-fg'}>
+              {x.undone ? '↺' : '✓'}
+            </span>
+            <span className={cn(x.undone && 'text-fg-2 line-through')}>{x.summary}</span>
+            {x.undone ? (
+              <span className="text-fg-2">· {t.undone}</span>
+            ) : (
+              stream.undoable(x) && (
+                <Button size="sm" variant="ghost" className="h-auto px-1" disabled={busy} aria-label={t.doneUndo(x.summary)} onClick={() => void run([x.undoId!])}>
+                  {t.undo}
+                </Button>
+              )
+            )}
+          </li>
+        ))}
+      </ul>
+      {open.length > 1 && (
+        <Button size="sm" variant="ghost" className="mt-1 h-auto px-1" disabled={busy} onClick={() => void run(open.map((x) => x.undoId!))}>
+          {t.undoAll}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Calls of one model step that ask (change undoable-actions): one card «Разрешить все (n)»,
+ * «Разрешать в этом проекте» when the thread has a project, or the usual cards one by one.
+ */
+function BatchCard({
+  items,
+  onDecide,
+  deciding,
+  autoFocus,
+}: {
+  items: stream.ApprovalEntry[]
+  onDecide: (id: string, d: Decision) => Promise<void> | void
+  deciding: ReadonlySet<string>
+  autoFocus: boolean
+}) {
+  const [split, setSplit] = useState(false)
+  const pending = items.filter((x) => x.status === 'pending')
+  const all = pending.length === items.length && items.length > 1
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (all && !split && autoFocus) ref.current?.focus()
+  }, [all, split, autoFocus])
+  if (!all || split)
+    return (
+      <>
+        {items.map((e) => (
+          <ApprovalCard key={e.key} approval={approval(e)} onDecide={onDecide} busy={deciding.has(e.callId)} autoFocus={autoFocus && e === pending[0]} />
+        ))}
+      </>
+    )
+  const busy = pending.some((x) => deciding.has(x.callId))
+  const decideAll = (d: Decision) => {
+    for (const x of pending) void onDecide(x.callId, d)
+  }
+  const project = items.find((x) => x.project)?.project ?? null
+  const headId = `${items[0].callId}-batch`
+  return (
+    <section
+      role="group"
+      aria-labelledby={headId}
+      ref={ref}
+      tabIndex={-1}
+      className="approval"
+      data-testid="approval-batch"
+      onKeyDown={(e) => {
+        if (busy) return
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault()
+          decideAll('allow')
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          decideAll('deny')
+        }
+      }}
+    >
+      <header className="approval-head">
+        <span id={headId}>✋ {t.batchHeading(items.length)}</span>
+      </header>
+      <div className="approval-body">
+        <p className="mt-0 mb-2 text-small text-fg-2">{t.batchLead}</p>
+        <ol className="m-0 flex flex-col gap-1 pl-5" data-testid="batch-items">
+          {items.map((e) => {
+            const a = approval(e)
+            return (
+              <li key={e.key}>
+                <span className="font-medium">{a.title}</span>
+                {a.quote && <span className="text-fg-2"> — «{a.quote}»</span>}
+                {a.reason && <span className="block text-small text-fg-2">{a.reason}</span>}
+              </li>
+            )
+          })}
+        </ol>
+        <div className="btn-row mt-3">
+          <Button variant="primary" aria-keyshortcuts="Meta+Enter" disabled={busy} onClick={() => decideAll('allow')}>
+            {t.batchAllowAll(items.length)} <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">⌘⏎</Kbd>
+          </Button>
+          {project ? (
+            <Button disabled={busy} title={project} onClick={() => decideAll('allow-project')}>
+              {t.approvalAllowProject}
+            </Button>
+          ) : (
+            <Button disabled={busy} onClick={() => decideAll('allow-thread')}>
+              {t.approvalAllowThread}
+            </Button>
+          )}
+          <Button variant="ghost" disabled={busy} onClick={() => setSplit(true)}>
+            {t.batchOneByOne}
+          </Button>
+          <Button variant="ghost" aria-keyshortcuts="Escape" disabled={busy} onClick={() => decideAll('deny')}>
+            {t.batchDenyAll} <Kbd aria-hidden>Esc</Kbd>
+          </Button>
+        </div>
+      </div>
+    </section>
   )
 }
 

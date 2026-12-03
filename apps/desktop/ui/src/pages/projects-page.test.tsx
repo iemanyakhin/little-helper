@@ -64,7 +64,7 @@ describe('Projects screens', () => {
     const chats = await screen.findByRole('table', { name: 'Разговоры' })
     expect(within(chats).getByRole('link', { name: 'План сводки' })).toHaveAttribute('href', '#/chat/th-report')
     await userEvent.setup().click(screen.getByRole('tab', { name: 'О проекте' }))
-    const overview = screen.getByRole('region', { name: 'Обзор' })
+    const overview = screen.getByRole('region', { name: 'О проекте' })
     expect(overview).toHaveTextContent('/Users/me/Documents/Little Helper/Отчёт')
     expect(overview).toHaveTextContent('Есть изменения')
     expect(overview).toHaveTextContent('git@github.com:me/report.git')
@@ -191,11 +191,11 @@ describe('Projects screens', () => {
   })
 })
 
-describe('Composer project picker (workspace-links)', () => {
+describe('Chat project chip (workspace-links, nav-v2)', () => {
   const openPicker = async () => {
     const user = userEvent.setup()
     await ready()
-    await user.click(await screen.findByRole('button', { name: /Выбрать проект$/ }))
+    await user.click(await screen.findByRole('button', { name: /^Проект разговора: / }))
     return { user, list: await screen.findByRole('list', { name: 'Выбрать проект' }) }
   }
 
@@ -208,7 +208,7 @@ describe('Composer project picker (workspace-links)', () => {
     expect(within(outcomes).getAllByRole('button').map((b) => b.textContent)).toEqual(['Запустить сайт'])
   })
 
-  it('picking a workspace project calls set_thread_workspace and shows the chip', async () => {
+  it('picking a workspace project moves the thread and shows the chip', async () => {
     const { fake } = renderApp({
       productivity: true,
       workspaces: [REPORT],
@@ -217,9 +217,9 @@ describe('Composer project picker (workspace-links)', () => {
     }, { hash: '#/chat/th1' })
     const { user, list } = await openPicker()
     await user.click(await within(list).findByRole('button', { name: 'Отчёт' }))
-    await waitFor(() => expect(called(fake, 'set_thread_workspace')).toEqual([{ threadId: 'th1', workspaceId: 'ws-report' }]))
+    await waitFor(() => expect(called(fake, 'thread_update')).toEqual([{ threadId: 'th1', change: { workspaceId: 'ws-report' } }]))
     expect(called(fake, 'set_thread_project')).toEqual([])
-    expect(await screen.findByRole('button', { name: /Проект: Отчёт\. Выбрать проект/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Проект разговора: Отчёт' })).toBeInTheDocument()
   })
 
   it('picking an outcome under a project links both; an unlinked outcome keeps set_thread_project', async () => {
@@ -231,7 +231,7 @@ describe('Composer project picker (workspace-links)', () => {
     }, { hash: '#/chat/th1' })
     let { user, list } = await openPicker()
     await user.click(await within(list).findByRole('button', { name: 'Сводка Q4' }))
-    expect(await screen.findByRole('button', { name: /Проект: Отчёт · Сводка Q4\. Выбрать проект/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Проект разговора: Отчёт · Сводка Q4' })).toBeInTheDocument()
     expect(called(fake, 'set_thread_workspace')).toEqual([{ threadId: 'th1', workspaceId: 'ws-report' }])
     expect(called(fake, 'set_thread_project')).toEqual([{ threadId: 'th1', projectId: 'p-q4' }])
     ;({ user, list } = await openPicker())

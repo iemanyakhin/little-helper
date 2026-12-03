@@ -16,3 +16,11 @@
 
 - [x] 3.1 `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test` per crate, `openspec validate --all --strict`
 - [ ] 3.2 Live check by the user after `lh service update`: «Встретил Ивана, напомни в пятницу ему написать и добавь задачу» gives no card and one line per action; «Отменить» removes them
+
+## 4. Desktop app (UX P1 PR, 2026-12-03)
+
+- [x] 4.1 Tauri commands `undo_action`, `undo_list`, `project_grants`, `revoke_project_grant`; `lh_client::Daemon::delete_empty`
+- [x] 4.2 Stream: `done` entries, `action_undone`, `batch`/`project` on approvals, decision `allow_project`
+- [x] 4.3 Chat: `DoneLines` («Отменить», «Отменить всё»), toast when the chat is not visible, `BatchCard`, «Разрешать в этом проекте» on single cards
+- [x] 4.4 Permissions: project grants with «Отозвать»
+- [x] 4.5 Tests: stream.test (done entries, batch), ux-p1.test (`done_lines_undo`, `office_edit_undo_button`, `batched_approval_card`, `batched_approval_one_by_one`, `project_grants_listed_and_revoked`)

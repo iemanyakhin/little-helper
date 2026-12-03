@@ -4,6 +4,7 @@ import { Extended } from '@/app/mode'
 import { ErrorLine, Section, useLoad } from '@/components/lh/page'
 import { invoke, type TaskItem } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
+import { reviewOn } from '@/lib/review'
 import { localDate, reasonText, urgencyOf } from '@/lib/tasks'
 import { t } from '@/strings'
 import { RemindButton, RemindersSection } from './reminders'
@@ -20,6 +21,7 @@ const NOW_LIMIT = 5
  * The weekly goals of the prototype appear when the app gets their data.
  */
 export function TodayPage() {
+  const review = reviewOn(useData().settings)
   const { refreshInbox } = useData()
   const { data, error } = useLoad(async () => {
     const [inbox, now, waiting] = await Promise.all([
@@ -131,6 +133,17 @@ export function TodayPage() {
               <span className="link-btn">{t.todayInboxOpen}</span>
             </a>
           </section>
+          {review && (
+            <section className="section" aria-label={t.weekReviewCard} data-testid="week-review-card">
+              <a className="inbox-link" href="#/review">
+                <span>
+                  <b className="font-medium">{t.weekReviewCard}</b>
+                  <span className="text-fg-2"> · {t.weekReviewLead}</span>
+                </span>
+                <span className="link-btn">{t.weekReviewOpen}</span>
+              </a>
+            </section>
+          )}
         </>
       )}
     </div>

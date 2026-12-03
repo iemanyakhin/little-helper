@@ -27,8 +27,8 @@ const DATA = {
   threads: [{ id: 'th-1', title: 'Про отчёт', events: [{ type: 'user_message', text: 'Привет' }] }],
 }
 
-const SIMPLE = ['#/today', '#/inbox', '#/actions', '#/chat', '#/chat/th-1', '#/goals', '#/review', '#/projects', '#/memory', '#/people', '#/people/p-ivan', '#/search/отчёт', '#/settings']
-const EXTENDED = ['#/activity', '#/models', '#/permissions', '#/mcp', '#/extensions', '#/memdebug']
+const SIMPLE = ['#/today', '#/inbox', '#/actions', '#/chat', '#/chat/th-1', '#/goals', '#/review', '#/projects', '#/memory', '#/memory/proposed', '#/people', '#/people/p-ivan', '#/search/отчёт', '#/settings']
+const EXTENDED = ['#/system', '#/activity', '#/models', '#/permissions', '#/mcp', '#/extensions', '#/memdebug']
 
 for (const mode of ['simple', 'extended'] as const) {
   test(`every screen passes axe (${mode})`, async ({ page }) => {
@@ -60,7 +60,8 @@ test('the open ⌘K palette passes axe, empty and with results', async ({ page }
   expect(active).toBeTruthy()
   await expect(page.locator(`[id="${active}"]`)).toHaveAttribute('aria-selected', 'true')
   await input.fill('qqqqzz')
-  await expect(page.getByRole('option')).toHaveCount(1)
+  // the document search and «Записать: …» (quick-capture-field)
+  await expect(page.getByRole('option')).toHaveCount(2)
   expect(await axe(page), 'nothing').toEqual([])
   await page.screenshot({ path: 'test-results/palette-ivan.png' })
 })
