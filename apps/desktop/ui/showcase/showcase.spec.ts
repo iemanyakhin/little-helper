@@ -11,6 +11,7 @@ import { ENGLISH, PROPOSAL, READING, RUN } from '../src/testing/goals-fixtures.t
 import { FILES, Q4_WORKSPACE } from '../src/testing/search-fixtures.ts'
 import { APP, OUTCOME_Q4, OUTCOME_SITE, REPORT } from '../src/testing/projects-fixtures.ts'
 import { ROUTING, SERVERS, SKILLS } from '../src/testing/extensions-fixtures.ts'
+import { PEOPLE } from '../src/testing/people-fixtures.ts'
 
 const OUT = path.resolve(import.meta.dirname, '../test-results/showcase')
 const VIEW = { width: 1440, height: 900 }
@@ -71,11 +72,70 @@ const SPLIT_INBOX: FakeOptions = {
   },
 }
 
+// A conversation in the project «Отчёт» (header chip) where the agent acted without asking:
+// each step is a «Сделано · Отменить» line (undoable-actions).
+const LATER = '2099-01-01T00:00:00Z'
+const done = (call: string, tool: string, summary: string) => ({ type: 'action_done', turn_id: 'd1', call_id: call, tool, summary, undo_id: `u-${call}`, expires_at: LATER })
+const MEETING_THREAD = {
+  id: 'th-meeting',
+  title: 'Встреча с Иваном',
+  workspace_id: 'ws-report',
+  model: 'chatgpt/gpt-6-luna',
+  events: [
+    { type: 'user_message', text: 'Встретил Ивана Петрова: ищет дизайнера для сайта. Напомни в пятницу прислать ему портфолио и добавь дело.' },
+    { type: 'turn_started', turn_id: 'd1', model: 'chatgpt/gpt-6-luna', user_seq: 1 },
+    done('c1', 'person_note', 'Записал встречу: Иван Петров'),
+    done('c2', 'reminder_add', 'Напомню в пт, 10:00: прислать Ивану портфолио'),
+    done('c3', 'task_add', 'Добавил дело: Подобрать портфолио для Ивана · @компьютер'),
+    {
+      type: 'assistant_message',
+      turn_id: 'd1',
+      text: 'Готово: встреча записана в карточку Ивана, напоминание — в пятницу в 10:00, дело — в списке «@компьютер». Любой шаг можно отменить прямо здесь.',
+      partial: false,
+    },
+    { type: 'turn_finished', turn_id: 'd1' },
+  ],
+}
+const PROJECT_THREADS = [
+  MEETING_THREAD,
+  { id: 'th-kitchen', title: 'Смета кухни', workspace_id: 'ws-report', events: [{ type: 'user_message', text: 'Сравни смету от Олега с прошлой' }] },
+  { id: 'th-plan', title: 'План на неделю', pinned: true, events: [{ type: 'user_message', text: 'итоги недели' }] },
+  ...(DATA.threads ?? []),
+]
+const REPORT_WITH_CHATS = {
+  ...REPORT,
+  threads: [
+    { id: 'th-meeting', title: 'Встреча с Иваном', status: 'idle', created_at: '2026-12-03T10:00:00Z', updated_at: '2026-12-03T10:05:00Z', workspace_id: 'ws-report', workspace: 'Отчёт' },
+    { id: 'th-kitchen', title: 'Смета кухни', status: 'idle', created_at: '2026-12-02T16:00:00Z', updated_at: '2026-12-02T16:20:00Z', workspace_id: 'ws-report', workspace: 'Отчёт' },
+    ...REPORT.threads,
+  ],
+}
+
 type Shot = [name: string, route: string, extra: FakeOptions, step?: (p: Page) => Promise<void>, mode?: 'simple' | 'extended']
 
+// Nav v2 screens in the order of the README.
 const SHOTS: Shot[] = [
+  [
+    'wizard',
+    '',
+    { firstRun: true, running: false, defaultModel: null },
+    async (p) => {
+      await p.getByTestId('wizard').getByRole('heading', { level: 2, name: 'Установим помощника' }).waitFor()
+      // the wizard focuses its heading for screen readers; drop the focus ring for the picture
+      await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    },
+  ],
   ['today', '#/today', { brief: BRIEF, reminders: REMINDERS }],
   ['inbox-split', '#/inbox', SPLIT_INBOX],
+  [
+    'chat-done',
+    '#/chat/th-meeting',
+    { workspaces: [REPORT_WITH_CHATS], threads: PROJECT_THREADS },
+    async (p) => {
+      await p.getByTestId('done-line').nth(2).waitFor()
+      await p.getByRole('button', { name: 'Проект разговора: Отчёт' }).waitFor()
+    },
+  ],
   [
     'chat-approval',
     '#/chat/th-q4',
@@ -83,6 +143,36 @@ const SHOTS: Shot[] = [
     async (p) => {
       await p.getByTestId('approval').waitFor()
       await p.getByRole('button', { name: /Использованы факты/ }).first().click()
+      await p.waitForTimeout(300)
+    },
+  ],
+  [
+    'project-chats',
+    '#/projects/ws-report',
+    { workspaces: [REPORT_WITH_CHATS, APP], projects: [OUTCOME_Q4, OUTCOME_SITE], threads: PROJECT_THREADS },
+    async (p) => {
+      await p.getByRole('table', { name: 'Разговоры' }).waitFor()
+    },
+  ],
+  [
+    'people-prep',
+    '#/people/p-ivan',
+    { people: PEOPLE },
+    async (p) => {
+      await p.getByRole('button', { name: 'Подготовиться к встрече' }).click()
+      await p.getByTestId('person-prep').waitFor()
+      await p.waitForTimeout(300)
+    },
+  ],
+  [
+    'palette',
+    '#/today',
+    { brief: BRIEF, people: PEOPLE },
+    async (p) => {
+      await p.getByRole('navigation', { name: 'Little Helper' }).waitFor()
+      await p.keyboard.press('Meta+k')
+      await p.getByRole('combobox', { name: 'Поиск и команды' }).fill('отчёт')
+      await p.getByRole('option').nth(2).waitFor()
       await p.waitForTimeout(300)
     },
   ],
@@ -95,7 +185,14 @@ const SHOTS: Shot[] = [
       await p.getByTestId('search-group').first().waitFor()
     },
   ],
-  ['projects', '#/projects', { workspaces: [REPORT, APP], projects: [OUTCOME_Q4, OUTCOME_SITE] }],
+  [
+    'settings-keys',
+    '#/settings/keys',
+    { secrets: ['openrouter'], chatgpt: { signedIn: true } },
+    async (p) => {
+      await p.getByTestId('tg-link').waitFor()
+    },
+  ],
   [
     'extensions',
     '#/extensions',
@@ -118,7 +215,7 @@ async function shoot(page: Page, theme: 'light' | 'dark', [name, route, extra, s
 }
 
 const only = process.env.ONLY?.split(',')
-const DARK = new Set(['chat-approval'])
+const DARK = new Set(['chat-done'])
 
 mkdirSync(OUT, { recursive: true })
 for (const shot of SHOTS) {
