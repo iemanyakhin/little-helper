@@ -439,7 +439,7 @@ async fn capture_reply_in_time() {
     // other message kinds
     mock.push_photo(OWNER);
     let sent = mock.wait_sent(OWNER, 3, WAIT).await;
-    assert!(text(&sent[2].body).contains("только текст"));
+    assert!(text(&sent[2].body).contains("текст и голосовые"));
     env.daemon.shutdown().await;
 }
 

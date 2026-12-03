@@ -34,6 +34,7 @@ impl IntoResponse for SpeakError {
         let (status, code) = match &self {
             SpeakError::NoVoice(_) => (StatusCode::SERVICE_UNAVAILABLE, NO_VOICE),
             SpeakError::NothingToSay => (StatusCode::BAD_REQUEST, NOTHING_TO_SAY),
+            SpeakError::Render(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
         (status, Json(ApiError::new(code, self.to_string()))).into_response()
     }

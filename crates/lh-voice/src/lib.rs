@@ -2,6 +2,7 @@
 //!
 //! - [`audio`]: any supported upload → 16 kHz mono samples.
 //! - [`models`]: the whisper.cpp models we offer, their files and SHA-256.
+//! - [`ogg_opus`] (feature `opus`): 16 kHz mono → Ogg/Opus (Telegram voice replies).
 //! - [`Transcriber`]: the engine contract; [`whisper::Whisper`] (feature `whisper`) is the real
 //!   one, tests in the daemon use a fake.
 //!
@@ -9,6 +10,8 @@
 
 pub mod audio;
 pub mod models;
+#[cfg(feature = "opus")]
+pub mod ogg_opus;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 

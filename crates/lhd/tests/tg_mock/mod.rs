@@ -1,16 +1,19 @@
 //! A mock Telegram Bot API (`getMe`, `getUpdates` with long polling, `sendMessage`,
-//! `editMessageText`, `answerCallbackQuery`, `sendChatAction`) on a free loopback port, shared
-//! by the lhd and lh-cli Telegram tests.
+//! `editMessageText`, `editMessageReplyMarkup`, `answerCallbackQuery`, `sendChatAction`,
+//! `getFile` with file downloads, multipart `sendVoice`) on a free loopback port, shared by the
+//! lhd and lh-cli Telegram tests.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
@@ -35,6 +38,125 @@ pub struct MockState {
     pub fail: AtomicU32,
     /// `sendMessage` calls with MarkdownV2 to refuse as bad markup.
     pub reject_markup: AtomicU32,
+    /// Files served by `getFile` and `/file/bot<token>/<path>`, by file id.
+    pub files: Mutex<HashMap<String, Vec<u8>>>,
+    /// File downloads served (file ids).
+    pub downloads: Mutex<Vec<String>>,
+    /// `sendVoice` uploads.
+    pub voices: Mutex<Vec<VoiceUpload>>,
+}
+
+/// One `sendVoice` upload (multipart form).
+#[derive(Debug, Clone)]
+pub struct VoiceUpload {
+    /// Text fields of the form.
+    pub fields: HashMap<String, String>,
+    /// The `voice` file and its content type.
+    pub file: Vec<u8>,
+    pub file_type: String,
+}
+
+/// Parse a `multipart/form-data` body: text fields and the one file part.
+fn parse_multipart(content_type: &str, body: &[u8]) -> Option<VoiceUpload> {
+    let boundary = content_type.split("boundary=").nth(1)?.trim_matches('"');
+    let delim = format!("--{boundary}").into_bytes();
+    let mut up = VoiceUpload {
+        fields: HashMap::new(),
+        file: vec![],
+        file_type: String::new(),
+    };
+    let find = |hay: &[u8], needle: &[u8], from: usize| {
+        hay[from..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|p| p + from)
+    };
+    let mut at = find(body, &delim, 0)? + delim.len();
+    while let Some(next) = find(body, &delim, at) {
+        let part = &body[at..next];
+        let part = part.strip_prefix(b"\r\n").unwrap_or(part);
+        let part = part.strip_suffix(b"\r\n").unwrap_or(part);
+        let split = find(part, b"\r\n\r\n", 0)?;
+        let head = String::from_utf8_lossy(&part[..split]).to_string();
+        let data = &part[split + 4..];
+        let name = head.split("name=\"").nth(1)?.split('"').next()?.to_string();
+        if head.contains("filename=") {
+            up.file = data.to_vec();
+            up.file_type = head
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix("content-type: ")
+                        .or(l.strip_prefix("Content-Type: "))
+                })
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        } else {
+            up.fields
+                .insert(name, String::from_utf8_lossy(data).to_string());
+        }
+        at = next + delim.len();
+    }
+    Some(up)
+}
+
+async fn send_voice(
+    State(s): State<Arc<MockState>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let ct = headers
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let Some(up) = parse_multipart(&ct, &body) else {
+        return err(StatusCode::BAD_REQUEST, "Bad Request: not a multipart form");
+    };
+    s.requests.lock().unwrap().push(Req {
+        at: Instant::now(),
+        method: "sendVoice".into(),
+        body: json!({
+            "chat_id": up.fields.get("chat_id").and_then(|c| c.parse::<i64>().ok()),
+            "fields": up.fields,
+            "bytes": up.file.len(),
+        }),
+    });
+    if bot != format!("bot{}", s.token) {
+        return err(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    if up.file.is_empty() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "Bad Request: there is no voice in the request",
+        );
+    }
+    s.voices.lock().unwrap().push(up);
+    let id = s.next_message.fetch_add(1, Ordering::SeqCst);
+    Json(json!({"ok": true, "result": {"message_id": id, "voice": {"file_id": "v"}}}))
+        .into_response()
+}
+
+async fn download(
+    State(s): State<Arc<MockState>>,
+    Path((bot, path)): Path<(String, String)>,
+) -> Response {
+    if bot != format!("bot{}", s.token) {
+        return err(StatusCode::UNAUTHORIZED, "Unauthorized");
+    }
+    let id = path
+        .trim_start_matches("voice/")
+        .trim_end_matches(".oga")
+        .to_string();
+    let file = s.files.lock().unwrap().get(&id).cloned();
+    match file {
+        Some(b) => {
+            s.downloads.lock().unwrap().push(id);
+            b.into_response()
+        }
+        None => err(StatusCode::NOT_FOUND, "Not Found"),
+    }
 }
 
 #[derive(Clone)]
@@ -128,6 +250,14 @@ async fn handle(
             }
             Json(json!({"ok": true, "result": {"message_id": body["message_id"], "text": text}})).into_response()
         }
+        "getFile" => {
+            let id = body["file_id"].as_str().unwrap_or("").to_string();
+            match s.files.lock().unwrap().get(&id) {
+                Some(b) => Json(json!({"ok": true, "result": {"file_id": id, "file_size": b.len(), "file_path": format!("voice/{id}.oga")}})).into_response(),
+                None => err(StatusCode::BAD_REQUEST, "Bad Request: invalid file_id"),
+            }
+        }
+        "editMessageReplyMarkup" => Json(json!({"ok": true, "result": true})).into_response(),
         "answerCallbackQuery" | "sendChatAction" | "setMyCommands" => Json(json!({"ok": true, "result": true})).into_response(),
         _ => err(StatusCode::NOT_FOUND, "Not Found"),
     }
@@ -144,8 +274,13 @@ impl Mock {
             requests: Mutex::new(vec![]),
             fail: AtomicU32::new(0),
             reject_markup: AtomicU32::new(0),
+            files: Mutex::new(HashMap::new()),
+            downloads: Mutex::new(vec![]),
+            voices: Mutex::new(vec![]),
         });
         let app = Router::new()
+            .route("/{bot}/sendVoice", post(send_voice))
+            .route("/file/{bot}/{*path}", get(download))
             .route("/{bot}/{method}", post(handle))
             .with_state(state.clone());
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -165,6 +300,29 @@ impl Mock {
                 "chat": {"id": chat, "type": "private", "first_name": "Owner"},
                 "from": {"id": chat, "is_bot": false, "first_name": "Owner", "username": format!("user{chat}")},
                 "text": text,
+            }
+        }));
+        id
+    }
+
+    /// Queue a voice note from `chat` whose file (`audio`) the mock serves; its update id.
+    pub fn push_voice(&self, chat: i64, audio: Vec<u8>, seconds: u64) -> i64 {
+        let id = self.state.next_update.fetch_add(1, Ordering::SeqCst);
+        let file_id = format!("voice{id}");
+        let size = audio.len();
+        self.state
+            .files
+            .lock()
+            .unwrap()
+            .insert(file_id.clone(), audio);
+        self.push(json!({
+            "update_id": id,
+            "message": {
+                "message_id": id * 10,
+                "date": 0,
+                "chat": {"id": chat, "type": "private", "first_name": "Owner"},
+                "from": {"id": chat, "is_bot": false, "first_name": "Owner"},
+                "voice": {"file_id": file_id, "file_unique_id": "u", "duration": seconds, "mime_type": "audio/ogg", "file_size": size},
             }
         }));
         id

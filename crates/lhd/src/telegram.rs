@@ -29,12 +29,15 @@ use tokio_util::sync::CancellationToken;
 use crate::brief::{BriefChannel, BriefError, Briefs};
 use crate::inbox::{Capture, Inbox};
 use crate::settings::Settings;
+use crate::speech::Speaker;
 use crate::store::Store;
 use crate::store::telegram::OwnerRow;
 use crate::threads::Threads;
 
 mod chat;
+mod voice;
 pub use chat::{answer_chunks, md_to_md2};
+pub use voice::{VoiceIntent, VoiceNote, mark_voice, voice_intent};
 
 /// Secret store account of the bot token.
 pub const ACCOUNT: &str = "telegram";
@@ -214,6 +217,8 @@ pub struct Message {
     pub from: Option<User>,
     pub text: Option<String>,
     pub caption: Option<String>,
+    /// A voice note (change add-telegram-voice).
+    pub voice: Option<VoiceNote>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -234,6 +239,23 @@ pub struct User {
 struct Me {
     id: i64,
     username: Option<String>,
+}
+
+/// The result of a Bot API answer with HTTP status `status`.
+fn envelope<T: DeserializeOwned>(status: i64, text: &str) -> Result<T, ApiError> {
+    let env: Envelope<T> = serde_json::from_str(text).map_err(|e| ApiError {
+        code: Some(status),
+        message: format!("unreadable answer: {e}"),
+        retry_after: None,
+    })?;
+    match (env.ok, env.result) {
+        (true, Some(v)) => Ok(v),
+        _ => Err(ApiError {
+            code: Some(env.error_code.unwrap_or(status)),
+            message: env.description.unwrap_or_else(|| "no description".into()),
+            retry_after: env.parameters.and_then(|p| p.retry_after),
+        }),
+    }
 }
 
 /// A thin Bot API client.
@@ -270,19 +292,7 @@ impl BotApi {
             .map_err(ApiError::network)?;
         let status = r.status().as_u16() as i64;
         let text = r.text().await.map_err(ApiError::network)?;
-        let env: Envelope<T> = serde_json::from_str(&text).map_err(|e| ApiError {
-            code: Some(status),
-            message: format!("unreadable answer: {e}"),
-            retry_after: None,
-        })?;
-        match (env.ok, env.result) {
-            (true, Some(v)) => Ok(v),
-            _ => Err(ApiError {
-                code: Some(env.error_code.unwrap_or(status)),
-                message: env.description.unwrap_or_else(|| "no description".into()),
-                retry_after: env.parameters.and_then(|p| p.retry_after),
-            }),
-        }
+        envelope(status, &text)
     }
 
     pub async fn get_me(&self, token: &str) -> Result<TelegramBot, ApiError> {
@@ -634,6 +644,12 @@ pub struct Telegram {
     threads: OnceLock<Weak<Threads>>,
     /// Approvals shown as inline keyboards.
     chat: chat::ChatState,
+    /// Speech recognition for voice messages and the voice of replies (set once by the
+    /// daemon; change add-telegram-voice).
+    voice: OnceLock<Weak<crate::voice::Voice>>,
+    speaker: OnceLock<Weak<Speaker>>,
+    /// Texts the «Ответить голосом» buttons can read.
+    speakable: Mutex<voice::Speakable>,
     /// The token read last and when (a missing one is asked for again after a minute).
     token: Mutex<Option<(Option<String>, Instant)>>,
     pairing: Mutex<Option<Pairing>>,
@@ -653,6 +669,9 @@ impl Telegram {
             briefs: OnceLock::new(),
             threads: OnceLock::new(),
             chat: chat::ChatState::default(),
+            voice: OnceLock::new(),
+            speaker: OnceLock::new(),
+            speakable: Mutex::new(voice::Speakable::default()),
             token: Mutex::new(None),
             pairing: Mutex::new(None),
             polling: AtomicBool::new(false),
@@ -669,6 +688,20 @@ impl Telegram {
     /// The agent loop for chat from Telegram (set once; later calls are ignored).
     pub fn set_threads(&self, t: &Arc<Threads>) {
         let _ = self.threads.set(Arc::downgrade(t));
+    }
+
+    /// Recognition of voice messages and the voice of replies (set once).
+    pub fn set_voice(&self, v: &Arc<crate::voice::Voice>, s: &Arc<Speaker>) {
+        let _ = self.voice.set(Arc::downgrade(v));
+        let _ = self.speaker.set(Arc::downgrade(s));
+    }
+
+    fn voice(&self) -> Option<Arc<crate::voice::Voice>> {
+        self.voice.get().and_then(Weak::upgrade)
+    }
+
+    fn speaker(&self) -> Option<Arc<Speaker>> {
+        self.speaker.get().and_then(Weak::upgrade)
     }
 
     fn threads(&self) -> Option<Arc<Threads>> {
@@ -919,6 +952,9 @@ impl Telegram {
 
     async fn from_owner(self: &Arc<Self>, token: &str, m: Message) {
         let chat = m.chat.id;
+        if let Some(note) = m.voice.clone() {
+            return self.start_voice(token, chat, m.message_id, note);
+        }
         let text = m.text.clone().or(m.caption.clone()).unwrap_or_default();
         if text.trim().is_empty() {
             return self
@@ -947,8 +983,9 @@ impl Telegram {
                     let me = self.clone();
                     let token = token.to_string();
                     tokio::spawn(async move {
-                        let text = me.brief_text().await;
-                        if let Err(e) = me.send_text(&token, chat, &text).await {
+                        let (text, brief) = me.brief_text().await;
+                        let kb = if brief { me.voice_button(&text) } else { None };
+                        if let Err(e) = me.send_text(&token, chat, &text, kb.as_ref()).await {
                             tracing::warn!("telegram: /brief reply failed: {e}");
                         }
                     });
@@ -983,13 +1020,32 @@ impl Telegram {
 
     /// Store a text in the Inbox and answer with what was stored.
     async fn capture(&self, token: &str, chat: i64, message_id: i64, text: String) {
+        self.capture_from(token, chat, message_id, text, false)
+            .await
+    }
+
+    /// [`Self::capture`]; a dictated text (`voice`) is stored with the reference
+    /// `voice:<message id>` and its reply carries «(голос)».
+    async fn capture_from(
+        &self,
+        token: &str,
+        chat: i64,
+        message_id: i64,
+        text: String,
+        voice: bool,
+    ) {
         let too_long = text.trim().chars().count() > crate::inbox::MAX_TEXT_CHARS;
+        let reference = if voice {
+            format!("voice:{message_id}")
+        } else {
+            message_id.to_string()
+        };
         let r = self
             .inbox
             .capture(Capture {
                 text,
                 channel: CHANNEL.into(),
-                reference: Some(message_id.to_string()),
+                reference: Some(reference),
                 attachments: vec![],
             })
             .await;
@@ -1000,7 +1056,12 @@ impl Telegram {
                 if chat::looks_like_question(&it.text) {
                     keyboard = Some(chat::question_keyboard(&it.id, self.lang()));
                 }
-                capture_reply(&it, self.inbox.module_enabled(), self.lang())
+                let r = capture_reply(&it, self.inbox.module_enabled(), self.lang());
+                if voice {
+                    mark_voice(&r, self.lang())
+                } else {
+                    r
+                }
             }
             Err(e) => {
                 tracing::warn!(message = message_id, "telegram: capture refused: {e}");
@@ -1032,34 +1093,46 @@ impl Telegram {
     }
 
     /// The text for `/brief`: a brief built now (stored like any other), so it shows the
-    /// calendar and the lists as they are, not as they were at the morning brief.
-    async fn brief_text(&self) -> String {
+    /// calendar and the lists as they are, not as they were at the morning brief. `true` when
+    /// it is a brief (not a refusal).
+    async fn brief_text(&self) -> (String, bool) {
         let Some(b) = self.briefs.get().and_then(Weak::upgrade) else {
-            return t(self.lang(), "telegram.brief_unavailable").into();
+            return (t(self.lang(), "telegram.brief_unavailable").into(), false);
         };
         match b.build(None, "telegram", false).await {
-            Ok(brief) => brief.text,
-            Err(BriefError::ModuleDisabled) => t(self.lang(), "telegram.brief_module_off").into(),
+            Ok(brief) => (brief.text, true),
+            Err(BriefError::ModuleDisabled) => {
+                (t(self.lang(), "telegram.brief_module_off").into(), false)
+            }
             Err(e) => {
                 tracing::warn!("telegram: /brief: {e}");
-                t(self.lang(), "telegram.brief_failed").into()
+                (t(self.lang(), "telegram.brief_failed").into(), false)
             }
         }
     }
 
     /// Send a long text as MarkdownV2 messages (plain when Telegram rejects the markup);
-    /// the number of messages sent.
-    async fn send_text(&self, token: &str, chat: i64, text: &str) -> Result<u32, ApiError> {
+    /// the number of messages sent. `keyboard` goes under the last message.
+    async fn send_text(
+        &self,
+        token: &str,
+        chat: i64,
+        text: &str,
+        keyboard: Option<&Value>,
+    ) -> Result<u32, ApiError> {
+        let chunks = md2_chunks(text, MESSAGE_LIMIT);
+        let last = chunks.len().saturating_sub(1);
         let mut n = 0;
-        for (md, plain) in md2_chunks(text, MESSAGE_LIMIT) {
-            match self.api.send_message(token, chat, &md, true, None).await {
+        for (i, (md, plain)) in chunks.into_iter().enumerate() {
+            let kb = if i == last { keyboard } else { None };
+            match self.api.send(token, chat, &md, true, None, kb).await {
                 Err(e) if e.bad_markup() => {
                     tracing::warn!("telegram: markup rejected, sent as plain text: {e}");
-                    self.api
-                        .send_message(token, chat, &plain, false, None)
-                        .await?;
+                    self.api.send(token, chat, &plain, false, None, kb).await?;
                 }
-                r => r?,
+                r => {
+                    r?;
+                }
             }
             n += 1;
         }
@@ -1068,6 +1141,16 @@ impl Telegram {
 
     /// Send a text to the owner (brief, test message).
     pub async fn send_to_owner(&self, text: &str) -> Result<TelegramSent, TelegramError> {
+        self.send_to_owner_with(text, false).await
+    }
+
+    /// [`Self::send_to_owner`]; with `voice_button` the last message offers «Ответить
+    /// голосом» (the morning brief).
+    pub async fn send_to_owner_with(
+        &self,
+        text: &str,
+        voice_button: bool,
+    ) -> Result<TelegramSent, TelegramError> {
         let Some(owner) = self.owner().await else {
             return Err(TelegramError::Conflict(
                 t(self.lang(), "telegram.not_paired").into(),
@@ -1083,8 +1166,13 @@ impl Telegram {
                 t(self.lang(), "telegram.no_token").into(),
             ));
         };
+        let kb = if voice_button {
+            self.voice_button(text)
+        } else {
+            None
+        };
         let n = self
-            .send_text(&token, owner.chat_id, text)
+            .send_text(&token, owner.chat_id, text, kb.as_ref())
             .await
             .map_err(|e| {
                 if e.unauthorized() {
@@ -1192,7 +1280,7 @@ impl BriefChannel for TelegramChannel {
     fn send<'a>(&'a self, brief: &'a Brief) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             self.0
-                .send_to_owner(&brief.text)
+                .send_to_owner_with(&brief.text, true)
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string())

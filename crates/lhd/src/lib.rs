@@ -595,6 +595,16 @@ impl Daemon {
             people.spawn();
         }
         telegram.set_threads(&threads);
+        let voice = voice::Voice::new(
+            o.cache_dir.clone(),
+            settings.clone(),
+            router.clone(),
+            o.stt_engine.clone().unwrap_or_else(voice::default_engine),
+            o.stt_models_url.clone(),
+            o.stt_catalog.clone(),
+        );
+        voice.set_vocabulary_sources(&people, &workspaces);
+        telegram.set_voice(&voice, &speaker);
         threads.set_skills(skills.clone());
         threads.set_speaker(speaker.clone());
         threads.set_router(router.clone());
@@ -644,15 +654,6 @@ impl Daemon {
             router.clone(),
             o.codex_auth.clone(),
         ));
-        let voice = voice::Voice::new(
-            o.cache_dir.clone(),
-            settings.clone(),
-            router.clone(),
-            o.stt_engine.clone().unwrap_or_else(voice::default_engine),
-            o.stt_models_url.clone(),
-            o.stt_catalog.clone(),
-        );
-        voice.set_vocabulary_sources(&people, &workspaces);
         Ok(Daemon {
             voice,
             auth: auth_api::AuthState::new(o.chatgpt.clone(), o.open_url.clone()),
