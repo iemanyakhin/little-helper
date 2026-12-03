@@ -300,7 +300,7 @@ async fn module_gated_commands_hidden() {
 
     let h = start(true).await;
     let c: ComposerCommands = ok(h.get("/v1/composer/commands").send().await.unwrap()).await;
-    assert_eq!(c.commands.len(), 6);
+    assert_eq!(c.commands.len(), 7);
     assert!(c.tools.iter().any(|t| t.name == "task_add"));
 }
 
