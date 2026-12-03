@@ -7,6 +7,7 @@
 
 pub mod calendar;
 pub mod clarify;
+pub mod diagram;
 pub mod fs;
 pub mod fs_policy;
 pub mod goals;

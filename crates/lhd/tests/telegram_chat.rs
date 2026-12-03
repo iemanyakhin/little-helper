@@ -514,3 +514,18 @@ async fn done_actions_with_undo() {
     wait_text(&mock, |t| t.starts_with("↩ Отменено: Записал")).await;
     assert!(inbox(&h).await.is_empty());
 }
+
+/// chat-diagrams "Diagram in a Telegram answer".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagram_in_a_telegram_answer() {
+    let mock = Mock::start("lh_test_bot").await;
+    let h = start(&mock, SETTINGS).await;
+    mock.push_text(OWNER, "? нарисуй план");
+    let c = h.calls.next().await;
+    c.answer(&["План:\n```mermaid\ngantt\n    title План\n    dateFormat YYYY-MM-DD\n    Отчёт :t1, 2026-12-01, 2026-12-03\n```"]);
+    let t = wait_text(&mock, |t| t.contains("в приложении")).await;
+    assert!(
+        t.contains("```mermaid\ngantt\n") && t.ends_with("```\n📊 Диаграмма — в приложении"),
+        "{t}"
+    );
+}

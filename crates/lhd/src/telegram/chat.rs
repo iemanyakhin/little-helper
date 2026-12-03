@@ -190,6 +190,28 @@ pub fn md_to_md2(text: &str, in_code: bool) -> (String, bool) {
     (s, code)
 }
 
+/// The answer with the line «📊 Диаграмма — в приложении» after each complete ```mermaid
+/// block (spec: chat-diagrams, "Diagrams in Telegram"); the source stays a code block.
+pub fn with_diagram_notes(text: &str, lang: Lang) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut fence: Option<bool> = None; // Some(is_mermaid) inside a code block
+    for line in text.split('\n') {
+        out.push(line);
+        if let Some(rest) = line.trim_start().strip_prefix("```") {
+            match fence {
+                None => fence = Some(rest.trim().eq_ignore_ascii_case("mermaid")),
+                Some(mermaid) => {
+                    fence = None;
+                    if mermaid {
+                        out.push(t(lang, "telegram.diagram_note"));
+                    }
+                }
+            }
+        }
+    }
+    out.join("\n")
+}
+
 /// An answer as messages: `(MarkdownV2, plain)` pairs, each at most the message limit, cut at
 /// line breaks (a longer line at character boundaries). A code block cut between two parts is
 /// closed and reopened.
@@ -657,7 +679,7 @@ impl Telegram {
     /// Show the answer so far: edit the messages that changed, send the new parts.
     async fn flush(&self, token: &str, s: &mut Stream) {
         s.dirty = false;
-        let text = s.text();
+        let text = with_diagram_notes(&s.text(), self.lang());
         if text.trim().is_empty() {
             return;
         }
@@ -924,6 +946,24 @@ mod tests {
         let (b, open) = md_to_md2("y = 2\n```\nend.", true);
         assert_eq!(b, "```\ny = 2\n```\nend\\.");
         assert!(!open);
+    }
+
+    /// chat-diagrams "Diagram in a Telegram answer" (unit part).
+    #[test]
+    fn diagram_note_after_mermaid_blocks() {
+        let text = "План:\n```mermaid\ngantt\n    title X\n```\nКод:\n```rust\nfn a() {}\n```";
+        assert_eq!(
+            with_diagram_notes(text, Lang::Ru),
+            "План:\n```mermaid\ngantt\n    title X\n```\n📊 Диаграмма — в приложении\nКод:\n```rust\nfn a() {}\n```"
+        );
+        // an unfinished block (still streaming) gets no note yet
+        let open = "```mermaid\nmindmap";
+        assert_eq!(with_diagram_notes(open, Lang::En), open);
+        let (md, _) = md_to_md2(
+            &with_diagram_notes("```mermaid\nA-->B\n```", Lang::En),
+            false,
+        );
+        assert_eq!(md, "```mermaid\nA-->B\n```\n📊 Diagram — open the app");
     }
 
     #[test]

@@ -23,6 +23,8 @@ export default defineConfig({
       input: {
         main: path.resolve(import.meta.dirname, 'index.html'),
         quick: path.resolve(import.meta.dirname, 'quick.html'),
+        // Mermaid in a hidden frame of the chat (add-chat-diagrams)
+        diagram: path.resolve(import.meta.dirname, 'diagram.html'),
       },
     },
   },

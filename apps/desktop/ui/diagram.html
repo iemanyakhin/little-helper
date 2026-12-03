@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Диаграммы</title>
+  </head>
+  <body>
+    <!-- Mermaid runs here, in a hidden same-origin frame (change add-chat-diagrams): Tauri's
+         freezePrototype applies to the main frame only, and Mermaid's date library assigns
+         valueOf/toString on its prototypes, which a frozen Object.prototype forbids. -->
+    <script type="module" src="/src/diagram/frame.ts"></script>
+  </body>
+</html>
