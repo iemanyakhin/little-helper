@@ -1,12 +1,10 @@
 // Spec: desktop-app "Outdated service" (add-api-compat-check).
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { commandError } from '@/lib/chat/format'
 import { isOutdated, missingFor } from '@/lib/compat'
 import { renderApp } from '@/test-utils'
-
-const HINT = 'Служба устарела: обновите её — lh service update'
 
 describe('Outdated service', () => {
   it('a current service shows no banner', async () => {
@@ -15,26 +13,35 @@ describe('Outdated service', () => {
     expect(screen.queryByTestId('outdated-banner')).toBeNull()
   })
 
-  it('Outdated service banner: one banner with a copy button', async () => {
-    const user = userEvent.setup() // installs its own clipboard: replace it after
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    renderApp({ missing: ['workspaces', 'goals'] })
+  it('Update from the banner: explanation before the Keychain dialog, steps, result', async () => {
+    const user = userEvent.setup()
+    const { fake } = renderApp({ missing: ['workspaces', 'goals'] })
     const banner = await screen.findByTestId('outdated-banner')
-    expect(banner).toHaveTextContent(HINT)
+    expect(banner).toHaveTextContent('Доступно обновление службы')
+    expect(banner).not.toHaveTextContent('lh service update')
     expect(screen.getAllByTestId('outdated-banner')).toHaveLength(1)
-    await user.click(within(banner).getByRole('button', { name: /Копировать команду/ }))
-    expect(writeText).toHaveBeenCalledWith('lh service update')
-    expect(await screen.findByText('Скопировано')).toBeInTheDocument()
+    await user.click(within(banner).getByRole('button', { name: 'Обновить службу' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Перед обновлением' })
+    expect(dialog).toHaveTextContent('Разрешать всегда')
+    expect(dialog).toHaveTextContent('Apple Developer ID')
+    // nothing is updated before «Продолжить»
+    expect(fake.calls.some(([c]) => c === 'update_service')).toBe(false)
+    await user.click(within(dialog).getByRole('button', { name: 'Продолжить' }))
+    expect(await screen.findByRole('dialog', { name: /Служба обновлена до 0\.3\.0/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Готово' }))
+    await waitFor(() => expect(screen.queryByTestId('outdated-banner')).toBeNull())
   })
 
-  it('Outdated service banner: a screen needing a missing feature shows the hint instead of a raw error', async () => {
+  it('Outdated service banner: a screen needing a missing feature shows the update button instead of a raw error', async () => {
     renderApp({ missing: ['workspaces'] }, { hash: '#/projects' })
     const notice = await screen.findByTestId('outdated-notice')
-    expect(notice).toHaveTextContent('Служба устарела')
-    expect(notice).toHaveTextContent('lh service update')
+    expect(notice).toHaveTextContent('Этот экран появился в новой версии службы')
+    expect(within(notice).getByRole('button', { name: 'Обновить службу' })).toBeInTheDocument()
+    expect(notice).not.toHaveTextContent('Терминал')
     expect(screen.getByRole('heading', { level: 1, name: 'Проекты' })).toBeInTheDocument()
     expect(screen.queryByText(/unknown route|not_found/)).toBeNull()
+    // the menu item carries the «needs update» dot
+    expect(screen.getAllByRole('img', { name: 'Нужно обновление службы' }).length).toBeGreaterThan(0)
   })
 
   it('screens the service serves still work', async () => {

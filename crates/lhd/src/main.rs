@@ -142,7 +142,16 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let (client, chatgpt) = models(&paths, secrets.clone())?;
     let daemon = lhd::Daemon::open(
         lhd::Options::new(paths.data.clone(), paths.config.clone(), Arc::new(client))
-            .with_codex_auth(Arc::new(lhd::codex::SiwcAuth(chatgpt)))
+            .with_codex_auth(Arc::new(lhd::codex::SiwcAuth(chatgpt.clone())))
+            // sign-in started from the app: the daemon opens the browser (add-onboarding-wizard)
+            .with_chatgpt(
+                chatgpt,
+                Arc::new(|url: &str| {
+                    if let Err(e) = lh_platform::browser::open(url) {
+                        tracing::warn!("cannot open the browser for ChatGPT sign-in: {e}");
+                    }
+                }),
+            )
             .with_cache(paths.cache.clone())
             .with_tools(lhd::tools::Registry::standard(tool_env.clone()))
             .with_fs_env(tool_env)

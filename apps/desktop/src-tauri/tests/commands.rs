@@ -1307,3 +1307,102 @@ async fn workspace_commands() {
     assert!(folder.join(".lh/project.yaml").exists());
     assert_eq!(e.core.workspaces_list().await.unwrap().len(), 1);
 }
+
+// ---- add-in-app-service-update, add-settings-secrets-telegram, add-onboarding-wizard ----
+
+/// in-app-service-update "Update from the banner": a newer `lhd` next to the app replaces the
+/// pinned copy; the app sees the steps copy → restart → check and the daemon answering again.
+/// A second update with the same build changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn update_from_the_banner() {
+    let e = Env::new().await;
+    e.core.install_service().await.unwrap();
+    let lhd = e.home.path().join("app/lhd");
+    std::fs::write(&lhd, "#!/bin/sh\n# a newer build\n").unwrap();
+    let steps: Arc<Mutex<Vec<String>>> = Default::default();
+    let rec = steps.clone();
+    let u = e
+        .core
+        .update_service(move |s| rec.lock().unwrap().push(s.to_string()))
+        .await
+        .unwrap();
+    assert!(u.changed, "{u:?}");
+    assert!(u.status.running);
+    assert_eq!(u.from.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(*steps.lock().unwrap(), ["copy", "restart", "check"]);
+    let pinned = paths::service_binary(&lh_paths(e.home.path()));
+    assert_eq!(
+        std::fs::read(&pinned).unwrap(),
+        std::fs::read(&lhd).unwrap()
+    );
+    let again = e.core.update_service(|_| {}).await.unwrap();
+    assert!(!again.changed, "{again:?}");
+    // Settings → «Служба и обновления»
+    let info = e.core.service_info().await.unwrap();
+    assert!(info.installed && info.pinned, "{info:?}");
+    assert_eq!(info.state, "running");
+    assert_eq!(info.app_version, env!("CARGO_PKG_VERSION"));
+}
+
+/// in-app-service-update "Update without an installed service": nothing is copied, the app
+/// gets `not_installed` (it offers the install instead).
+#[tokio::test(flavor = "multi_thread")]
+async fn update_without_installed_service() {
+    let e = Env::running().await;
+    let err = e.core.update_service(|_| {}).await.unwrap_err();
+    assert_eq!(err.code, "not_installed", "{err:?}");
+    assert!(
+        !paths::service_binary(&lh_paths(e.home.path())).exists(),
+        "nothing pinned"
+    );
+}
+
+/// settings-secrets "Key set, replaced and removed from Settings": values go to the daemon,
+/// only presence comes back; the ChatGPT token records are not writable from the app.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_from_settings() {
+    let e = Env::running().await;
+    let accounts = vec!["openrouter".to_string(), "telegram".to_string()];
+    let p = e.core.secrets_presence(accounts.clone()).await.unwrap();
+    assert!(p.secrets.iter().all(|s| !s.present), "{p:?}");
+    e.core
+        .secret_set("openrouter", "sk-or-test-value")
+        .await
+        .unwrap();
+    e.core
+        .secret_set("openrouter", "sk-or-other")
+        .await
+        .unwrap();
+    let p = e.core.secrets_presence(accounts.clone()).await.unwrap();
+    let json = serde_json::to_string(&p).unwrap();
+    assert!(!json.contains("sk-or"), "{json}");
+    assert!(
+        p.secrets
+            .iter()
+            .any(|s| s.account == "openrouter" && s.present)
+    );
+    assert!(e.core.secret_delete("openrouter").await.unwrap().changed);
+    let p = e.core.secrets_presence(accounts).await.unwrap();
+    assert!(p.secrets.iter().all(|s| !s.present), "{p:?}");
+    let err = e
+        .core
+        .secret_set("chatgpt:oaiapp_1", "x")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_account");
+    let err = e.core.secret_set("openrouter", "  ").await.unwrap_err();
+    assert_eq!(err.code, "invalid_request");
+}
+
+/// telegram-pairing-link: a pairing code without a known bot has no link; unpairing an unpaired
+/// bot reports false. A daemon without ChatGPT sign-in says so with its own code.
+#[tokio::test(flavor = "multi_thread")]
+async fn telegram_link_unpair_and_signin_source() {
+    let e = Env::running().await;
+    let l = e.core.telegram_link().await.unwrap();
+    assert!(!l.code.is_empty());
+    assert!(l.link.is_none() && l.qr_svg.is_none(), "{l:?}");
+    assert!(!e.core.telegram_unpair().await.unwrap());
+    let err = e.core.chatgpt_status().await.unwrap_err();
+    assert_eq!(err.code, "chatgpt_unavailable");
+}

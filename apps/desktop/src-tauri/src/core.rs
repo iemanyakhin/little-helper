@@ -67,6 +67,7 @@ pub type Result<T> = std::result::Result<T, CmdError>;
 
 mod extensions;
 mod goals;
+pub mod onboarding;
 mod people;
 pub mod productivity;
 mod search;
@@ -86,6 +87,8 @@ pub struct DaemonStatus {
     pub missing: Vec<String>,
     /// The running service is older than the app: `lh service update`.
     pub outdated: bool,
+    /// Version of this app (and of the `lhd` it carries).
+    pub app_version: String,
 }
 
 /// `send_message` result.
@@ -222,6 +225,7 @@ impl Core {
                     api: Some(h.api),
                     version: Some(h.version),
                     error: None,
+                    app_version: env!("CARGO_PKG_VERSION").into(),
                 }
             }
             Err(e) => DaemonStatus {
@@ -232,6 +236,7 @@ impl Core {
                 api: None,
                 missing: vec![],
                 outdated: false,
+                app_version: env!("CARGO_PKG_VERSION").into(),
             },
         }
     }
@@ -242,29 +247,23 @@ impl Core {
         let lhd = service::first_executable(&self.lhd_candidates)
             .map_err(|e| CmdError::new("lhd_not_found", e.to_string()))?;
         let factory = self.service.clone();
-        // Copies lhd to the pinned location; on macOS an ad-hoc build is refused (install_failed).
-        tokio::task::spawn_blocking(move || service::install(&factory(), &lhd, false))
-            .await
-            .map_err(|e| CmdError::new("failed", e.to_string()))?
-            .map_err(|e| CmdError::new("install_failed", format!("{e:#}")))?;
-        let deadline = tokio::time::Instant::now() + START_TIMEOUT;
-        loop {
-            let s = self.health().await;
-            if s.running {
-                return Ok(s);
-            }
-            if tokio::time::Instant::now() > deadline {
-                return Err(CmdError::new(
-                    "start_timeout",
-                    format!(
-                        "the service was installed but the daemon did not answer at {} within {} s",
-                        self.base,
-                        START_TIMEOUT.as_secs()
-                    ),
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
+        // Copies lhd to the pinned location; on macOS an ad-hoc build is signed with the dev
+        // identity as `lh service install` does, and refused without one (install_failed).
+        tokio::task::spawn_blocking(move || {
+            let ctx = factory();
+            let signer = service::system_signer(ctx.os(), false);
+            let sign = signer.as_ref().map(service::sign_fn);
+            service::install_with(
+                &ctx,
+                &lhd,
+                false,
+                sign.as_ref().map(|f| f as service::Signer<'_>),
+            )
+        })
+        .await
+        .map_err(|e| CmdError::new("failed", e.to_string()))?
+        .map_err(|e| CmdError::new("install_failed", format!("{e:#}")))?;
+        self.wait_running().await
     }
 
     pub async fn list_threads(&self) -> Result<Vec<Thread>> {

@@ -110,6 +110,17 @@ export interface FakeOptions {
   peopleProposals?: Record<string, unknown>[]
   /** The daemon's today for people (default `2026-12-03`). */
   peopleToday?: string
+  /**
+   * First run (add-onboarding-wizard): the wizard opens by itself. Default: the app was set up
+   * already (the wizard's «done» flag is set before the page loads).
+   */
+  firstRun?: boolean
+  /** Secret accounts present in the daemon's store (`secrets_presence`; default none). */
+  secrets?: string[]
+  /** ChatGPT sign-in: signed in at start; a login fails with this error instead of signing in. */
+  chatgpt?: { signedIn?: boolean; fail?: string; email?: string }
+  /** A service definition exists (`service_info`; default: as `running`). */
+  installed?: boolean
 }
 
 export interface FakeHandle {
@@ -145,6 +156,12 @@ export interface FakeHandle {
   workspaces: Map<string, Record<string, unknown>>
   /** People entities by id (merged ones stay here with `merged_into`). */
   people: Map<string, Record<string, unknown>>
+  /** Secret accounts present (values are never kept). */
+  secrets: Set<string>
+  /** Telegram state behind `telegram_status` (tests pair the phone with `paired: true`). */
+  telegram: Record<string, unknown>
+  /** Feature groups the running service lacks (emptied by `update_service`). */
+  missing: string[]
 }
 
 export function installFakeTauri(opts: FakeOptions = {}) {
@@ -156,6 +173,27 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   let n = 0
   const id = (p: string) => `${p}${++n}`
   const err = (code: string, message: string) => ({ code, message })
+  try {
+    if (opts.firstRun) localStorage.removeItem('lh.onboarding.done')
+    else localStorage.setItem('lh.onboarding.done', '1')
+  } catch {
+    // no storage: the wizard decides from the state
+  }
+  const secrets = new Set<string>(opts.secrets ?? [])
+  const chatgpt = { signedIn: opts.chatgpt?.signedIn ?? false, login: 'idle', error: null as string | null }
+  let installed = opts.installed ?? opts.running ?? true
+  const tg: Record<string, unknown> = {
+    enabled: true,
+    token_set: true,
+    bot: { id: 1, username: 'little_helper_bot' },
+    bot_error: null,
+    paired: false,
+    owner: null,
+    pairing_pending: false,
+    polling: true,
+    last_error: null,
+    ...opts.telegram,
+  }
 
   const calls: [string, unknown][] = []
   const listeners = new Map<string, Set<(e: { payload: unknown }) => void>>()
@@ -906,7 +944,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   }
   const view = () => ({ default_model: settings.default_model, values: settings.values })
 
-  const missing = opts.missing ?? []
+  let missing = [...(opts.missing ?? [])]
   // command prefix → feature group (lh_proto::compat)
   const FEATURE_OF: [RegExp, string][] = [
     [/^(workspace|template)/, 'workspaces'],
@@ -941,12 +979,36 @@ export function installFakeTauri(opts: FakeOptions = {}) {
               api: missing.length ? 1 : 2,
               missing,
               outdated: missing.length > 0,
+              app_version: '0.3.0',
             }
-          : { running: false, address: 'http://127.0.0.1:38470', version: null, error: 'connection refused' }
+          : { running: false, address: 'http://127.0.0.1:38470', version: null, error: 'connection refused', app_version: '0.3.0' }
       case 'install_service':
         await sleep(delay)
         handle.running = true
+        installed = true
         return call('health')
+      case 'update_service': {
+        if (!installed) throw err('not_installed', 'service is not installed. Install it with: lh service install')
+        const ch = a.onStep as { onmessage: (s: string) => void }
+        for (const step of ['copy', 'restart', 'check']) {
+          ch.onmessage(step)
+          await sleep(delay * 4)
+        }
+        const changed = missing.length > 0
+        missing = []
+        handle.missing = missing
+        return { changed, from: '0.2.0', status: await call('health') }
+      }
+      case 'service_info':
+        return {
+          installed,
+          state: handle.running ? 'running' : installed ? 'stopped' : 'not_loaded',
+          pid: handle.running ? 4412 : null,
+          program: installed ? '/Users/me/Library/Application Support/LittleHelper/bin/lhd' : null,
+          pinned: installed,
+          app_version: '0.3.0',
+          status: await call('health'),
+        }
       case 'hide_quick':
       case 'open_in_main':
       case 'choose_model':
@@ -1019,9 +1081,55 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         return {
           providers: [
             { id: 'fake', protocol: 'fake', models: ['echo', 'smart'], key: 'not_needed' },
-            { id: 'openai', protocol: 'openai-responses', models: ['gpt-5'], key: 'missing' },
+            { id: 'openai', protocol: 'openai-responses', models: ['gpt-5'], key: secrets.has('openai') ? 'ok' : 'missing' },
+            ...(secrets.has('openrouter') ? [{ id: 'openrouter', protocol: 'chat-completions', models: ['anthropic/claude-opus-5-5'], key: 'ok' }] : []),
+            ...(chatgpt.signedIn ? [{ id: 'chatgpt', protocol: 'openai-responses', models: ['gpt-6-luna'], key: 'ok' }] : []),
           ],
         }
+      case 'chatgpt_status':
+      case 'chatgpt_login': {
+        if (cmd === 'chatgpt_login' && chatgpt.login !== 'waiting') {
+          chatgpt.login = 'waiting'
+          chatgpt.error = null
+          void sleep(delay * 20).then(() => {
+            if (opts.chatgpt?.fail) {
+              chatgpt.login = 'failed'
+              chatgpt.error = opts.chatgpt.fail
+            } else {
+              chatgpt.login = 'done'
+              chatgpt.signedIn = true
+            }
+          })
+        }
+        const email = opts.chatgpt?.email ?? 'marina@example.com'
+        return {
+          signed_in: chatgpt.signedIn,
+          accounts: chatgpt.signedIn ? [{ label: email, email, plan_usage: true, signed_in: true, active: true }] : [],
+          login: chatgpt.login,
+          ...(chatgpt.login === 'waiting' ? { url: 'https://auth.openai.com/oauth/authorize?client_id=dynamic_agent_client' } : {}),
+          ...(chatgpt.error ? { error: chatgpt.error } : {}),
+        }
+      }
+      case 'secrets_presence':
+        return { store: 'memory', secrets: ((a.accounts as string[]) ?? []).map((x) => ({ account: x, present: secrets.has(x) })) }
+      case 'secret_set': {
+        const acc = String(a.account ?? '')
+        if (!acc || acc.includes(':') || /[\s/]/.test(acc)) throw err('invalid_account', `the app cannot write the secret \`${acc}\``)
+        if (!String(a.value ?? '').trim()) throw err('invalid_request', 'empty value, nothing stored')
+        secrets.add(acc)
+        if (acc === 'telegram') Object.assign(tg, { token_set: true, bot: { id: 1, username: 'little_helper_bot' }, polling: true })
+        return { account: acc, changed: true, store: 'memory' }
+      }
+      case 'secret_delete': {
+        const acc = String(a.account ?? '')
+        if (acc.includes(':')) throw err('invalid_account', `the app cannot write the secret \`${acc}\``)
+        const changed = secrets.delete(acc)
+        return { account: acc, changed, store: 'memory' }
+      }
+      case 'calendar_connect_eventkit':
+        await sleep(delay)
+        opts.calendar = { events: [] }
+        return { account: { id: 'cal-1', kind: 'eventkit', name: 'Календарь macOS' }, calendars: [] }
       case 'get_settings':
         return view()
       case 'set_default_model':
@@ -1660,6 +1768,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       case 'set_setting': {
         const KEYS = [
           'ui.language',
+          'telegram.enabled',
           'modules.productivity.review_day',
           'modules.productivity.review_time',
           'modules.productivity.brief_time',
@@ -1689,18 +1798,23 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         return view()
       }
       case 'telegram_status':
+        return { ...tg }
+      case 'telegram_link': {
+        const bot = (tg.bot as { username?: string } | null)?.username ?? null
+        tg.pairing_pending = true
         return {
-          enabled: true,
-          token_set: true,
-          bot: { id: 1, username: 'little_helper_bot' },
-          bot_error: null,
-          paired: false,
-          owner: null,
-          pairing_pending: false,
-          polling: true,
-          last_error: null,
-          ...opts.telegram,
+          code: 'K7Q29F',
+          expires_at: '2026-11-01T10:10:00+03:00',
+          bot_username: bot,
+          link: bot ? `https://t.me/${bot}?start=K7Q29F` : null,
+          qr_svg: bot ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path fill="currentColor" d="M0 0h1v1H0zM2 0h1v1H2zM1 1h1v1H1zM0 2h1v1H0zM3 3h1v1H3z"/></svg>' : null,
         }
+      }
+      case 'telegram_unpair': {
+        const was = Boolean(tg.paired)
+        Object.assign(tg, { paired: false, owner: null })
+        return was
+      }
       case 'telegram_pair':
         return { code: '482913', expires_at: '2026-11-01T10:10:00+03:00', bot_username: 'little_helper_bot' }
       case 'backup_status':
@@ -2093,6 +2207,9 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     goalNudges,
     review: opts.review ?? null,
     running: opts.running ?? true,
+    secrets,
+    telegram: tg,
+    missing,
     emit(name, payload) {
       for (const cb of listeners.get(name) ?? []) cb({ payload })
     },

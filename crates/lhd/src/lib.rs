@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod auth_api;
 pub mod backup;
 pub mod backup_api;
 pub mod brief;
@@ -95,6 +96,10 @@ pub struct Options {
     pub fs_env: Option<Arc<tools::ToolEnv>>,
     /// ChatGPT tokens for Codex code tasks (`lhd` passes its sign-in; tests a fake).
     pub codex_auth: Option<Arc<dyn codex::CodexAuth>>,
+    /// ChatGPT sign-in for `/v1/auth/chatgpt` and how the daemon opens its URL (`lhd`: the
+    /// system browser; tests: a recorder).
+    pub chatgpt: Option<Arc<lh_models::auth::chatgpt::ChatgptAuth>>,
+    pub open_url: Option<auth_api::Opener>,
     /// Run scheduled jobs in the background (`lhd` sets it; tests tick by hand).
     pub run_scheduler: bool,
     /// Long-poll the Telegram Bot API in the background (`lhd` sets it).
@@ -116,6 +121,8 @@ impl Options {
             brief_telegram: None,
             fs_env: None,
             codex_auth: None,
+            chatgpt: None,
+            open_url: None,
             run_scheduler: false,
             run_telegram: false,
         }
@@ -163,6 +170,17 @@ impl Options {
         self
     }
 
+    /// Serve ChatGPT sign-in (`/v1/auth/chatgpt`) with this source; `open` opens the URL.
+    pub fn with_chatgpt(
+        mut self,
+        auth: Arc<lh_models::auth::chatgpt::ChatgptAuth>,
+        open: auth_api::Opener,
+    ) -> Options {
+        self.chatgpt = Some(auth);
+        self.open_url = Some(open);
+        self
+    }
+
     /// Replace the tool registry.
     pub fn with_tools(mut self, tools: tools::Registry) -> Options {
         self.tools = Arc::new(tools);
@@ -193,6 +211,7 @@ pub struct Daemon {
     mcp: Arc<mcp_client::McpClients>,
     router: Arc<routing::Router>,
     codex: Arc<codex::Codex>,
+    auth: auth_api::AuthState,
 }
 
 impl Daemon {
@@ -542,6 +561,7 @@ impl Daemon {
             o.codex_auth.clone(),
         ));
         Ok(Daemon {
+            auth: auth_api::AuthState::new(o.chatgpt.clone(), o.open_url.clone()),
             codex,
             router,
             mcp,
@@ -735,6 +755,10 @@ impl Daemon {
                     threads: self.threads.clone(),
                     files: self.files.clone(),
                 }),
+            )
+            .add(
+                &[f::CHATGPT_LOGIN],
+                auth_api::routes().with_state(self.auth.clone()),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

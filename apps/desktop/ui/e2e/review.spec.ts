@@ -128,16 +128,16 @@ for (const theme of ['light', 'dark'] as const) {
     for (const [name, shot] of [
       ['Модули', 'modules'],
       ['Цели и напоминания', 'reminders'],
-      ['Telegram', 'telegram'],
+      ['Ключи и Telegram', 'keys'],
+      ['Служба и обновления', 'service'],
       ['Память и бэкап', 'backup'],
       ['MCP', 'mcp'],
     ] as const) {
       await sections.getByRole('button', { name }).click()
       await expect(page.getByRole('heading', { level: 1 })).toContainText(name)
-      if (shot === 'telegram') {
-        await page.getByRole('button', { name: 'Проверить' }).click()
-        await page.getByRole('button', { name: 'Привязать' }).click()
+      if (shot === 'keys') {
         await expect(page.getByTestId('tg-pairing')).toBeVisible()
+        await expect(page.getByTestId('tg-link')).toContainText('t.me/little_helper_bot?start=')
       }
       if (shot === 'reminders') {
         await page.getByRole('group', { name: 'Тон' }).getByRole('button', { name: 'Мягкий' }).click()

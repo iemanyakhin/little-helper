@@ -3,15 +3,18 @@
   "errorAliases": {
     "auth_failed": "auth",
     "budget": "billing",
+    "chatgpt_unavailable": "unsupported",
     "degenerate_output": "invalid_output",
     "failed": "internal",
     "forbidden": "permission_denied",
+    "invalid_account": "invalid_request",
     "keychain_timeout": "secret_store_timeout",
     "lhd_not_found": "install_failed",
     "model_error": "server",
     "rate_limited": "rate_limit",
     "relate": "internal",
     "sqlite": "internal",
+    "start_timeout": "not_running",
     "timeout": "network",
     "unavailable": "server"
   },
@@ -96,6 +99,10 @@
       "hint": "Обновите список и выберите заново.",
       "title": "Не нашёл: возможно, это удалили или переименовали."
     },
+    "not_installed": {
+      "hint": "Установите её — это займёт меньше минуты.",
+      "title": "Служба помощника ещё не установлена."
+    },
     "not_running": {
       "hint": "Запустите его — без него нет ответов, сводки и напоминаний.",
       "title": "Помощник не запущен."
@@ -127,6 +134,10 @@
     "unsupported": {
       "hint": "Попробуйте сделать иначе.",
       "title": "Это пока не поддерживается."
+    },
+    "update_failed": {
+      "hint": "Попробуйте ещё раз; если не помогло — откройте подробности.",
+      "title": "Не получилось обновить службу помощника."
     }
   },
   "tools": {

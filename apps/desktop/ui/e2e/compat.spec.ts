@@ -17,10 +17,9 @@ async function axe(page: Page): Promise<string[]> {
   })
 }
 
-const HINT = 'Служба устарела: обновите её — lh service update'
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Outdated service hint is accessible in both themes (${theme})`, async ({ browser }) => {
+  test(`Outdated service banner with «Обновить службу» is accessible in both themes (${theme})`, async ({ browser }) => {
     const context = await browser.newContext({ bypassCSP: true, colorScheme: theme })
     const page = await context.newPage()
     const problems: string[] = []
@@ -29,8 +28,8 @@ for (const theme of ['light', 'dark'] as const) {
     await withFake(page, { productivity: true, missing: ['workspaces', 'goals', 'reviews', 'reminders', 'composer', 'telegram_chat'] })
     await page.goto('/#/projects')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-    await expect(page.getByTestId('outdated-banner')).toHaveText(new RegExp(HINT))
-    await expect(page.getByTestId('outdated-notice')).toContainText('lh service update')
+    await expect(page.getByTestId('outdated-banner')).toContainText('Доступно обновление службы')
+    await expect(page.getByTestId('outdated-notice').getByRole('button', { name: 'Обновить службу' })).toBeVisible()
     await expect(page.getByText(/unknown route/)).toHaveCount(0)
     await page.screenshot({ path: `test-results/outdated-${theme}.png` })
     expect(await axe(page)).toEqual([])
@@ -41,9 +40,17 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('outdated-banner')).toHaveCount(1)
     expect(await axe(page)).toEqual([])
 
-    // copy button
-    await page.getByRole('button', { name: /Копировать команду/ }).click()
-    await expect(page.getByText(/^(Скопировано|Не удалось скопировать)$/).first()).toBeVisible()
+    // «Обновить службу»: the explanation first, then the steps, then the banner is gone
+    await page.getByTestId('outdated-banner').getByRole('button', { name: 'Обновить службу' }).click()
+    const before = page.getByRole('dialog', { name: 'Перед обновлением' })
+    await expect(before).toContainText('Разрешать всегда')
+    await page.screenshot({ path: `test-results/update-before-${theme}.png` })
+    expect(await axe(page)).toEqual([])
+    await before.getByRole('button', { name: 'Продолжить' }).click()
+    await expect(page.getByRole('dialog', { name: /Служба обновлена до/ })).toBeVisible()
+    expect(await axe(page)).toEqual([])
+    await page.getByRole('button', { name: 'Готово' }).click()
+    await expect(page.getByTestId('outdated-banner')).toHaveCount(0)
     expect(problems).toEqual([])
     await context.close()
   })

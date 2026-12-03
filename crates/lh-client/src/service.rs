@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use lh_platform::autostart::{self, ServiceConfig, ServiceManager};
 use lh_platform::paths::{self, Os, Paths};
-use lh_platform::signing::{self, BinaryInfo, Signature};
+use lh_platform::signing::{self, BinaryInfo, DevSigner, Signature};
 
 /// Reads version, signature and code hash of a binary ([`signing::describe`]; tests fake it).
 pub type Probe = fn(Os, &Path) -> BinaryInfo;
@@ -155,6 +155,29 @@ pub fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// Signs a copy of an ad-hoc/unsigned `lhd` in place (macOS: the dev identity, see
 /// `lh_platform::signing::DevSigner`). Fails when it cannot (e.g. no identity).
 pub type Signer<'a> = &'a dyn Fn(&Path) -> anyhow::Result<()>;
+
+/// Code-signing identifier of `lhd` (as in `scripts/dev-sign.sh`).
+pub const LHD_IDENTIFIER: &str = "dev.littlehelper.lhd";
+
+/// How `lh service install|update` and the app sign the pinned copy of an ad-hoc/unsigned `lhd`
+/// (like `scripts/dev-sign.sh`).
+pub fn sign_fn(signer: &DevSigner) -> impl Fn(&Path) -> anyhow::Result<()> + '_ {
+    move |p: &Path| {
+        signer
+            .sign(
+                p,
+                LHD_IDENTIFIER,
+                Some(lh_platform::signing::LHD_ENTITLEMENTS),
+            )
+            .map_err(anyhow::Error::msg)
+    }
+}
+
+/// The signer of `lh service install|update` and the app: the system one on macOS unless
+/// `allow_unsigned` (then nothing needs signing), none elsewhere.
+pub fn system_signer(os: Os, allow_unsigned: bool) -> Option<DevSigner> {
+    (os == Os::Macos && !allow_unsigned).then(DevSigner::system)
+}
 
 /// Copy `source` to the pinned location (checked first, see [`check_source`]). The copy goes to a
 /// temporary file and is renamed over the old one, so a running daemon keeps its (old) file.

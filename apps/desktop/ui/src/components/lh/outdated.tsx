@@ -1,55 +1,34 @@
-import { Button } from '@/components/ui/button'
-import { toast } from '@/components/ui/toast'
+import { Extended } from '@/app/mode'
+import { UpdateServiceButton } from '@/components/lh/service-update'
+import type { DaemonStatus } from '@/lib/api'
 import { UPDATE_COMMAND } from '@/lib/compat'
-import { t } from '@/strings'
+import { ob } from '@/strings-onboarding'
 
 // The running service is older than the app (add-api-compat-check, desktop-app "Outdated
-// service"): one banner over the shell, and the same hint in place of screens it cannot serve.
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    // WebKit without clipboard permission: the old way, inside the click
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.append(area)
-    area.select()
-    const ok = document.execCommand?.('copy') ?? false
-    area.remove()
-    return ok
-  }
-}
-
-function CopyCommand() {
-  const copy = async () => toast({ title: (await copyText(UPDATE_COMMAND)) ? t.copied : t.copyFailed })
-  return (
-    <Button size="sm" onClick={() => void copy()} aria-label={`${t.copyCommand}: ${UPDATE_COMMAND}`}>
-      {t.copyCommand}
-    </Button>
-  )
-}
+// service"; change add-in-app-service-update): one banner over the shell with «Обновить службу»,
+// and the same text and button in place of screens it cannot serve — no Terminal.
 
 /** The banner over every screen while the service is outdated. */
-export function OutdatedBanner() {
+export function OutdatedBanner({ missing, onUpdated }: { missing: string[]; onUpdated?: (s: DaemonStatus) => void }) {
   return (
-    <div
-      role="status"
-      data-testid="outdated-banner"
-      className="flex items-center gap-3 border-b border-warning-border bg-warning-bg px-6 py-2 text-body text-warning-fg"
-    >
-      <span className="min-w-0 flex-1">{t.serviceOutdated}</span>
-      <CopyCommand />
+    <div role="status" data-testid="outdated-banner" className="banner">
+      <span className="dot warn" aria-hidden />
+      <div className="what">
+        <b>{ob.bannerTitle}</b> <span>{ob.bannerText(missing.length)}</span>
+        <Extended>
+          <span className="font-mono text-small">
+            {' '}
+            · {UPDATE_COMMAND} · missing: {missing.join(', ') || '—'}
+          </span>
+        </Extended>
+      </div>
+      <UpdateServiceButton onUpdated={onUpdated} />
     </div>
   )
 }
 
-/** In place of a screen whose feature the service lacks. */
-export function OutdatedNotice({ title }: { title: string }) {
+/** In place of a screen whose feature the service lacks: the banner's text and button. */
+export function OutdatedNotice({ title, onUpdated }: { title: string; onUpdated?: (s: DaemonStatus) => void }) {
   return (
     <div className="screen center">
       <div className="screen-head">
@@ -59,12 +38,11 @@ export function OutdatedNotice({ title }: { title: string }) {
       </div>
       <section aria-labelledby="outdated-title" className="lh-card flex flex-col gap-3 p-5" data-testid="outdated-notice">
         <h2 id="outdated-title" className="t-section m-0">
-          {t.serviceOutdatedTitle}
+          {ob.noticeTitle}
         </h2>
-        <p className="m-0">{t.serviceOutdatedText}</p>
-        <div className="flex items-center gap-3">
-          <code className="rounded-xs bg-inset px-2 py-1 font-mono text-body text-fg">{UPDATE_COMMAND}</code>
-          <CopyCommand />
+        <p className="m-0">{ob.noticeText}</p>
+        <div>
+          <UpdateServiceButton onUpdated={onUpdated} size="default" />
         </div>
       </section>
     </div>

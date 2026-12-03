@@ -61,15 +61,18 @@ pub const UNKNOWN: &str = "internal";
 pub const ALIASES: &[(&str, &str)] = &[
     ("auth_failed", "auth"),
     ("budget", "billing"),
+    ("chatgpt_unavailable", "unsupported"),
     ("degenerate_output", "invalid_output"),
     ("failed", "internal"),
     ("forbidden", "permission_denied"),
+    ("invalid_account", "invalid_request"),
     ("keychain_timeout", "secret_store_timeout"),
     ("lhd_not_found", "install_failed"),
     ("model_error", "server"),
     ("rate_limited", "rate_limit"),
     ("relate", "internal"),
     ("sqlite", "internal"),
+    ("start_timeout", "not_running"),
     ("timeout", "network"),
     ("unavailable", "server"),
 ];
@@ -257,6 +260,15 @@ pub const ERRORS: &[HumanError] = &[
         "Check the name or id in the list.",
     ),
     e(
+        "not_installed",
+        "Служба помощника ещё не установлена.",
+        "The assistant service is not installed yet.",
+        "Установите её — это займёт меньше минуты.",
+        "Install it: it takes less than a minute.",
+        "Установите службу: lh service install.",
+        "Install the service: lh service install.",
+    ),
+    e(
         "not_running",
         "Помощник не запущен.",
         "The assistant is not running.",
@@ -327,6 +339,15 @@ pub const ERRORS: &[HumanError] = &[
         "Try another way.",
         "Попробуйте сделать иначе.",
         "Try another way.",
+    ),
+    e(
+        "update_failed",
+        "Не получилось обновить службу помощника.",
+        "The assistant service could not be updated.",
+        "Попробуйте ещё раз; если не помогло — откройте подробности.",
+        "Try again; if that does not help, open the details.",
+        "Обновите службу: lh service update.",
+        "Update the service: lh service update.",
     ),
 ];
 

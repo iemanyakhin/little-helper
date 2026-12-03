@@ -308,7 +308,7 @@ describe('People screen', () => {
 
   it('an older service shows the update hint instead of the screen', async () => {
     renderApp({ people: PEOPLE, missing: ['people'] }, { hash: '#/people' })
-    expect((await screen.findAllByText(/lh service update/)).length).toBeGreaterThan(0)
+    expect((await screen.findAllByRole('button', { name: 'Обновить службу' })).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: 'Добавить человека' })).toBeNull()
   })
 })

@@ -30,6 +30,9 @@ export const COMMANDS: Command[] = [
   { id: 'view.theme.system', title: 'Тема: как в системе', group: 'Вид', keywords: ['theme', 'system', 'auto'] },
   { id: 'view.theme.light', title: 'Тема: светлая', group: 'Вид', keywords: ['theme', 'light'] },
   { id: 'view.theme.dark', title: 'Тема: тёмная', group: 'Вид', keywords: ['theme', 'dark', 'ночь'] },
+  { id: 'setup.wizard', title: 'Настроить заново', group: 'Настройка', keywords: ['мастер', 'первый запуск', 'onboarding', 'setup', 'wizard'] },
+  { id: 'setup.update', title: 'Обновить службу', group: 'Настройка', keywords: ['служба', 'версия', 'update', 'service', 'lhd'] },
+  { id: 'setup.keys', title: 'Ключи и Telegram', group: 'Настройка', keywords: ['секрет', 'токен', 'бот', 'key', 'secret', 'telegram', 'qr'] },
   { id: 'help.about', title: 'О программе', group: 'Справка', keywords: ['about', 'версия'] },
 ]
 

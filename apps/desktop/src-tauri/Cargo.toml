@@ -24,6 +24,8 @@ lh-platform.workspace = true
 lh-proto.workspace = true
 anyhow.workspace = true
 futures.workspace = true
+# the Telegram pairing QR code as SVG (add-settings-secrets-telegram)
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
