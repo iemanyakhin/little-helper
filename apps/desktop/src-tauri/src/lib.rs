@@ -10,6 +10,7 @@ mod people_cmd;
 mod productivity_cmd;
 mod search_cmd;
 mod undo_cmd;
+mod voice_cmd;
 mod workspaces_cmd;
 
 use std::str::FromStr;
@@ -519,6 +520,17 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
+        // the webview asks for the microphone only after the app's own explanation screen
+        // (change add-voice-input), so WebKit's own «allow this page?» is skipped and only the
+        // macOS prompt follows. The camera is never used; the rest keeps the default.
+        .on_permission_request(|_, kind| {
+            use tauri::webview::{PermissionKind as K, PermissionResponse as R};
+            match kind {
+                K::Microphone => R::Allow,
+                K::Camera => R::Deny,
+                _ => R::Default,
+            }
+        })
         .manage(Core::system())
         .manage(Shortcuts(Mutex::new(ShortcutStatus::default())))
         .setup(|app| {
@@ -671,6 +683,9 @@ pub fn run() {
             undo_cmd::revoke_project_grant,
             undo_cmd::person_prepare,
             undo_cmd::inbox_delete,
+            voice_cmd::stt_transcribe,
+            voice_cmd::stt_model_status,
+            voice_cmd::stt_model_download,
             people_cmd::person_create,
             people_cmd::person_get,
             people_cmd::person_update,

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by Tauri (bundle) and embedded into dev builds.
+     Voice input (change add-voice-input): macOS shows this text in the microphone prompt. -->
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Little Helper записывает голос, только пока вы держите кнопку микрофона, и распознаёт его на этом Mac. Запись удаляется сразу после распознавания.</string>
+</dict>
+</plist>

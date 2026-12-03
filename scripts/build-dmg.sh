@@ -74,7 +74,8 @@ for bin in lh lhd; do
   codesign --force --sign "$SIGN" --identifier "dev.littlehelper.$bin" --options runtime \
     ${ent[@]+"${ent[@]}"} "$APP/Contents/MacOS/$bin"
 done
-codesign --force --sign "$SIGN" --identifier dev.littlehelper.desktop --options runtime "$APP"
+codesign --force --sign "$SIGN" --identifier dev.littlehelper.desktop --options runtime \
+  --entitlements scripts/entitlements/lh-desktop.plist "$APP"
 codesign --verify --strict --verbose=1 "$APP"
 
 # 4. The disk image: the app and a link to /Applications.
