@@ -14,7 +14,8 @@ use axum::{Json, Router};
 use futures::Stream;
 use lh_proto::{
     ApiError, ApprovalResolved, CreateThread, EventList, MessagePosted, PostMessage,
-    ResolveApproval, Stopped, TEXT_DELTA, TextDelta, ThreadEvent, ThreadList, ThreadPatch,
+    ResolveApproval, Stopped, TEXT_DELTA, THREADS_CHANGED, TextDelta, ThreadEvent, ThreadList,
+    ThreadPatch, ThreadQuery,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -29,12 +30,22 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub fn routes() -> Router<Arc<Threads>> {
     Router::new()
         .route("/v1/threads", get(list).post(create))
-        .route("/v1/threads/{id}", get(get_one).patch(patch_one))
+        .route(
+            "/v1/threads/{id}",
+            get(get_one).patch(patch_one).delete(delete_one),
+        )
         .route("/v1/threads/{id}/messages", post(post_message))
         .route("/v1/threads/{id}/events", get(events))
         .route("/v1/threads/{id}/stream", get(stream))
         .route("/v1/threads/{id}/stop", post(stop))
         .route("/v1/threads/{id}/approvals/{call_id}", post(approve))
+}
+
+/// Thread organization (feature `thread_organization`): restore and list updates.
+pub fn organization_routes() -> Router<Arc<Threads>> {
+    Router::new()
+        .route("/v1/threads/changes", get(changes))
+        .route("/v1/threads/{id}/restore", post(restore))
 }
 
 /// The composer (feature `composer`): `/` commands and `@` context.
@@ -60,6 +71,7 @@ impl IntoResponse for ThreadsError {
                 error(StatusCode::BAD_REQUEST, "invalid_request", m.clone())
             }
             ThreadsError::Forbidden(m) => error(StatusCode::FORBIDDEN, "forbidden", m.clone()),
+            ThreadsError::Conflict(code, m) => error(StatusCode::CONFLICT, code, m.clone()),
             ThreadsError::Internal(m) => {
                 tracing::error!("internal error: {m}");
                 error(
@@ -92,8 +104,15 @@ async fn create(State(t): State<Arc<Threads>>, b: Bytes) -> Response {
     }
 }
 
-async fn list(State(t): State<Arc<Threads>>) -> Response {
-    match t.list().await {
+async fn list(
+    State(t): State<Arc<Threads>>,
+    q: Result<Query<ThreadQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let q = match q {
+        Ok(Query(q)) => q,
+        Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()),
+    };
+    match t.query(q).await {
         Ok(threads) => Json(ThreadList { threads }).into_response(),
         Err(e) => e.into_response(),
     }
@@ -130,6 +149,39 @@ async fn patch_one(State(t): State<Arc<Threads>>, Path(id): Path<String>, b: Byt
         Ok(th) => Json(th).into_response(),
         Err(e) => e.into_response(),
     }
+}
+
+async fn delete_one(State(t): State<Arc<Threads>>, Path(id): Path<String>) -> Response {
+    match t.delete(&id).await {
+        Ok(d) => Json(d).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn restore(State(t): State<Arc<Threads>>, Path(id): Path<String>) -> Response {
+    match t.restore(&id).await {
+        Ok(th) => Json(th).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// `threads_changed` from now on (no resume: clients re-read the list after reconnecting).
+async fn changes(State(t): State<Arc<Threads>>) -> impl IntoResponse {
+    let rx = t.subscribe_changes();
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(c) => {
+                    let data = serde_json::to_string(&c).expect("json");
+                    let e = SseEvent::default().event(THREADS_CHANGED).data(data);
+                    return Some((Ok::<_, Infallible>(e), rx));
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    });
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
 }
 
 async fn composer_commands(State(t): State<Arc<Threads>>) -> Response {

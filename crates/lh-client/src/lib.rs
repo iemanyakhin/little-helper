@@ -8,6 +8,7 @@ mod goals;
 mod secrets;
 pub mod service;
 mod telegram;
+pub mod threads;
 
 use std::fmt;
 use std::path::Path;
@@ -87,6 +88,8 @@ impl From<reqwest::Error> for Error {
 /// One item of a thread stream: a committed journal event or an ephemeral text delta.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+// Events dominate the stream, so boxing them would only add an allocation per item.
+#[allow(clippy::large_enum_variant)]
 pub enum StreamItem {
     Event(ThreadEvent),
     Delta(TextDelta),
@@ -214,6 +217,16 @@ impl Daemon {
             .send()
             .await?;
         Ok(Self::check(r).await?.json().await?)
+    }
+
+    /// A `DELETE` answered with `204 No Content`.
+    pub async fn delete_empty(&self, path: &str) -> Result<(), Error> {
+        let r = self
+            .req(&self.http, reqwest::Method::DELETE, path)
+            .send()
+            .await?;
+        Self::check(r).await?;
+        Ok(())
     }
 
     /// `post` with its own total timeout (for slow operations such as a restore that clones).

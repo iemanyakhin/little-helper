@@ -1,5 +1,5 @@
 // Spec: redesign-desktop-shell (shell, navigation, legacy link); design-system (palette).
-import { act, screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openUrl } from '@/lib/nav'
@@ -88,34 +88,30 @@ describe('shell', () => {
     expect(within(nav()).queryByRole('link', { name: 'Компоненты' })).toBeNull()
   })
 
-  it('sidebar of prototypes v1: productivity screens with the module, Extended section, settings last', async () => {
+  it('nav_v2_extended: six items, «Система» in Extended, settings last', async () => {
     renderApp({ productivity: true, uiMode: 'extended' })
     await ready()
-    // Чат/Память/Настройки render at once; the module screens and the Extended section (ui.mode)
-    // come with get_settings, which has no fixed order with the composer: wait for them first.
+    // Чат/Память/Настройки render at once; the module screens and «Система» (ui.mode) come
+    // with get_settings, which has no fixed order with the composer: wait for them first.
     await within(nav()).findByRole('link', { name: 'Цели' })
-    await within(nav()).findByRole('link', { name: 'Активность' })
+    await within(nav()).findByRole('link', { name: 'Система' })
     const links = within(nav()).getAllByRole('link')
-    expect(links.map((l) => l.textContent)).toEqual([
-      'Сегодня',
-      'Входящие',
-      'Действия',
-      'Цели',
-      'Обзор',
-      'Чат',
-      'Проекты',
-      'Память',
-      'Люди',
-      'Поиск',
-      'Активность',
-      'Модели и расход',
-      'Разрешения',
-      'Журнал MCP',
-      'Расширения',
-      'Отладка памяти',
-      'Настройки',
-    ])
-    expect(within(nav()).getByText('Расширенные')).toBeInTheDocument()
+    expect(links.map((l) => l.textContent)).toEqual(['Сегодня', 'Входящие', 'Чат', 'Проекты', 'Цели', 'Память', 'Система', 'Настройки'])
+  })
+
+  it('nav_v2_simple: no «Система»; the old screens stay reachable by route and ⌘K', async () => {
+    renderApp({ productivity: true })
+    await ready()
+    await within(nav()).findByRole('link', { name: 'Цели' })
+    expect(within(nav()).queryByRole('link', { name: 'Система' })).toBeNull()
+    expect(within(nav()).getAllByRole('link').map((l) => l.textContent)).toEqual(['Сегодня', 'Входящие', 'Чат', 'Проекты', 'Цели', 'Память', 'Настройки'])
+    window.location.hash = '#/permissions'
+    expect(await screen.findByRole('navigation', { name: 'Система' })).toBeInTheDocument()
+    expect(within(nav()).getByRole('link', { name: 'Память' })).not.toHaveAttribute('aria-current')
+    window.location.hash = '#/people'
+    await waitFor(() => expect(within(nav()).getByRole('link', { name: 'Память' })).toHaveAttribute('aria-current', 'page'))
+    const { dialog } = await palette('журнал работы')
+    expect(within(dialog).getByRole('option', { name: /Журнал работы/ })).toBeInTheDocument()
   })
 
   it('without the productivity module its screens are not in the sidebar or ⌘K', async () => {
@@ -145,7 +141,7 @@ describe('shell', () => {
     const user = userEvent.setup()
     const pill = await screen.findByRole('button', { name: 'Нужно решение · 1' })
     expect(within(nav()).getByRole('link', { name: /Чат/ })).toHaveTextContent('1')
-    expect(screen.getByText('облако разрешено')).toBeInTheDocument()
+    expect(screen.getByText('Облачные модели: можно')).toBeInTheDocument()
     await user.click(pill)
     expect(await screen.findByTestId('approval')).toHaveAttribute('data-status', 'pending')
   })

@@ -9,6 +9,7 @@ mod onboarding_cmd;
 mod people_cmd;
 mod productivity_cmd;
 mod search_cmd;
+mod undo_cmd;
 mod workspaces_cmd;
 
 use std::str::FromStr;
@@ -632,6 +633,10 @@ pub fn run() {
             workspaces_cmd::templates_list,
             workspaces_cmd::template_get,
             workspaces_cmd::set_thread_workspace,
+            workspaces_cmd::threads_query,
+            workspaces_cmd::thread_update,
+            workspaces_cmd::thread_delete,
+            workspaces_cmd::thread_restore,
             workspaces_cmd::workspace_open,
             onboarding_cmd::update_service,
             onboarding_cmd::service_info,
@@ -660,6 +665,12 @@ pub fn run() {
             extensions_cmd::routing_view,
             extensions_cmd::routing_save,
             people_cmd::people_list,
+            undo_cmd::undo_action,
+            undo_cmd::undo_list,
+            undo_cmd::project_grants,
+            undo_cmd::revoke_project_grant,
+            undo_cmd::person_prepare,
+            undo_cmd::inbox_delete,
             people_cmd::person_create,
             people_cmd::person_get,
             people_cmd::person_update,

@@ -8,7 +8,7 @@ use futures::StreamExt;
 use lh_proto::{
     ApprovalResolved, ContextRef, Decision, EventKind, EventList, FactSource, MemoryCandidate,
     MessagePosted, PostMessage, ProposeCandidate, ResolveApproval, Risk, SlashCommand, Stopped,
-    Thread, ThreadEvent, ThreadList, ThreadPatch,
+    Thread, ThreadEvent, ThreadPatch,
 };
 
 /// Exit status when the daemon cannot be reached.
@@ -128,8 +128,7 @@ async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<Thread, Fai
         &format!("/v1/threads/{id}"),
         &ThreadPatch {
             project_id: Some(pid),
-            model: None,
-            workspace_id: None,
+            ..ThreadPatch::default()
         },
     )
     .await
@@ -204,9 +203,8 @@ async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
                     .patch(
                         &format!("/v1/threads/{id}"),
                         &ThreadPatch {
-                            project_id: None,
                             model: Some(Some(cmd.args.clone())),
-                            workspace_id: None,
+                            ..ThreadPatch::default()
                         },
                     )
                     .await?;
@@ -291,7 +289,7 @@ async fn chat_inner(d: &Daemon, a: ChatArgs, refs: Vec<ContextRef>) -> Result<Ex
             }
             if !interactive {
                 eprintln!(
-                    "approval needed: {} ({}) {}\n  run: lh approve {id} {} allow|deny|allow-thread",
+                    "approval needed: {} ({}) {}\n  run: lh approve {id} {} allow|deny|allow-thread|allow-project",
                     a.tool,
                     a.risk.as_str(),
                     compact(&a.args),
@@ -330,12 +328,18 @@ async fn interrupted(d: &Daemon, id: &str, follow: &mut Follow) -> ExitCode {
     ExitCode::from(INTERRUPTED)
 }
 
-/// Ask on the terminal: allow / deny / allow for this thread. Reads stdin on its own OS
-/// thread so Ctrl-C can still stop the turn.
+/// Ask on the terminal: allow / deny / allow in this conversation / in this project. Reads
+/// stdin on its own OS thread so Ctrl-C can still stop the turn.
 async fn ask_terminal(a: &Ask) -> Decision {
     let (tx, rx) = tokio::sync::oneshot::channel();
+    let project = a
+        .project
+        .as_deref()
+        .map(|p| format!(" / allow in this [p]roject «{p}»"))
+        .unwrap_or_default();
+    let has_project = a.project.is_some();
     let prompt = format!(
-        "\napprove {} ({}) {}?\n[a]llow / [d]eny / allow for this [t]hread: ",
+        "\napprove {} ({}) {}?\n[a]llow / [d]eny / allow in this [c]onversation{project}: ",
         a.tool,
         a.risk.as_str(),
         compact(&a.args)
@@ -356,7 +360,10 @@ async fn ask_terminal(a: &Ask) -> Decision {
             let d = match line.trim().to_lowercase().as_str() {
                 "a" | "allow" | "y" | "yes" => Decision::Allow,
                 "d" | "deny" | "n" | "no" => Decision::Deny,
-                "t" | "thread" | "allow-thread" | "allow_thread" => Decision::AllowThread,
+                "c" | "t" | "thread" | "allow-thread" | "allow_thread" => Decision::AllowThread,
+                "p" | "project" | "allow-project" | "allow_project" if has_project => {
+                    Decision::AllowProject
+                }
                 _ => continue,
             };
             let _ = tx.send(d);
@@ -384,6 +391,8 @@ struct Ask {
     risk: Risk,
     args: serde_json::Value,
     details: Option<String>,
+    /// The thread's project, when «allow in this project» is offered.
+    project: Option<String>,
 }
 
 enum Action {
@@ -526,6 +535,7 @@ impl Follow {
                 args,
                 risk,
                 details,
+                project,
                 ..
             } => {
                 self.end_line();
@@ -535,6 +545,7 @@ impl Follow {
                     risk,
                     args,
                     details,
+                    project,
                 })
             }
             EventKind::ApprovalResolved {
@@ -572,6 +583,16 @@ impl Follow {
                 eprintln!("the turn was stopped");
                 Action::Exit(ExitCode::from(1))
             }
+            EventKind::ActionDone {
+                summary, undo_id, ..
+            } => {
+                self.end_line();
+                match undo_id {
+                    Some(id) => eprintln!("✓ {summary} · undo: lh undo {id}"),
+                    None => eprintln!("✓ {summary}"),
+                }
+                Action::Continue
+            }
             _ => Action::Continue,
         }
     }
@@ -587,34 +608,6 @@ pub async fn approve(base: &str, thread: &str, call_id: &str, decision: Decision
     {
         Ok(r) => {
             println!("{}: {}", r.call_id, r.decision.as_str());
-            ExitCode::SUCCESS
-        }
-        Err(f) => report(f, d.base()),
-    }
-}
-
-pub async fn threads(base: &str) -> ExitCode {
-    let d = Daemon::from_env(base);
-    match d.get::<ThreadList>("/v1/threads").await {
-        Ok(l) if l.threads.is_empty() => {
-            println!("no threads yet; start one with: lh chat \"<text>\"");
-            ExitCode::SUCCESS
-        }
-        Ok(l) => {
-            let tz = crate::localtime::user_zone(&d).await;
-            for t in l.threads {
-                println!(
-                    "{}  {:<7}  {}  {}{}",
-                    t.id,
-                    t.status.as_str(),
-                    crate::localtime::minutes(&t.updated_at, &tz),
-                    t.title.as_deref().unwrap_or("(untitled)"),
-                    t.project
-                        .as_deref()
-                        .map(|p| format!("  [проект: {p}]"))
-                        .unwrap_or_default()
-                );
-            }
             ExitCode::SUCCESS
         }
         Err(f) => report(f, d.base()),
@@ -707,6 +700,15 @@ pub fn transcript(t: &Thread, events: &[ThreadEvent]) -> String {
             EventKind::GrantRevoked { tool } => {
                 out.push_str(&format!("[allow for this thread revoked: {tool}]\n"))
             }
+            EventKind::ActionDone {
+                summary, undo_id, ..
+            } => match undo_id {
+                Some(id) => out.push_str(&format!("[done: {summary} · undo: lh undo {id}]\n")),
+                None => out.push_str(&format!("[done: {summary}]\n")),
+            },
+            EventKind::ActionUndone { summary, .. } => {
+                out.push_str(&format!("[undone: {summary}]\n"))
+            }
         }
     }
     out
@@ -726,6 +728,54 @@ pub async fn show(base: &str, id: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(f) => report(f, d.base()),
+    }
+}
+
+/// `lh undo [ID] [--thread T] [--json]`: undo one action, or list recent ones (change
+/// undoable-actions).
+pub async fn undo(base: &str, id: Option<&str>, thread: Option<&str>, json: bool) -> ExitCode {
+    let d = Daemon::from_env(base);
+    match id {
+        Some(id) => match d
+            .post::<lh_proto::UndoEntry>(&format!("/v1/undo/{id}"), &serde_json::json!({}))
+            .await
+        {
+            Ok(e) if json => {
+                println!("{}", serde_json::to_string_pretty(&e).unwrap_or_default());
+                ExitCode::SUCCESS
+            }
+            Ok(e) => {
+                println!("undone: {}", e.summary);
+                ExitCode::SUCCESS
+            }
+            Err(f) => report(f, d.base()),
+        },
+        None => {
+            let path = match thread {
+                Some(t) => format!("/v1/undo?thread_id={t}"),
+                None => "/v1/undo".to_string(),
+            };
+            match d.get::<lh_proto::UndoList>(&path).await {
+                Ok(l) if json => {
+                    println!("{}", serde_json::to_string_pretty(&l).unwrap_or_default());
+                    ExitCode::SUCCESS
+                }
+                Ok(l) => {
+                    if l.entries.is_empty() {
+                        println!("nothing to undo");
+                    }
+                    for e in l.entries.iter().take(20) {
+                        let state = match &e.undone_at {
+                            Some(_) => "undone".to_string(),
+                            None => format!("until {}", e.expires_at),
+                        };
+                        println!("{}  {}  ({state})", e.id, e.summary);
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(f) => report(f, d.base()),
+            }
+        }
     }
 }
 

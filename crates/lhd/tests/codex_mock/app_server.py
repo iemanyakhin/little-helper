@@ -11,6 +11,11 @@ the task text:
 - "refresh" -> asks account/chatgptAuthTokens/refresh
 - "долго"   -> waits up to 10 s for turn/interrupt (then status interrupted)
 - "сломай"  -> the turn fails
+
+Models (change fix-codex-defaults): `model/list` offers gpt-fake-codex (default), gpt-fake-mini
+and the hidden gpt-fake-hidden (none with FAKE_CODEX_NO_MODEL_LIST=1); `config/read` reports
+FAKE_CODEX_CONFIG_MODEL, which a thread without a model uses. A turn of a model listed in
+FAKE_CODEX_UNSUPPORTED (comma-separated) fails like Codex does with a ChatGPT account.
 """
 import json
 import os
@@ -21,6 +26,10 @@ LOG = os.environ.get("FAKE_CODEX_LOG")
 THREAD = "thr-1"
 TURN = "turn-1"
 next_id = [100]
+CONFIG_MODEL = os.environ.get("FAKE_CODEX_CONFIG_MODEL") or None
+UNSUPPORTED = [m for m in os.environ.get("FAKE_CODEX_UNSUPPORTED", "").split(",") if m]
+MODELS = [("gpt-fake-codex", False, True), ("gpt-fake-mini", False, False), ("gpt-fake-hidden", True, False)]
+thread_model = [None]
 
 
 def log(msg):
@@ -80,6 +89,12 @@ def run_turn(params):
     text = " ".join(i.get("text", "") for i in params.get("input", []))
     cwd = params.get("cwd") or os.getcwd()
     notify("turn/started", {"threadId": THREAD, "turn": {"id": TURN, "status": "inProgress"}})
+    if thread_model[0] in UNSUPPORTED:
+        notify("error", {"threadId": THREAD, "turnId": TURN, "willRetry": False, "error": {
+            "message": "The '%s' model is not supported when using Codex with a ChatGPT account." % thread_model[0]}})
+        finish("failed", {"message": "The '%s' model is not supported when using Codex with a ChatGPT account." % thread_model[0],
+                          "codexErrorInfo": None, "additionalDetails": None, "misalignment": None})
+        return
     delta("Смотрю проект. ")
     if "refresh" in text:
         r = request("account/chatgptAuthTokens/refresh", {"reason": "unauthorized", "previousAccountId": "acc-1"})
@@ -142,8 +157,15 @@ while True:
             send({"id": mid, "error": {"code": -32600, "message": "login rejected"}})
         else:
             send({"id": mid, "result": {"type": "chatgptAuthTokens"}})
+    elif method == "model/list" and os.environ.get("FAKE_CODEX_NO_MODEL_LIST") != "1":
+        data = [{"id": m, "model": m, "displayName": m, "hidden": h, "isDefault": d}
+                for (m, h, d) in MODELS if h is False or p.get("includeHidden")]
+        send({"id": mid, "result": {"data": data, "nextCursor": None}})
+    elif method == "config/read":
+        send({"id": mid, "result": {"config": {"model": CONFIG_MODEL}, "origins": {}, "layers": None}})
     elif method == "thread/start":
-        send({"id": mid, "result": {"thread": {"id": THREAD}, "model": p.get("model") or "gpt-fake-codex",
+        thread_model[0] = p.get("model") or CONFIG_MODEL or "gpt-fake-codex"
+        send({"id": mid, "result": {"thread": {"id": THREAD}, "model": thread_model[0],
                                      "modelProvider": "openai", "cwd": p.get("cwd"),
                                      "approvalPolicy": p.get("approvalPolicy"), "sandbox": {"type": "workspaceWrite"}}})
     elif method == "turn/start":

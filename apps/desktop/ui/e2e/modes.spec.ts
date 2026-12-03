@@ -83,10 +83,10 @@ const DATA = {
 const SCREENS: [string, string, (p: Page) => Promise<void>][] = [
   ['today', 'Сегодня', async (p) => void (await expect(p.getByTestId('now-item')).toHaveCount(2))],
   ['inbox', 'Входящие', async (p) => void (await expect(p.getByTestId('inbox-item')).toHaveCount(2))],
-  ['actions', 'Действия', async (p) => void (await expect(p.getByTestId('action')).toHaveCount(2))],
+  ['actions', 'Дела', async (p) => void (await expect(p.getByTestId('action')).toHaveCount(2))],
   [
     'activity',
-    'Активность',
+    'Журнал работы',
     async (p) => {
       await expect(p.getByTestId('activity-row')).toHaveCount(2)
       await p.getByTestId('activity-row').nth(1).getByRole('button').click()
@@ -95,10 +95,10 @@ const SCREENS: [string, string, (p: Page) => Promise<void>][] = [
   ],
   ['models', 'Модели и расход', async (p) => void (await expect(p.getByRole('table', { name: 'По моделям' })).toBeVisible())],
   ['permissions', 'Разрешения', async (p) => void (await expect(p.getByTestId('grant')).toHaveCount(1))],
-  ['mcp', 'Журнал MCP', async (p) => void (await expect(p.getByTestId('mcp-row')).toHaveCount(2))],
+  ['mcp', 'Доступ других ассистентов', async (p) => void (await expect(p.getByTestId('mcp-row')).toHaveCount(2))],
   [
     'memdebug',
-    'Отладка памяти',
+    'Поиск по памяти: отладка',
     async (p) => {
       await p.getByRole('textbox', { name: 'Запрос к памяти' }).fill('Шарик')
       await p.getByRole('button', { name: 'Искать' }).click()
@@ -123,7 +123,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
       await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
       // Extended mode comes from the daemon settings (ui.mode)
-      await expect(page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Активность' })).toBeVisible()
+      await expect(page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Система' })).toBeVisible()
       await check(page)
       await page.screenshot({ path: `test-results/modes-${hash}-${theme}.png`, fullPage: true })
       expect(await axe(page), hash).toEqual([])
@@ -138,16 +138,18 @@ test('simple mode: no Extended section, productivity screens work', async ({ pag
   await page.goto('/#/inbox')
   const nav = page.getByRole('navigation', { name: 'Little Helper' })
   await expect(page.getByRole('heading', { level: 1, name: 'Входящие' })).toBeVisible()
-  await expect(nav.getByRole('link', { name: 'Активность' })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Система' })).toHaveCount(0)
   await expect(page.getByTestId('inbox-extended')).toHaveCount(0)
   await page.getByRole('listitem', { name: 'банк позвонить про карту' }).getByRole('button', { name: 'Принять' }).click()
   await expect(page.getByTestId('inbox-item')).toHaveCount(1)
-  await nav.getByRole('link', { name: 'Действия' }).click()
+  // nav-v2: «Дела» from Today
+  await nav.getByRole('link', { name: 'Сегодня' }).click()
+  await page.getByRole('link', { name: 'Все дела →' }).click()
   await expect(page.getByRole('region', { name: '@телефон' })).toContainText('Позвонить в банк про карту')
   await page.screenshot({ path: 'test-results/modes-simple-actions.png' })
   // Settings → Общие: the mode control writes ui.mode and adds the section
   await nav.getByRole('link', { name: 'Настройки' }).click()
   await page.getByRole('group', { name: 'Режим интерфейса' }).getByRole('button', { name: 'Расширенный' }).click()
-  await expect(nav.getByRole('link', { name: 'Активность' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: 'Система' })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { __LH_FAKE__: { settings: { values: { ui: unknown } } } }).__LH_FAKE__.settings.values.ui)).toEqual({ mode: 'extended' })
 })

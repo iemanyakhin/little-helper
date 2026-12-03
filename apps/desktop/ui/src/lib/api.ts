@@ -19,6 +19,16 @@ export interface Thread {
   workspace?: string | null
   /** Model used when a message names none (`/model`). */
   model?: string | null
+  /** Pinned to the top of the list (add-chat-organization). */
+  pinned?: boolean
+  archived_at?: string | null
+  deleted_at?: string | null
+  /** `telegram` for the bot's day threads. */
+  source?: string | null
+  /** Model of the latest turn. */
+  last_model?: string | null
+  /** A search hit's text around the match. */
+  snippet?: string | null
 }
 
 /** A reference the daemon resolves into the message's context (`@` chips). */
@@ -516,9 +526,34 @@ export interface Commands {
   projects_list: [undefined, Project[]]
   inbox_capture: [{ text: string }, InboxItem]
   memory_propose: [{ threadId: string; text: string }, MemoryCandidate]
+  inbox_delete: [{ id: string }, { id: string }]
+  undo_action: [{ id: string }, UndoEntry]
+  undo_list: [{ threadId?: string | null }, { entries: UndoEntry[] }]
+  project_grants: [{ workspaceId: string }, { grants: ProjectGrant[] }]
+  revoke_project_grant: [{ workspaceId: string; tool: string }, null]
 }
 
-export type WireDecision = 'allow' | 'deny' | 'allow_thread'
+/** One undoable action (`GET /v1/undo`, change undoable-actions). */
+export interface UndoEntry {
+  id: string
+  thread_id: string
+  turn_id: string
+  call_id: string
+  tool: string
+  summary: string
+  created_at: string
+  expires_at: string
+  undone_at?: string
+}
+
+/** A tool allowed in every conversation of a project (`allow_project`). */
+export interface ProjectGrant {
+  workspace_id: string
+  tool: string
+  granted_at: string
+}
+
+export type WireDecision = 'allow' | 'deny' | 'allow_thread' | 'allow_project'
 
 export interface FactUpdate {
   text?: string

@@ -1,0 +1,40 @@
+/* Chat organization (change add-chat-organization): the thread list beside the chat, groups
+   by project, «…» menus, the chat header with the project chip, the project's «Разговоры».
+   Ported from docs/design/prototypes-v2/v2.css with the app's role variables. */
+@layer components {
+  .chat2 { display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; min-height: 0; }
+  .chat2 > .lh-chat { min-height: 0; min-width: 0; }
+  .chat2 .lh-chat { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .threads { border-right: 1px solid var(--lh-border-subtle); padding: var(--lh-space-3); overflow: auto; background: var(--lh-bg-app); min-height: 0; }
+  .threads form { margin: 0; }
+  .thread-row { position: relative; display: flex; align-items: center; }
+  .thread-item { display: block; flex: 1; min-width: 0; width: 100%; text-align: left; border: 0; background: none; padding: 6px 30px 6px 8px; border-radius: var(--lh-radius-sm); color: var(--lh-text-primary); text-decoration: none; cursor: default; font-size: var(--lh-text-body-size); line-height: var(--lh-text-body-line); }
+  .thread-item .tt { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .thread-item .tt > span:first-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .thread-item small { display: block; color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); line-height: var(--lh-text-small-line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thread-item .snip { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .thread-item:hover { background: var(--lh-bg-hover); }
+  .thread-item[aria-current='page'] { background: var(--lh-bg-active); }
+  .thread-row .tmore { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; opacity: 0; }
+  .thread-row:hover .tmore, .thread-row:focus-within .tmore, .thread-row .tmore[data-state='open'], .thread-row .thread-item[aria-current='page'] + .tmore { opacity: 1; }
+  .thread-item .count.attn { flex: none; color: var(--lh-attention-fg); background: var(--lh-attention-bg); border-radius: var(--lh-radius-full); padding: 0 6px; font-size: var(--lh-text-small-size); font-weight: 500; }
+  .tgroup { margin-top: var(--lh-space-3); }
+  .tg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--lh-space-2); padding: var(--lh-space-2) 8px 2px; color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); line-height: var(--lh-text-small-line); font-weight: 500; margin: 0; }
+  .tg-head .tg-add { width: 20px; height: 20px; opacity: 0; }
+  .tgroup:hover .tg-add, .tg-add:focus-visible { opacity: 1; }
+  .tg-badge { flex: none; font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: var(--lh-radius-full); border: 1px solid var(--lh-border-subtle); color: var(--lh-text-secondary); font-weight: 400; }
+  .chat-head { display: flex; align-items: center; gap: var(--lh-space-3); padding: var(--lh-space-3) var(--lh-space-5); border-bottom: 1px solid var(--lh-border-subtle); min-width: 0; }
+  .chat-head .ch-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin: 0; font-size: var(--lh-text-body-size); }
+  .chat-head .push { margin-left: auto; }
+  .proj-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--lh-space-3); border-radius: var(--lh-radius-full); border: 1px solid var(--lh-border-control); background: var(--lh-bg-surface); color: var(--lh-text-secondary); font-size: var(--lh-text-small-size); white-space: nowrap; flex: none; }
+  .proj-chip:hover { color: var(--lh-text-primary); border-color: var(--lh-border-strong); }
+  .proj-chip svg { width: 14px; height: 14px; stroke-width: 1.5; }
+  .empty-chat { padding: 48px 0 20px; text-align: center; }
+  .empty-chat p { max-width: 420px; margin: 8px auto 0; }
+  @media (hover: none) { .thread-row .tmore, .tg-head .tg-add { opacity: 1; } }
+  @media (max-width: 760px) {
+    .chat2 { grid-template-columns: minmax(0, 1fr); }
+    .threads { display: none; }
+    .chat-head { flex-wrap: wrap; padding: var(--lh-space-3) var(--lh-space-4); }
+  }
+}

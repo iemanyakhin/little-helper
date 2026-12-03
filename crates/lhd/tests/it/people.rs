@@ -523,29 +523,11 @@ async fn interaction_add_needs_approval() {
         "interaction_add",
         json!({"people": ["Олега"], "kind": "conversation", "when": "вчера"}),
     )]);
-    let evs = h
-        .wait_event(&th.id, |k| {
-            matches!(k, lh_proto::EventKind::ApprovalRequested { .. })
-        })
-        .await;
-    let description = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            lh_proto::EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert!(description.contains("разговор — Олег"), "{description}");
-    assert_eq!(
-        show(&h, "Олег").await.interactions.len(),
-        0,
-        "nothing before approval"
-    );
-    assert_eq!(h.approve(&th.id, "c1", "allow").await, 200);
     let c = h.calls.next().await;
     let (out, err) = c.result("c1");
     assert!(!err, "{out}");
     c.answer(&["ok"]);
+    let evs = h.wait_until(&th.id, is_end).await;
     let d = show(&h, "Олег").await;
     assert_eq!(d.interactions.len(), 1);
     assert_eq!(d.interactions[0].date, "2026-12-02");
@@ -553,6 +535,26 @@ async fn interaction_add_needs_approval() {
         d.interactions[0].source,
         lh_proto::people::InteractionSource::Chat { .. }
     ));
+    // no card; undo deletes the record (change undoable-actions)
+    assert!(
+        !evs.iter()
+            .any(|e| e.kind.type_name() == "approval_requested")
+    );
+    let undo_id = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            lh_proto::EventKind::ActionDone {
+                summary, undo_id, ..
+            } => {
+                assert_eq!(summary, "Записал встречу: Олег");
+                undo_id.clone()
+            }
+            _ => None,
+        })
+        .unwrap();
+    let r = h.post(&format!("/v1/undo/{undo_id}")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(show(&h, "Олег").await.interactions.len(), 0);
 }
 
 /// people "Calendar meetings count as contacts" (attendee emails).
@@ -672,4 +674,112 @@ async fn composer_person_refs() {
         "{all}"
     );
     c.answer(&["ok"]);
+}
+
+/// people-ux-p1 "Prepare for a meeting": the meeting, facts, waiting items and the last
+/// interactions are picked by code; the model only phrases the summary and the topics.
+#[tokio::test]
+async fn prepare_for_a_meeting() {
+    let ts = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
+    let ev = Event {
+        calendar: "work".into(),
+        uid: "plan@x".into(),
+        instance: "2026-12-08T08:00:00Z".into(),
+        title: "Планирование".into(),
+        location: None,
+        when: When::Timed {
+            start: ts("2026-12-08T08:00:00Z"),
+            end: ts("2026-12-08T09:00:00Z"),
+        },
+        tz: None,
+        status: Status::Confirmed,
+        transparency: None,
+        recurring: false,
+        attendees: vec![Attendee {
+            name: Some("Anna K".into()),
+            email: Some("anna@example.com".into()),
+        }],
+    };
+    let h = start_with_calendar(SQLITE, Some(vec![ev])).await;
+    ok::<Value>(post(&h, "/v1/calendar/accounts", json!({"kind": "caldav", "url": "https://dav.example.com/", "username": "me", "password": "pw"})).await).await;
+    ok::<Value>(
+        h.get("/v1/calendar/events?from=2026-11-01&to=2026-12-31")
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    let anna = person(
+        &h,
+        json!({"name": "Анна", "emails": ["anna@example.com"], "private": false}),
+    )
+    .await;
+    let id = anna.person.id.clone();
+    ok::<Value>(
+        post(
+            &h,
+            &format!("/v1/people/{id}/notes"),
+            json!({"text": "Анна ведёт отчёт Q4", "private": false}),
+        )
+        .await,
+    )
+    .await;
+    ok::<Value>(
+        post(
+            &h,
+            "/v1/people/interactions",
+            json!({"people": [id], "kind": "conversation", "date": "2026-11-30", "note": "обсудили сроки"}),
+        )
+        .await,
+    )
+    .await;
+    ok::<TaskItem>(
+        post(
+            &h,
+            "/v1/tasks",
+            json!({"title": "Цифры по бюджету", "list": "waiting", "waiting_on": "Анна"}),
+        )
+        .await,
+    )
+    .await;
+    let req = tokio::spawn(h.post(&format!("/v1/people/{id}/prepare")).send());
+    let c = h.calls.next().await;
+    let asked = serde_json::to_string(&c.req.messages).unwrap();
+    for part in [
+        "отчёт Q4",
+        "обсудили сроки",
+        "Цифры по бюджету",
+        "Планирование",
+    ] {
+        assert!(asked.contains(part), "{part} in {asked}");
+    }
+    c.answer(&[
+        &json!({"summary": "Анна ведёт отчёт Q4.", "topics": ["бюджет", "сроки"]}).to_string(),
+    ]);
+    let p: lh_proto::people::PersonPrep = ok(req.await.unwrap().unwrap()).await;
+    assert_eq!(
+        p.meeting.as_ref().map(|m| m.title.as_str()),
+        Some("Планирование")
+    );
+    assert_eq!(p.facts.len(), 1);
+    assert_eq!(p.waiting.len(), 1);
+    assert_eq!(p.recent.len(), 1);
+    assert_eq!(p.summary.as_deref(), Some("Анна ведёт отчёт Q4."));
+    assert_eq!(p.topics, vec!["бюджет", "сроки"]);
+    assert_eq!(p.model.as_deref(), Some("fake/m"));
+
+    // a private person is not sent to a cloud model: the lists alone, with a note
+    let olga = person(&h, json!({"name": "Ольга"})).await;
+    assert!(olga.person.private);
+    let r = tokio::time::timeout(
+        Duration::from_secs(10),
+        h.post(&format!("/v1/people/{}/prepare", olga.person.id))
+            .send(),
+    )
+    .await
+    .expect("no model call for a private person")
+    .unwrap();
+    let p: lh_proto::people::PersonPrep = ok(r).await;
+    assert!(p.summary.is_none() && p.model.is_none());
+    assert!(p.note.unwrap().contains("личный"));
 }

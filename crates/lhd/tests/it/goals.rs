@@ -449,33 +449,32 @@ async fn checkin_through_the_agent() {
         "goal_checkin",
         json!({"goal": "полумарафон", "value": 12}),
     )]);
-    let evs = h
-        .wait_event(
-            &t.id,
-            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "c1"),
-        )
-        .await;
-    let details = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert!(details.contains("Пробежать полумарафон к маю"), "{details}");
-    assert!(
-        details.contains("Длинная пробежка: 0 км → 12 км"),
-        "{details}"
-    );
-    assert!(details.contains("0% → 57%"), "{details}");
-    assert_eq!(h.approve(&t.id, "c1", "allow").await, 200);
     let c = h.calls.next().await;
     let (out, err) = c.result("c1");
     assert!(!err, "{out}");
     c.answer(&["Записал."]);
-    h.wait_until(&t.id, is_end).await;
+    let evs = h.wait_until(&t.id, is_end).await;
     let d: GoalDetail = get(&h, &format!("/v1/goals/{}", g.goal.id)).await;
     assert_eq!(d.progress.percent, Some(57));
+    // no card; undo removes the check-in and restores the key result (undoable-actions)
+    let undo_id = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::ActionDone {
+                summary, undo_id, ..
+            } => {
+                assert_eq!(summary, "Отметил прогресс: Пробежать полумарафон к маю");
+                undo_id.clone()
+            }
+            EventKind::ApprovalRequested { .. } => panic!("no card expected"),
+            _ => None,
+        })
+        .unwrap();
+    let r = h.post(&format!("/v1/undo/{undo_id}")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let d: GoalDetail = get(&h, &format!("/v1/goals/{}", g.goal.id)).await;
+    assert_eq!(d.progress.percent, Some(0));
+    assert!(d.checkins.is_empty());
 }
 
 /// goals "Brief names a goal behind schedule".

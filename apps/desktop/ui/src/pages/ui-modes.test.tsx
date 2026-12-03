@@ -63,18 +63,26 @@ describe('extended-only screens', () => {
     await ready()
     // the module list arrives after the composer (no fixed order between the two)
     await within(nav()).findByRole('link', { name: 'Сегодня' })
-    expect(within(nav()).queryByRole('link', { name: 'Активность' })).toBeNull()
-    for (const name of ['Сегодня', 'Входящие', 'Действия'])
+    expect(within(nav()).queryByRole('link', { name: 'Система' })).toBeNull()
+    for (const name of ['Сегодня', 'Входящие', 'Чат', 'Проекты', 'Память'])
       expect(within(nav()).getByRole('link', { name })).toBeInTheDocument()
-    const { user, dialog } = await palette('Активность')
-    await user.click(within(dialog).getByRole('option', { name: /^Активность/ }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Активность' })).toBeInTheDocument()
-    // Extended adds the section, the Simple items stay where they were
+    const { user, dialog } = await palette('журнал работы')
+    await user.click(within(dialog).getByRole('option', { name: /^Журнал работы/ }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Журнал работы' })).toBeInTheDocument()
+    // Extended adds «Система» with the six screens as tabs, the Simple items stay where they were
     const before = within(nav()).getAllByRole('link').map((l) => l.textContent)
     const p = await palette('расширенный')
     await p.user.click(within(p.dialog).getByRole('option', { name: /Расширенный режим/ }))
-    for (const name of ['Активность', 'Модели и расход', 'Разрешения', 'Журнал MCP', 'Отладка памяти'])
-      expect(within(nav()).getByRole('link', { name })).toBeInTheDocument()
+    expect(await within(nav()).findByRole('link', { name: 'Система' })).toHaveAttribute('aria-current', 'page')
+    const tabs = screen.getByRole('navigation', { name: 'Система' })
+    expect(within(tabs).getAllByRole('link').map((l) => l.textContent)).toEqual([
+      'Журнал работы',
+      'Модели и расход',
+      'Разрешения',
+      'Навыки и подключения',
+      'Доступ других ассистентов',
+      'Поиск по памяти: отладка',
+    ])
     const after = within(nav()).getAllByRole('link').map((l) => l.textContent)
     expect(after.filter((x) => before.includes(x))).toEqual(before)
   })
@@ -207,7 +215,7 @@ describe('today, inbox and actions', () => {
     const other = screen.getByRole('listitem', { name: 'идея для книги' })
     await user.click(within(other).getByRole('button', { name: 'Предложить' }))
     expect(await within(other).findByRole('button', { name: 'Принять' })).toBeInTheDocument()
-    await user.click(within(nav()).getByRole('link', { name: 'Действия' }))
+    window.location.hash = '#/actions'
     const group = await screen.findByRole('region', { name: '@телефон' })
     expect(group).toHaveTextContent('Позвонить в банк')
   })
@@ -278,7 +286,7 @@ describe('today, inbox and actions', () => {
       },
       { mode: 'extended', hash: '#/actions' },
     )
-    const table = await screen.findByRole('table', { name: 'Действия' })
+    const table = await screen.findByRole('table', { name: 'Дела' })
     expect(within(table).getAllByRole('row')).toHaveLength(3)
     expect(table).toHaveTextContent('низкая')
     expect(table).toHaveTextContent('15 мин')

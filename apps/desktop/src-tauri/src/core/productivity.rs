@@ -57,6 +57,8 @@ pub enum DaemonEvent {
     CalendarChanged { days: Vec<String> },
     /// People, interactions or proposals changed (`/v1/people/changes`); no system notification.
     PeopleChanged { version: u64 },
+    /// The thread list changed (`/v1/threads/changes`); no system notification.
+    ThreadsChanged { version: u64 },
 }
 
 /// Parse one SSE event of the two streams; unknown or malformed events are skipped.
@@ -80,6 +82,9 @@ pub fn parse_event(name: &str, data: &str) -> Option<DaemonEvent> {
                 .ok()
                 .map(|c| DaemonEvent::PeopleChanged { version: c.version })
         }
+        lh_proto::THREADS_CHANGED => serde_json::from_str::<lh_proto::ThreadsChanged>(data)
+            .ok()
+            .map(|c| DaemonEvent::ThreadsChanged { version: c.version }),
         _ => None,
     }
 }
@@ -99,7 +104,9 @@ pub fn notification_text(ev: &DaemonEvent) -> Option<(String, String)> {
             "Пора еженедельного обзора".into(),
             "Откройте «Обзор» в Little Helper".into(),
         ),
-        DaemonEvent::CalendarChanged { .. } | DaemonEvent::PeopleChanged { .. } => return None,
+        DaemonEvent::CalendarChanged { .. }
+        | DaemonEvent::PeopleChanged { .. }
+        | DaemonEvent::ThreadsChanged { .. } => return None,
     })
 }
 
@@ -435,6 +442,9 @@ mod tests {
         assert_eq!(notification_text(&cal), None, "no system notification");
         let people = parse_event("people_changed", r#"{"version":7}"#).unwrap();
         assert_eq!(people, DaemonEvent::PeopleChanged { version: 7 });
+        let threads = parse_event("threads_changed", r#"{"version":3,"thread_id":"t1"}"#).unwrap();
+        assert_eq!(threads, DaemonEvent::ThreadsChanged { version: 3 });
+        assert_eq!(notification_text(&threads), None);
         assert_eq!(notification_text(&people), None, "no system notification");
         assert!(parse_event("other", "{}").is_none());
         assert!(parse_event("reminder", "not json").is_none());

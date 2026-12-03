@@ -14,7 +14,7 @@ describe('tokens', () => {
     const committed = readFileSync(OUTPUT, 'utf8')
     expect(isStale(tokens, committed)).toBe(false)
     const changed = structuredClone(tokens)
-    changed.theme.light.text.primary.$value = '{primitive.light.blue.11}'
+    changed.theme.light.text.primary.$value = '{primitive.light.azure.11}'
     expect(isStale(changed, committed)).toBe(true)
     // the CLI check used by `npm run build` passes on the committed file
     expect(spawnSync(process.execPath, [script, '--check']).status).toBe(0)

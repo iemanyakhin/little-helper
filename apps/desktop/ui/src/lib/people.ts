@@ -139,8 +139,22 @@ export interface ProposalAccepted {
   facts: MemoryFact[]
 }
 
+/** `POST /v1/people/{id}/prepare` (change people-ux-p1): lists by code, summary by the model. */
+export interface PersonPrep {
+  person: PersonSummary
+  meeting?: PersonDetail['upcoming'][number]
+  facts: MemoryFact[]
+  waiting: PersonDetail['waiting']
+  recent: InteractionView[]
+  summary?: string
+  topics: string[]
+  model?: string
+  note?: string
+}
+
 declare module '@/lib/api' {
   interface Commands {
+    person_prepare: [{ id: string }, PersonPrep]
     people_list: [{ kind?: string; q?: string }, PeopleList]
     person_create: [{ request: NewPerson }, PersonDetail]
     person_get: [{ id: string }, PersonDetail]
@@ -340,7 +354,7 @@ export const pe = {
   interactionKind: { meeting: 'встреча', conversation: 'разговор', message: 'сообщение' } as Record<string, string>,
   deleteInteraction: (d: string) => `Удалить запись от ${d}`,
   deleted: 'Запись удалена',
-  addInteraction: 'Добавить взаимодействие',
+  addInteraction: 'Записать встречу или разговор',
   whenField: 'Когда',
   whenHint: 'сегодня, вчера или 2026-12-01',
   interactionAdded: 'Записано',
@@ -356,4 +370,27 @@ export const pe = {
   matchByEmail: (emails: string[], names: string[]) =>
     `Встречи из календаря засчитываются, если среди участников есть ${emails.join(', ')} или участник с именем ${names.map((n) => `«${n}»`).join(' или ')}.`,
   delete: 'Удалить',
+  // people-ux-p1
+  back2: 'Память · Люди',
+  prepare: 'Подготовиться к встрече',
+  preparing: 'Собираю сводку…',
+  prepTitle: (n: string) => `Сводка перед встречей с ${n}`,
+  prepMeeting: 'Встреча',
+  prepNoMeeting: 'Встречи в календаре на 30 дней вперёд нет.',
+  prepKnown: 'Что известно',
+  prepWaiting: 'Чего ждём',
+  prepRecent: 'Последние разговоры',
+  prepTopics: 'Что можно обсудить',
+  prepNothing: 'Пока ничего не известно.',
+  prepByModel: (m: string) => `Сводку сформулировала модель ${m}; списки собраны по вашим записям.`,
+  prepHide: 'Скрыть сводку',
+  prepContinue: 'Продолжить в чате',
+  prepChat: (n: string) => `Помоги подготовиться к встрече с ${n}`,
+  edit: 'Изменить',
+  editDone: 'Готово',
+  more: 'Ещё',
+  addFact: '+ Факт',
+  bannerProposals: (n: number) => `Предложено записать: ${n} ${plural(n, 'встреча или разговор', 'встречи или разговора', 'встреч или разговоров')}`,
+  bannerOpen: 'Разобрать',
+  bannerHide: 'Свернуть',
 }

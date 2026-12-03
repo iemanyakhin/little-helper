@@ -179,7 +179,7 @@ impl Tool for InteractionAdd {
     }
 
     fn description(&self) -> &str {
-        "Record that the user met, talked to or messaged known people (the user approves it first). The date is computed by code from `when` (a phrase such as «вчера», or YYYY-MM-DD; default today). Use people_search first to find names or ids."
+        "Record that the user met, talked to or messaged known people (it is recorded at once; the user can undo it). The date is computed by code from `when` (a phrase such as «вчера», or YYYY-MM-DD; default today). Use people_search first to find names or ids."
     }
 
     fn parameters(&self) -> Value {
@@ -198,6 +198,10 @@ impl Tool for InteractionAdd {
 
     fn risk(&self) -> Risk {
         Risk::Write
+    }
+
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        true
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
@@ -236,6 +240,10 @@ impl Tool for InteractionAdd {
                 .await
                 .map_err(|e| e.to_string())?;
             let names: Vec<String> = v.people.iter().map(|p| p.name.clone()).collect();
+            ctx.done.push(
+                lh_core::tr!(ctx.lang, "done.interaction_add", people = names.join(", ")),
+                Some(crate::undo::UndoOp::InteractionDelete { id: v.id.clone() }),
+            );
             Ok(
                 json!({"interaction_id": v.id, "date": v.date, "kind": v.kind, "people": names})
                     .to_string(),

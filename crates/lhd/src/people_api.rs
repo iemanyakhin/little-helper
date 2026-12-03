@@ -5,6 +5,7 @@
 //! - `POST /v1/people/interactions`, `DELETE /v1/people/interactions/{id}`
 //! - `POST /v1/people/capture`, `GET /v1/people/proposals`,
 //!   `POST /v1/people/proposals/{id}/accept|reject`
+//! - `POST /v1/people/{ref}/prepare` (change people-ux-p1)
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -44,6 +45,7 @@ pub fn routes() -> Router<Arc<People>> {
         .route("/v1/people/{id}/merge", post(merge))
         .route("/v1/people/{id}/split", post(split))
         .route("/v1/people/{id}/notes", post(note))
+        .route("/v1/people/{id}/prepare", post(prepare))
 }
 
 impl IntoResponse for PeopleError {
@@ -105,6 +107,10 @@ async fn resolve(
 
 async fn detail(State(p): State<Arc<People>>, Path(id): Path<String>) -> Response {
     reply(p.detail(&id).await)
+}
+
+async fn prepare(State(p): State<Arc<People>>, Path(id): Path<String>) -> Response {
+    reply(p.prepare(&id).await)
 }
 
 async fn patch(State(p): State<Arc<People>>, Path(id): Path<String>, b: Bytes) -> Response {

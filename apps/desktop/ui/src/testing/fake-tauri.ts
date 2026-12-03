@@ -29,7 +29,18 @@ export interface FakeOptions {
     private?: boolean
   }[]
   /** Threads with their journals, oldest first. */
-  threads?: { id: string; title: string; project_id?: string; workspace_id?: string; events: { type: string; [k: string]: unknown }[] }[]
+  threads?: {
+    id: string
+    title: string
+    project_id?: string
+    workspace_id?: string
+    events: { type: string; [k: string]: unknown }[]
+    /** add-chat-organization */
+    pinned?: boolean
+    archived?: boolean
+    source?: string
+    model?: string
+  }[]
   /** `ui.mode` in the daemon settings (absent: the key is not reported). */
   uiMode?: 'simple' | 'extended'
   /** `usage` result (default: an empty report). */
@@ -67,6 +78,8 @@ export interface FakeOptions {
   }
   /** Active task projects (composer project picker, `@` picker). */
   projects?: { id: string; outcome: string }[]
+  /** `allow_project` grants (`project_grants`, change undoable-actions). */
+  projectGrants?: { workspace_id: string; tool: string; granted_at: string }[]
   /** `brief_today` (absent: no brief yet). */
   brief?: { text: string; created_at: string; trigger?: string; source?: string; model?: string }
   /** Reminders as `GET /v1/reminders` returns them (missing fields filled in). */
@@ -145,6 +158,12 @@ export interface FakeHandle {
       workspace_id?: string | null
       workspace?: string | null
       model?: string | null
+      pinned?: boolean
+      archived_at?: string | null
+      deleted_at?: string | null
+      source?: string | null
+      last_model?: string | null
+      snippet?: string | null
     }
   >
   events: Map<string, Record<string, unknown>[]>
@@ -447,6 +466,9 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     if (ev.type === 'approval_requested') th.status = 'waiting_approval'
     else if (ev.type === 'approval_resolved' || ev.type === 'turn_started') th.status = 'running'
     else if (['turn_finished', 'turn_failed', 'turn_stopped'].includes(ev.type as string)) th.status = 'idle'
+    // writing in an archived thread brings it back; the list shows the last turn's model
+    if (ev.type === 'user_message') th.archived_at = null
+    if (ev.type === 'turn_started' && typeof ev.model === 'string') th.last_model = ev.model
     deliver(threadId, { event: e })
     return e
   }
@@ -461,6 +483,38 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     events.set(t.id, [])
     return t
   }
+  // GET /v1/threads with filters, as the daemon answers it (add-chat-organization)
+  const fold = (x: string) => x.toLowerCase().replaceAll('ё', 'е')
+  const queryThreads = (q: Record<string, unknown>) => {
+    const words = fold(String(q.q ?? '')).split(/\s+/).filter(Boolean)
+    return [...threads.values()]
+      .filter((t) => (q.deleted ? Boolean(t.deleted_at) : !t.deleted_at && Boolean(t.archived_at) === Boolean(q.archived)))
+      .filter((t) => !q.project || (q.project === 'none' ? !t.workspace_id : t.workspace_id === q.project))
+      .sort((x, y) => Number(Boolean(y.pinned)) - Number(Boolean(x.pinned)) || (x.updated_at < y.updated_at ? 1 : -1))
+      .flatMap((t) => {
+        if (!words.length) return [{ ...t, snippet: null }]
+        const texts = (events.get(t.id) ?? []).filter((e) => e.type === 'user_message' || e.type === 'assistant_message').map((e) => String(e.text ?? ''))
+        const all = [t.title ?? '', ...texts].map(fold)
+        if (!words.every((w) => all.some((x) => x.includes(w)))) return []
+        const hit = texts.find((x) => words.some((w) => fold(x).includes(w)))
+        return [{ ...t, snippet: hit ?? null }]
+      })
+  }
+  // threads a workspace fixture lists in its detail are threads of that project
+  const detailThreads = () => {
+    for (const d of workspaces.values()) {
+      const w = d.workspace as { id: string; name: string }
+      for (const t of (d.threads as { id: string; title?: string; updated_at?: string }[] | undefined) ?? []) {
+        if (threads.has(t.id)) continue
+        const at = t.updated_at ?? now()
+        threads.set(t.id, { id: t.id, title: t.title ?? '', status: 'idle', created_at: at, updated_at: at, workspace_id: w.id, workspace: w.name })
+        events.set(t.id, [])
+      }
+    }
+  }
+  const threadsChanged = () => {
+    for (const cb of listeners.get('threads-changed') ?? []) setTimeout(() => cb({ payload: 0 }), 0)
+  }
   for (const t of opts.threads ?? []) {
     const th = createThread(t.title)
     threads.delete(th.id)
@@ -474,10 +528,15 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       const ws = workspaces.get(t.workspace_id)?.workspace as { name?: string } | undefined
       Object.assign(th, { workspace_id: t.workspace_id, workspace: ws?.name ?? null })
     }
+    if (t.pinned) Object.assign(th, { pinned: true })
+    if (t.source) Object.assign(th, { source: t.source })
+    if (t.model) Object.assign(th, { model: t.model, last_model: t.model })
     threads.set(t.id, th)
     events.set(t.id, [])
     for (const e of t.events) push(t.id, e)
+    if (t.archived) Object.assign(th, { archived_at: th.updated_at })
   }
+  detailThreads()
 
   // ---- the scripted model ----
   async function stream(threadId: string, turnId: string, text: string, step = delay) {
@@ -1025,7 +1084,42 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     need()
     switch (cmd) {
       case 'list_threads':
-        return [...threads.values()].sort((x, y) => (x.updated_at < y.updated_at ? 1 : -1)).map((t) => ({ ...t }))
+        return queryThreads({})
+      case 'threads_query':
+        return queryThreads((a.query ?? {}) as Record<string, unknown>)
+      case 'thread_update': {
+        const th = threads.get(a.threadId as string)
+        if (!th || th.deleted_at) throw err('not_found', 'no such thread')
+        const c = (a.change ?? {}) as { title?: string; pinned?: boolean; archived?: boolean; workspaceId?: string }
+        if (c.title !== undefined) {
+          if (!c.title.trim()) throw err('invalid_request', 'empty title')
+          th.title = c.title.trim()
+        }
+        if (c.archived === true) Object.assign(th, { archived_at: th.archived_at ?? now(), pinned: false })
+        if (c.archived === false) th.archived_at = null
+        if (c.pinned !== undefined) th.pinned = c.pinned
+        if (c.workspaceId !== undefined) {
+          const d = c.workspaceId ? wsOf(c.workspaceId) : null
+          th.workspace_id = (d?.workspace.id as string) ?? null
+          th.workspace = (d?.workspace.name as string) ?? null
+        }
+        threadsChanged()
+        return { ...th }
+      }
+      case 'thread_delete': {
+        const th = threads.get(a.threadId as string)
+        if (!th || th.deleted_at) throw err('not_found', 'no such thread')
+        th.deleted_at = now()
+        threadsChanged()
+        return { id: th.id, deleted_at: th.deleted_at, purge_at: th.deleted_at }
+      }
+      case 'thread_restore': {
+        const th = threads.get(a.threadId as string)
+        if (!th) throw err('not_found', 'no such thread')
+        th.deleted_at = null
+        threadsChanged()
+        return { ...th }
+      }
       case 'get_events': {
         const list = events.get(a.threadId as string)
         if (!list) throw err('not_found', 'no such thread')
@@ -1072,6 +1166,12 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       }
       case 'resolve_approval': {
         const r = waiting.get(a.callId as string)
+        // a seeded journal: the card is answered in the journal only
+        const seeded = !r && (events.get(a.threadId as string) ?? []).find((e) => e.type === 'approval_requested' && e.call_id === a.callId)
+        if (seeded) {
+          push(a.threadId as string, { type: 'approval_resolved', turn_id: seeded.turn_id, call_id: a.callId, tool: seeded.tool, decision: a.decision })
+          return a.decision
+        }
         if (!r) throw err('not_found', 'no pending approval')
         waiting.delete(a.callId as string)
         r(a.decision as string)
@@ -1472,6 +1572,38 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       }
       case 'projects_list':
         return (opts.projects ?? []).map((p) => ({ ...p, status: 'active', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' }))
+      case 'inbox_delete':
+        if (!inbox.delete(a.id as string)) throw err('not_found', 'no such item')
+        return { id: a.id }
+      case 'undo_action': {
+        for (const [tid, list] of events) {
+          const done = list.find((e) => e.type === 'action_done' && e.undo_id === a.id)
+          if (!done) continue
+          if (list.some((e) => e.type === 'action_undone' && e.undo_id === a.id)) throw err('already_undone', 'already undone')
+          push(tid, { type: 'action_undone', undo_id: a.id, call_id: done.call_id, summary: done.summary })
+          return { id: a.id, thread_id: tid, turn_id: done.turn_id, call_id: done.call_id, tool: done.tool, summary: done.summary, created_at: now(), expires_at: now(), undone_at: now() }
+        }
+        throw err('not_found', 'no such action')
+      }
+      case 'undo_list':
+        return { entries: [] }
+      case 'project_grants':
+        return { grants: (opts.projectGrants ?? []).filter((g) => g.workspace_id === a.workspaceId) }
+      case 'revoke_project_grant':
+        opts.projectGrants = (opts.projectGrants ?? []).filter((g) => !(g.workspace_id === a.workspaceId && g.tool === a.tool))
+        return null
+      case 'person_prepare': {
+        const d = personDetail(resolvePerson(String(a.id)))
+        return {
+          person: d.person,
+          meeting: d.upcoming[0],
+          facts: d.facts.slice(0, 10),
+          waiting: d.waiting,
+          recent: d.interactions.slice(0, 3),
+          ...(d.person.private ? { note: 'человек личный: сводку пишет только локальная модель — показано то, что известно' } : { summary: `${d.person.name}: сводка от модели.`, topics: ['сроки'], model: 'fake/echo' }),
+          topics: d.person.private ? [] : ['сроки'],
+        }
+      }
       case 'inbox_capture': {
         const text = String(a.text ?? '').trim()
         if (!text) throw err('invalid_request', 'empty text')

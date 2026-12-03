@@ -60,9 +60,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(chips.getByRole('listitem')).toHaveCount(2)
 
     // project chip, then send: the thread is linked before the message
-    await page.getByRole('button', { name: /Без проекта\. Выбрать проект/ }).click()
+    await page.getByRole('button', { name: 'Проект разговора: Без проекта' }).click()
     await page.getByRole('button', { name: 'Запустить сайт', exact: true }).click()
-    await expect(page.getByRole('button', { name: /Проект: Запустить сайт/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Проект разговора: Запустить сайт' })).toBeVisible()
     await expect(page.getByRole('list', { name: 'Выбрать проект' })).toHaveCount(0)
     await page.screenshot({ path: `test-results/composer-chips-${theme}.png` })
     await input.press('Enter')

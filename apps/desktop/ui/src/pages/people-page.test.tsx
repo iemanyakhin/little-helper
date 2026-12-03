@@ -12,11 +12,18 @@ const rows = () => screen.findAllByTestId('person-row')
 const names = async () => (await rows()).map((r) => r.querySelector('.font-medium')?.textContent)
 const list = (hash = '#/people', extra = {}) => renderApp({ people: PEOPLE, ...extra }, { hash })
 
+/** The person page's «…» menu (people-ux-p1). */
+async function menu(user: ReturnType<typeof userEvent.setup>, item: string) {
+  await user.click(screen.getByRole('button', { name: 'Ещё' }))
+  await user.click(await screen.findByRole('menuitem', { name: item }))
+}
+
 describe('People screen', () => {
   it('People list: last contact, waiting, next meeting, private lock; sort and search', async () => {
     const { fake } = list()
     const user = userEvent.setup()
-    expect(await screen.findByRole('heading', { name: 'Люди', level: 1 })).toBeInTheDocument()
+    // nav-v2: «Люди» is a tab of Memory
+    expect(await screen.findByRole('tab', { name: 'Люди', selected: true })).toBeInTheDocument()
     // persons only by default (fix-acceptance-2026-12-03); «давно не говорил»: never contacted first
     expect(await names()).toEqual(['Иван Сидоров', 'Иван Петров', 'Иван П.', 'Анна Смирнова'])
     const [sid, ivan, ivanp, anna] = await rows()
@@ -63,24 +70,16 @@ describe('People screen', () => {
     expect(await screen.findByText(/Здесь пока никого/)).toBeInTheDocument()
   })
 
-  it('is in the sidebar in Simple and Extended modes and in ⌘K', async () => {
-    for (const mode of ['simple', 'extended'] as const) {
-      const { unmount } = renderApp({ people: PEOPLE }, { mode })
-      await screen.findByRole('combobox', { name: 'Сообщение' })
-      const links = within(nav())
-        .getAllByRole('link')
-        .map((l) => l.textContent?.trim())
-      expect(links.indexOf('Люди')).toBe(links.indexOf('Память') + 1)
-      unmount()
-    }
+  it('is a tab of Memory (nav-v2) and in ⌘K', async () => {
     renderApp({ people: PEOPLE })
     const user = userEvent.setup()
     await screen.findByRole('combobox', { name: 'Сообщение' })
     await user.keyboard('{Meta>}k{/Meta}')
     await user.type(within(await screen.findByRole('dialog')).getByRole('combobox'), 'люди')
     await user.click(screen.getByRole('option', { name: /^Люди/ }))
-    expect(await screen.findByRole('heading', { name: 'Люди', level: 1 })).toBeInTheDocument()
-    expect(within(nav()).getByRole('link', { name: 'Люди' })).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByRole('tab', { name: 'Люди', selected: true })).toBeInTheDocument()
+    expect(within(nav()).getByRole('link', { name: 'Память' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav()).queryByRole('link', { name: 'Люди' })).toBeNull()
   })
 
   it('Add person: name, other names and emails, then the person page', async () => {
@@ -117,6 +116,10 @@ describe('People screen', () => {
     expect(screen.getByTestId('person-meeting')).toHaveTextContent('Созвон с Иваном')
     // how meetings are matched (fix-acceptance-2026-12-03)
     expect(screen.getByTestId('meeting-match-hint')).toHaveTextContent('ivan@example.com')
+    // read first: editing is behind «…» → «Изменить» (people-ux-p1)
+    expect(screen.queryByRole('switch', { name: 'Личное: только локальные модели' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Новое имя' })).toBeNull()
+    await menu(user, 'Изменить')
     // private toggle
     const sw = screen.getByRole('switch', { name: 'Личное: только локальные модели' })
     expect(sw).toBeChecked()
@@ -150,7 +153,7 @@ describe('People screen', () => {
     const { fake } = list('#/people/p-ivan')
     const user = userEvent.setup()
     await screen.findByRole('heading', { name: /Иван Петров/, level: 1 })
-    await user.click(screen.getByRole('button', { name: 'Объединить с…' }))
+    await menu(user, 'Объединить с…')
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByRole('button', { name: 'Объединить: Иван Петров' })).toBeNull()
     await user.type(within(dialog).getByRole('searchbox', { name: 'Найти запись' }), 'ivanp')
@@ -174,6 +177,11 @@ describe('People screen', () => {
   it('Capture review: an ambiguous name needs a choice; edits go with accept', async () => {
     const { fake } = list('#/people', { peopleProposals: PROPOSALS })
     const user = userEvent.setup()
+    // proposals wait behind one banner (people-ux-p1)
+    const banner = await screen.findByTestId('people-banner')
+    expect(banner).toHaveTextContent('Предложено записать: 1 встреча или разговор')
+    expect(screen.queryByTestId('people-proposal')).toBeNull()
+    await user.click(within(banner).getByRole('button', { name: 'Разобрать' }))
     const card = await screen.findByTestId('people-proposal')
     expect(card).toHaveTextContent('Вчера встретил Ивана, он ищет дизайнера')
     expect(card).toHaveTextContent('несколько совпадений')
@@ -211,6 +219,7 @@ describe('People screen', () => {
     const { fake } = list()
     const user = userEvent.setup()
     await rows()
+    await user.click(screen.getByRole('button', { name: 'Записать встречу или разговор' }))
     await user.type(screen.getByRole('textbox', { name: 'Что было' }), 'Вчера встретил Олега, он ищет работу')
     await user.click(screen.getByRole('button', { name: 'Разобрать' }))
     const card = await screen.findByTestId('people-proposal')
@@ -235,34 +244,42 @@ describe('People screen', () => {
     const user = userEvent.setup()
     await screen.findByRole('heading', { name: 'Анна Смирнова', level: 1 })
     expect(screen.getByText('Фактов пока нет.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '+ Факт' }))
     await user.type(screen.getByRole('textbox', { name: 'Заметка о человеке' }), 'Любит горы')
     await user.click(screen.getByRole('button', { name: 'Добавить заметку' }))
     expect(await screen.findByTestId('person-fact')).toHaveTextContent('Любит горы')
     expect(screen.getByTestId('person-fact')).toHaveTextContent('вручную')
     expect(called(fake, 'person_note')[0]).toEqual({ id: 'p-anna', note: { text: 'Любит горы' } })
-    // «Это дубль» forgets the fact (fix-acceptance-2026-12-03)
+    // «Это дубль» forgets the fact (fix-acceptance-2026-12-03), in the edit mode
+    await user.click(screen.getByRole('button', { name: '+ Факт' }))
     await user.type(screen.getByRole('textbox', { name: 'Заметка о человеке' }), 'Любит горы!')
     await user.click(screen.getByRole('button', { name: 'Добавить заметку' }))
     await waitFor(() => expect(screen.getAllByTestId('person-fact')).toHaveLength(2))
+    await menu(user, 'Изменить')
     await user.click(screen.getByRole('button', { name: 'Это дубль, забыть: Любит горы!' }))
     await waitFor(() => expect(screen.getAllByTestId('person-fact')).toHaveLength(1))
     expect(called(fake, 'memory_forget')[0]).toEqual({ id: expect.any(String) })
     // the chat source of an interaction links to the thread
     expect(within(screen.getByTestId('interaction')).getByRole('link', { name: 'из разговора' })).toHaveAttribute('href', '#/chat/th-2/7')
     // a phrase date
-    const form = screen.getByRole('form', { name: 'Добавить взаимодействие' })
+    await user.click(screen.getByRole('button', { name: 'Записать встречу или разговор' }))
+    const form = screen.getByRole('form', { name: 'Записать встречу или разговор' })
     await user.selectOptions(within(form).getByRole('combobox', { name: 'Вид' }), 'meeting')
     await user.type(within(form).getByRole('textbox', { name: 'Когда' }), 'позавчера')
     await user.type(within(form).getByRole('textbox', { name: 'Заметка' }), 'Кофе')
-    await user.click(within(form).getByRole('button', { name: 'Добавить взаимодействие' }))
+    await user.click(within(form).getByRole('button', { name: 'Записать встречу или разговор' }))
     await waitFor(() => expect(screen.getAllByTestId('interaction')).toHaveLength(2))
     expect(called(fake, 'interaction_add')[0]).toEqual({ request: { kind: 'meeting', when: 'позавчера', note: 'Кофе', people: ['p-anna'] } })
     expect(screen.getAllByTestId('interaction')[1]).toHaveTextContent('1 декабря 2026')
     expect(screen.getByTestId('person-stats')).toHaveTextContent('2 контакта')
-    // a phrase the daemon does not understand
-    await user.type(within(form).getByRole('textbox', { name: 'Когда' }), 'когда-нибудь')
-    await user.click(within(form).getByRole('button', { name: 'Добавить взаимодействие' }))
+    // the form closes after a record; a phrase the daemon does not understand keeps it open
+    expect(screen.queryByRole('form', { name: 'Записать встречу или разговор' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Записать встречу или разговор' }))
+    const form2 = screen.getByRole('form', { name: 'Записать встречу или разговор' })
+    await user.type(within(form2).getByRole('textbox', { name: 'Когда' }), 'когда-нибудь')
+    await user.click(within(form2).getByRole('button', { name: 'Записать встречу или разговор' }))
     expect(await screen.findByText(/cannot understand the date/)).toBeInTheDocument()
+    expect(screen.getByRole('form', { name: 'Записать встречу или разговор' })).toBeInTheDocument()
     // delete
     await user.click(screen.getByRole('button', { name: 'Удалить запись от 1 декабря 2026 г.' }))
     await waitFor(() => expect(screen.getAllByTestId('interaction')).toHaveLength(1))

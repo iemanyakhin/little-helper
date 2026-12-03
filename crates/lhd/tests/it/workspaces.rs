@@ -578,15 +578,17 @@ async fn remember_in_the_project_scope() {
         "memory_remember",
         json!({"text": "Деплой по пятницам", "scope": "project"}),
     )]);
-    let evs = h
-        .wait_event(&t.id, |k| matches!(k, EventKind::ApprovalRequested { .. }))
-        .await;
-    assert!(approval_details(&evs, "c1").contains("памяти проекта «Сайт»"));
-    assert_eq!(h.approve(&t.id, "c1", "allow").await, 200);
+    // an explicit «запомни»: stored at once with «Отменить» (change undoable-actions)
     let c = h.calls.next().await;
     assert!(!c.result("c1").1);
     c.answer(&["ок"]);
-    h.wait_until(&t.id, is_end).await;
+    let evs = h.wait_until(&t.id, is_end).await;
+    assert!(
+        !evs.iter()
+            .any(|e| matches!(e.kind, EventKind::ApprovalRequested { .. }))
+    );
+    assert!(evs.iter().any(|e| matches!(&e.kind,
+        EventKind::ActionDone { summary, .. } if summary == "Запомнил: Деплой по пятницам")));
     let f = facts(&h, &w.memory_scope).await;
     assert_eq!(f.len(), 1);
     // an edit keeps the scope

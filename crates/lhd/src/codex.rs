@@ -18,8 +18,14 @@
 //! Routing: a job is `agent` work of task `code`; the ChatGPT plan's use terms must allow agent
 //! work, and a requested `auto`/`class:`/`chatgpt/<model>` is resolved by the router (a model of
 //! another provider cannot run in Codex and leaves Codex's default model).
+//!
+//! Defaults (change fix-codex-defaults): without `auth` in `codex.yaml` a sign-in that cannot log
+//! Codex in (no account id) falls back to Codex's own login when `~/.codex/auth.json` exists. The
+//! model is checked against `model/list`: one Codex does not offer (also Codex's configured
+//! model, read with `config/read`) becomes the list's default, and a model refused as «not
+//! supported» is retried once with another and remembered.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -44,6 +50,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_EVENTS: usize = 2000;
 /// Jobs kept in memory.
 const MAX_JOBS: usize = 50;
+/// Why a sign-in without an account id cannot log Codex in.
+const NO_ACCOUNT_ID: &str = "the ChatGPT sign-in carries no account id for Codex; set `auth: codex` in codex.yaml to use Codex's own login";
 
 #[derive(Debug, thiserror::Error)]
 pub enum CodeError {
@@ -78,8 +86,8 @@ pub struct CodexConfig {
     pub command: Option<String>,
     /// Arguments (default `["app-server"]`).
     pub args: Option<Vec<String>>,
-    /// `siwc` (default: Little Helper's ChatGPT sign-in) or `codex` (Codex's own login in
-    /// `~/.codex`).
+    /// `siwc` (Little Helper's ChatGPT sign-in) or `codex` (Codex's own login in `~/.codex`).
+    /// Unset: `siwc`, or `codex` when the sign-in cannot log Codex in and Codex has a login.
     pub auth: Option<String>,
     /// Default model of jobs.
     pub model: Option<String>,
@@ -106,7 +114,8 @@ pub fn read_config(dir: &Path) -> std::result::Result<CodexConfig, String> {
 /// Tokens for `chatgptAuthTokens`.
 pub struct CodexTokens {
     pub access_token: String,
-    pub account_id: String,
+    /// The ChatGPT account id Codex needs; `None` when the sign-in's token carries none.
+    pub account_id: Option<String>,
     pub plan: Option<String>,
 }
 
@@ -121,10 +130,7 @@ pub struct SiwcAuth(pub Arc<lh_models::auth::chatgpt::ChatgptAuth>);
 impl CodexAuth for SiwcAuth {
     fn tokens(&self) -> BoxFuture<'_, std::result::Result<CodexTokens, String>> {
         Box::pin(async move {
-            let (t, account, plan) = self.0.codex_tokens().await.map_err(|e| e.to_string())?;
-            let account_id = account.ok_or(
-                "the ChatGPT sign-in carries no account id for Codex; set `auth: codex` in codex.yaml to use Codex's own login",
-            )?;
+            let (t, account_id, plan) = self.0.codex_tokens().await.map_err(|e| e.to_string())?;
             Ok(CodexTokens {
                 access_token: t.expose().to_string(),
                 account_id,
@@ -190,10 +196,14 @@ pub struct Codex {
     config_dir: PathBuf,
     data_dir: PathBuf,
     home: PathBuf,
+    /// Codex's own folder (`~/.codex`), whose `auth.json` makes `auth: codex` possible.
+    codex_user_dir: PathBuf,
     workspaces: Arc<Workspaces>,
     router: Arc<Router>,
     auth: Option<Arc<dyn CodexAuth>>,
     jobs: Mutex<BTreeMap<String, Arc<Job>>>,
+    /// Models Codex refused as not supported for the account (kept until the daemon restarts).
+    unsupported: Arc<Mutex<HashSet<String>>>,
 }
 
 fn now() -> String {
@@ -205,6 +215,7 @@ impl Codex {
         config_dir: PathBuf,
         data_dir: PathBuf,
         home: PathBuf,
+        codex_user_dir: PathBuf,
         workspaces: Arc<Workspaces>,
         router: Arc<Router>,
         auth: Option<Arc<dyn CodexAuth>>,
@@ -213,10 +224,12 @@ impl Codex {
             config_dir,
             data_dir,
             home,
+            codex_user_dir,
             workspaces,
             router,
             auth,
             jobs: Mutex::new(BTreeMap::new()),
+            unsupported: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -312,12 +325,50 @@ impl Codex {
             )));
         }
         let cfg = read_config(&self.config_dir).map_err(CodeError::Invalid)?;
-        let auth = cfg.auth.clone().unwrap_or_else(|| "siwc".into());
-        if auth == "siwc" && self.auth.is_none() {
-            return Err(CodeError::Unavailable(
-                "no ChatGPT sign-in for Codex: run `lh login chatgpt`".into(),
-            ));
-        }
+        let mut notes = Vec::new();
+        let auth = match cfg.auth.as_deref() {
+            Some("codex") => "codex".to_string(),
+            explicit => {
+                // the default falls back to Codex's own login when the sign-in cannot log
+                // Codex in; an explicit `auth: siwc` stays strict
+                let problem = match &self.auth {
+                    None => Some((
+                        CodeError::Unavailable(
+                            "no ChatGPT sign-in for Codex: run `lh login chatgpt`".into(),
+                        ),
+                        "there is no ChatGPT sign-in",
+                    )),
+                    Some(a) => match a.tokens().await {
+                        Ok(t) if t.account_id.is_some() => None,
+                        Ok(_) => Some((
+                            CodeError::Unavailable(NO_ACCOUNT_ID.into()),
+                            "the ChatGPT sign-in carries no account id for Codex",
+                        )),
+                        Err(e) => Some((
+                            CodeError::Unavailable(format!(
+                                "the ChatGPT sign-in cannot log Codex in: {e}"
+                            )),
+                            "the ChatGPT sign-in cannot log Codex in",
+                        )),
+                    },
+                };
+                match problem {
+                    None => "siwc".to_string(),
+                    Some((e, why))
+                        if explicit.is_none()
+                            && self.codex_user_dir.join("auth.json").is_file() =>
+                    {
+                        tracing::info!(reason = %e, "code task falls back to Codex's own login");
+                        notes.push(format!(
+                            "{why}; using Codex's own login ({}) — set `auth: codex` in codex.yaml to make it permanent",
+                            self.codex_user_dir.display()
+                        ));
+                        "codex".to_string()
+                    }
+                    Some((e, _)) => return Err(e),
+                }
+            }
+        };
         let ctx = RouteCtx {
             origin: Origin::Agent,
             task: "code".into(),
@@ -339,7 +390,6 @@ impl Codex {
             ));
         }
         let requested = req.model.clone().or(cfg.model.clone());
-        let mut notes = Vec::new();
         let model = match requested.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(m) if m == "auto" || m.starts_with("class:") || m.contains('/') => {
@@ -437,6 +487,7 @@ impl Codex {
             model,
             read_only: req.read_only,
             network,
+            unsupported: self.unsupported.clone(),
         };
         tracing::info!(job = %id, project = %row.name, "code task started");
         tokio::spawn(async move {
@@ -529,9 +580,142 @@ struct Run {
     model: Option<String>,
     read_only: bool,
     network: bool,
+    unsupported: Arc<Mutex<HashSet<String>>>,
+}
+
+/// Models Codex offers to this account (`model/list`), `None` when it cannot tell.
+struct Offered {
+    /// Every model id, hidden ones included.
+    all: Vec<String>,
+    /// The picker's default first, then the other visible models.
+    preferred: Vec<String>,
+}
+
+impl Offered {
+    fn has(&self, m: &str) -> bool {
+        self.all.iter().any(|x| x == m)
+    }
+
+    /// The first preferred model not refused before.
+    fn fallback(&self, refused: &HashSet<String>) -> Option<String> {
+        self.preferred
+            .iter()
+            .find(|m| !refused.contains(*m))
+            .cloned()
+    }
+}
+
+/// `model/list` (all pages, hidden models too); `None` when Codex does not answer it.
+async fn offered_models(rpc: &Rpc) -> Option<Offered> {
+    let mut all = Vec::new();
+    let mut default = Vec::new();
+    let mut visible = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..10 {
+        let r = rpc
+            .request(
+                "model/list",
+                json!({"cursor": cursor, "limit": 100, "includeHidden": true}),
+            )
+            .await
+            .ok()?;
+        for m in r.get("data").and_then(Value::as_array)? {
+            let Some(id) = m
+                .get("model")
+                .or_else(|| m.get("id"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            all.push(id.to_string());
+            if m.get("isDefault").and_then(Value::as_bool) == Some(true) {
+                default.push(id.to_string());
+            } else if m.get("hidden").and_then(Value::as_bool) != Some(true) {
+                visible.push(id.to_string());
+            }
+        }
+        cursor = r
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .map(String::from);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    if all.is_empty() {
+        return None;
+    }
+    default.extend(visible);
+    Some(Offered {
+        all,
+        preferred: default,
+    })
+}
+
+/// Whether an error says the model cannot be used with this account, e.g. «The 'gpt-5.5'
+/// model is not supported when using Codex with a ChatGPT account».
+pub fn model_not_supported(error: &str) -> bool {
+    let e = error.to_lowercase();
+    e.contains("model") && (e.contains("not supported") || e.contains("unsupported"))
 }
 
 impl Run {
+    fn retry_note(&self, bad: &str, next: Option<&str>) {
+        tracing::info!(model = %bad, "Codex refused the model; retrying");
+        self.job.event(
+            "status",
+            format!(
+                "Codex does not support {bad} for this account; retrying with {}",
+                next.unwrap_or("Codex's default model")
+            ),
+        );
+    }
+
+    /// The model for `thread/start`: the requested one, or none so Codex uses its configured
+    /// default, unless Codex does not offer it to this account (or refused it before); then
+    /// Codex's default model from `model/list`.
+    async fn choose_model(&self, rpc: &Rpc, offered: Option<&Offered>) -> Option<String> {
+        let refused = self.unsupported.lock().expect("unsupported").clone();
+        let (wanted, whose) = match &self.model {
+            Some(m) => (m.clone(), "the requested model"),
+            None => {
+                // Codex's configured model (`config.toml` `model`)
+                let configured = rpc
+                    .request(
+                        "config/read",
+                        json!({"cwd": self.dir.display().to_string()}),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| {
+                        r.pointer("/config/model")
+                            .and_then(Value::as_str)
+                            .map(String::from)
+                    });
+                match configured {
+                    Some(m) => (m, "Codex's configured model"),
+                    None => return None,
+                }
+            }
+        };
+        let usable = !refused.contains(&wanted) && offered.is_none_or(|o| o.has(&wanted));
+        if usable {
+            return self.model.clone();
+        }
+        match offered.and_then(|o| o.fallback(&refused)) {
+            Some(f) => {
+                self.job.event(
+                    "status",
+                    format!(
+                        "{whose} {wanted} is not available to this account in Codex; using {f}"
+                    ),
+                );
+                Some(f)
+            }
+            None => self.model.clone(),
+        }
+    }
+
     async fn go(self, stop: oneshot::Receiver<()>) -> std::result::Result<(), String> {
         let (prog, args) = program(&self.cfg, &self.home)?;
         let mut cmd = tokio::process::Command::new(&prog);
@@ -641,12 +825,13 @@ impl Run {
         rpc.notify("initialized", json!({}));
         if let Some(auth) = &self.auth {
             let t = auth.tokens().await?;
+            let account_id = t.account_id.ok_or(NO_ACCOUNT_ID)?;
             rpc.request(
                 "account/login/start",
                 json!({
                     "type": "chatgptAuthTokens",
                     "accessToken": t.access_token,
-                    "chatgptAccountId": t.account_id,
+                    "chatgptAccountId": account_id,
                     "chatgptPlanType": t.plan,
                 }),
             )
@@ -654,27 +839,8 @@ impl Run {
             .map_err(with_tail)?;
         }
         let dir = self.dir.display().to_string();
-        let mut thread_params = json!({
-            "cwd": dir,
-            "approvalPolicy": "on-request",
-            "sandbox": if self.read_only { "read-only" } else { "workspace-write" },
-            "serviceName": "little_helper",
-        });
-        if let Some(m) = &self.model {
-            thread_params["model"] = json!(m);
-        }
-        let started = rpc
-            .request("thread/start", thread_params)
-            .await
-            .map_err(with_tail)?;
-        let thread_id = started
-            .pointer("/thread/id")
-            .and_then(Value::as_str)
-            .ok_or("Codex returned no thread id")?
-            .to_string();
-        if let Some(m) = started.get("model").and_then(Value::as_str) {
-            self.job.state.lock().expect("job").model = Some(m.to_string());
-        }
+        let offered = offered_models(&rpc).await;
+        let mut model = self.choose_model(&rpc, offered.as_ref()).await;
         let sandbox_policy = if self.read_only {
             json!({"type": "readOnly", "networkAccess": false})
         } else {
@@ -686,37 +852,107 @@ impl Run {
                 "excludeSlashTmp": false,
             })
         };
-        self.job.set_status("running");
-        let turn = rpc
-            .request(
-                "turn/start",
-                json!({
-                    "threadId": thread_id,
-                    "input": [{"type": "text", "text": self.job.state.lock().expect("job").task.clone(), "text_elements": []}],
-                    "cwd": dir,
-                    "approvalPolicy": "on-request",
-                    "sandboxPolicy": sandbox_policy,
-                }),
-            )
-            .await
-            .map_err(with_tail)?;
-        let turn_id = turn
-            .pointer("/turn/id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+        let task = self.job.state.lock().expect("job").task.clone();
         let mut stop = stop;
+        let mut retried = false;
         let (status, error) = loop {
-            tokio::select! {
-                end = done_rx.recv() => break end.unwrap_or(("failed".into(), Some("Codex exited".into()))),
-                _ = &mut stop => {
-                    self.job.event("status", "stop requested");
-                    let _ = rpc
-                        .request("turn/interrupt", json!({"threadId": thread_id, "turnId": turn_id}))
-                        .await;
-                    stop = oneshot::channel().1;
-                }
+            let mut thread_params = json!({
+                "cwd": dir,
+                "approvalPolicy": "on-request",
+                "sandbox": if self.read_only { "read-only" } else { "workspace-write" },
+                "serviceName": "little_helper",
+            });
+            if let Some(m) = &model {
+                thread_params["model"] = json!(m);
             }
+            // a model Codex refuses for this account: once, with another model
+            let refused = |e: &str, model: &Option<String>, used: Option<String>| {
+                if retried || !model_not_supported(e) {
+                    return None;
+                }
+                let bad = model.clone().or(used)?;
+                let mut set = self.unsupported.lock().expect("unsupported");
+                set.insert(bad.clone());
+                let next = offered.as_ref().and_then(|o| o.fallback(&set));
+                // without another model, only dropping an explicit one can help
+                if next.is_none() && model.is_none() {
+                    return None;
+                }
+                Some((bad, next))
+            };
+            let started = match rpc.request("thread/start", thread_params).await {
+                Ok(s) => s,
+                Err(e) => match refused(&e, &model, None) {
+                    Some((bad, next)) => {
+                        self.retry_note(&bad, next.as_deref());
+                        (model, retried) = (next, true);
+                        continue;
+                    }
+                    None => return Err(with_tail(e)),
+                },
+            };
+            let thread_id = started
+                .pointer("/thread/id")
+                .and_then(Value::as_str)
+                .ok_or("Codex returned no thread id")?
+                .to_string();
+            let used = started
+                .get("model")
+                .and_then(Value::as_str)
+                .map(String::from);
+            if let Some(m) = &used {
+                self.job.state.lock().expect("job").model = Some(m.clone());
+            }
+            self.job.set_status("running");
+            let turn = rpc
+                .request(
+                    "turn/start",
+                    json!({
+                        "threadId": thread_id,
+                        "input": [{"type": "text", "text": task, "text_elements": []}],
+                        "cwd": dir,
+                        "approvalPolicy": "on-request",
+                        "sandboxPolicy": sandbox_policy,
+                    }),
+                )
+                .await;
+            let turn = match turn {
+                Ok(t) => t,
+                Err(e) => match refused(&e, &model, used) {
+                    Some((bad, next)) => {
+                        self.retry_note(&bad, next.as_deref());
+                        (model, retried) = (next, true);
+                        continue;
+                    }
+                    None => return Err(with_tail(e)),
+                },
+            };
+            let turn_id = turn
+                .pointer("/turn/id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let end = loop {
+                tokio::select! {
+                    end = done_rx.recv() => break end.unwrap_or(("failed".into(), Some("Codex exited".into()))),
+                    _ = &mut stop => {
+                        self.job.event("status", "stop requested");
+                        let _ = rpc
+                            .request("turn/interrupt", json!({"threadId": thread_id, "turnId": turn_id}))
+                            .await;
+                        stop = oneshot::channel().1;
+                    }
+                }
+            };
+            if end.0 == "failed"
+                && let Some(e) = &end.1
+                && let Some((bad, next)) = refused(e, &model, used)
+            {
+                self.retry_note(&bad, next.as_deref());
+                (model, retried) = (next, true);
+                continue;
+            }
+            break end;
         };
         if let Some(e) = &error {
             self.job.state.lock().expect("job").error = Some(e.clone());
@@ -874,6 +1110,9 @@ async fn server_request(
         }
         "account/chatgptAuthTokens/refresh" => match auth {
             Some(a) => match a.tokens().await {
+                Ok(CodexTokens {
+                    account_id: None, ..
+                }) => rpc.respond_error(&id, -32000, NO_ACCOUNT_ID),
                 Ok(t) => rpc.respond(
                     &id,
                     json!({

@@ -26,6 +26,17 @@ On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + 
 
 On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.
 
+## Lessons for agents (2026-12)
+
+Several agents often work in this repo at once, on the user's real Macs. These rules come from things that went wrong.
+
+- **One git worktree per parallel task** (`git worktree add ../lh-wt-<task> -b <branch> origin/main`). Never share a checkout with another agent: files another agent left staged end up in your commit.
+- **Stage explicit paths only** (`git add <path>…`, never `git add -A` / `.`), and check `git diff --cached --name-only` right before every commit. Never rewrite pushed history.
+- **One shared build dir:** `export CARGO_TARGET_DIR=$HOME/Projects/little-helper/target` in every worktree (one full target is ~20 GB; a copy per worktree fills the disk). Free space only with `scripts/clean-target.sh` run from the main checkout (incremental caches; `--all` only when no other agent is building). Never delete individual build-hash dirs under `target/`: cargo still treats them as fresh and linking fails.
+- **Do not run `lh service update` or `lh service install`** against the user's real service, and do not trigger Keychain dialogs: each new build costs the user an approval, so the user decides when. Build, test and tell the user what to run.
+- **MacBook Air 8 GB:** one cargo job at a time (no parallel `cargo test` from two agents), `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0`; on low disk also `CARGO_INCREMENTAL=0`. Avoid release builds unless asked.
+- **Private research stays outside git** (`~/Documents/little-helper-private/`, on the Air in iCloud Drive `Documents/little-helper-private/`): market research, promo drafts, corporate tracks. The repo only references them by name.
+
 ## Rules
 
 - macOS is primary, Linux must build and pass tests. OS-specific code only in `crates/lh-platform`, behind functions/traits that take inputs explicitly so both OS paths are unit-testable on either OS.
@@ -40,14 +51,24 @@ On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_
 ## Layout
 
 ```
-crates/lh-core      shared types, version, errors
-crates/lh-platform  OS differences (paths, secrets, autostart, sandbox, code signatures; OCR later)
-crates/lh-models    model providers: one streaming chat contract over 3 wire protocols
-crates/lh-proto     HTTP API types
-crates/lhd          daemon (lib + bin)
-crates/lh-cli       `lh` CLI
-openspec/               specs and changes
-docs/                   concept and ADRs
-spikes/                 Ф0 experiments
-scripts/                dev-cert.sh, dev-sign.sh, build-dev.sh (macOS dev signing)
+crates/lh-core           shared types, version, errors
+crates/lh-platform       OS differences (paths, secrets vault, autostart, sandbox, code signatures, EventKit via JXA, OCR)
+crates/lh-models         model providers: one streaming chat contract over 3 wire protocols
+crates/lh-memory         memory graph contract + SQLite engine, people
+crates/lh-memory-relate  Relate engine (default, ADR 0002)
+crates/lh-time           date engine (jiff)
+crates/lh-calendar       EventKit / CalDAV
+crates/lh-projects       workspace projects and templates
+crates/lh-index          file index (tantivy)
+crates/lh-office         office read / edit / preview
+crates/lh-skills         SKILL.md registry
+crates/lh-proto          HTTP API types
+crates/lh-client         API client
+crates/lhd               daemon (lib + bin)
+crates/lh-cli            `lh` CLI
+apps/desktop             Tauri app (src-tauri) + React UI (ui)
+openspec/                specs and changes
+docs/                    concept, ADRs (docs/adr/README.md), plans, acceptance, design
+spikes/                  Ф0 experiments
+scripts/                 dev-cert.sh, dev-sign.sh, build-dev.sh, build-dmg.sh, clean-target.sh
 ```

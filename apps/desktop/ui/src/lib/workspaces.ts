@@ -175,7 +175,7 @@ export const pj = {
   openTerminal: 'Терминал',
   openVsCode: 'VS Code',
   opening: 'Открываю…',
-  overview: 'Обзор',
+  overview: 'О проекте',
   facts: 'Память проекта',
   noFacts: 'Фактов проекта пока нет. Помощник запоминает их в разговорах этого проекта.',
   privateFact: 'приватный',

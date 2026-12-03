@@ -58,6 +58,8 @@ pub mod temporal;
 pub mod testing;
 pub mod threads;
 pub mod tools;
+pub mod undo;
+pub mod undo_api;
 pub mod workspaces;
 pub mod workspaces_api;
 
@@ -96,6 +98,8 @@ pub struct Options {
     pub fs_env: Option<Arc<tools::ToolEnv>>,
     /// ChatGPT tokens for Codex code tasks (`lhd` passes its sign-in; tests a fake).
     pub codex_auth: Option<Arc<dyn codex::CodexAuth>>,
+    /// Codex's own folder with its login (`auth.json`); default `~/.codex` (tests: a temp dir).
+    pub codex_user_dir: Option<PathBuf>,
     /// ChatGPT sign-in for `/v1/auth/chatgpt` and how the daemon opens its URL (`lhd`: the
     /// system browser; tests: a recorder).
     pub chatgpt: Option<Arc<lh_models::auth::chatgpt::ChatgptAuth>>,
@@ -121,6 +125,7 @@ impl Options {
             brief_telegram: None,
             fs_env: None,
             codex_auth: None,
+            codex_user_dir: None,
             chatgpt: None,
             open_url: None,
             run_scheduler: false,
@@ -167,6 +172,12 @@ impl Options {
     /// Use these ChatGPT tokens for Codex code tasks.
     pub fn with_codex_auth(mut self, auth: Arc<dyn codex::CodexAuth>) -> Options {
         self.codex_auth = Some(auth);
+        self
+    }
+
+    /// Look for Codex's own login in this folder instead of `~/.codex`.
+    pub fn with_codex_user_dir(mut self, dir: PathBuf) -> Options {
+        self.codex_user_dir = Some(dir);
         self
     }
 
@@ -506,6 +517,15 @@ impl Daemon {
         };
         tools.set_source(mcp.clone());
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
+        threads.set_reverter(undo::Reverter {
+            inbox: Some(inbox.clone()),
+            tasks: Some(tasks.clone()),
+            reminders: Some(reminders.clone()),
+            goals: Some(goals.clone()),
+            people: Some(people.clone()),
+            memory: Some(threads.memory().clone()),
+            office_versions: Some(lh_office::edit::versions_dir(&o.data_dir)),
+        });
         people.set_threads(&threads);
         briefs.set_people(&people);
         reviews.set_people(&people);
@@ -537,6 +557,7 @@ impl Daemon {
         }
         if tokio::runtime::Handle::try_current().is_ok() {
             calendar_live::spawn(&calendar);
+            threads::spawn_purge(&threads);
         }
         if o.run_scheduler {
             if tokio::runtime::Handle::try_current().is_ok() {
@@ -556,6 +577,9 @@ impl Daemon {
             o.config_dir.clone(),
             o.data_dir.clone(),
             lh_platform::paths::home(),
+            o.codex_user_dir
+                .clone()
+                .unwrap_or_else(|| lh_platform::paths::codex_user_dir(&lh_platform::paths::home())),
             workspaces.clone(),
             router.clone(),
             o.codex_auth.clone(),
@@ -759,6 +783,14 @@ impl Daemon {
             .add(
                 &[f::CHATGPT_LOGIN],
                 auth_api::routes().with_state(self.auth.clone()),
+            )
+            .add(
+                &[f::THREAD_ORGANIZATION],
+                api::organization_routes().with_state(self.threads.clone()),
+            )
+            .add(
+                &[f::UNDO],
+                undo_api::routes().with_state(self.threads.clone()),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

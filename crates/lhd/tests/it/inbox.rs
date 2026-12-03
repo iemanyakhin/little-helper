@@ -471,33 +471,22 @@ async fn tool_adds_an_approved_item() {
         "inbox_add",
         json!({"text": "позвонить Олегу насчёт договора завтра"}),
     )]);
-    let evs = h
-        .wait_event(
-            &t.id,
-            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "i1"),
-        )
-        .await;
-    let details = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert!(
-        details.contains("Добавить во «Входящие»: позвонить Олегу насчёт договора завтра"),
-        "{details}"
-    );
-    assert!(details.contains("предполагаемый срок"), "{details}");
-    // nothing stored before the answer
-    assert!(list(&h, "").await.is_empty());
-    assert_eq!(h.approve(&t.id, "i1", "allow").await, 200);
     let c = h.calls.next().await;
     let (text, is_error) = c.result("i1");
     assert!(!is_error, "{text}");
     assert!(text.contains("2026-12-02"), "{text}");
     c.answer(&["Добавил"]);
-    h.wait_until(&t.id, is_end).await;
+    let evs = h.wait_until(&t.id, is_end).await;
+    // no card: the line «Сделано · Отменить» instead (change undoable-actions)
+    assert!(
+        !evs.iter()
+            .any(|e| matches!(e.kind, EventKind::ApprovalRequested { .. }))
+    );
+    assert!(evs.iter().any(|e| matches!(
+        &e.kind,
+        EventKind::ActionDone { summary, undo_id: Some(_), .. }
+            if summary == "Записал во «Входящие»: позвонить Олегу насчёт договора завтра"
+    )));
     let l = list(&h, "").await;
     assert_eq!(l.len(), 1);
     assert_eq!(l[0].text, "позвонить Олегу насчёт договора завтра");

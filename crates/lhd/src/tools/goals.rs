@@ -126,7 +126,7 @@ impl Tool for GoalCheckin {
     }
 
     fn description(&self) -> &str {
-        "Record progress on a goal (the user approves it first): the new current value of a metric key result (e.g. the longest run is now 12 km) or a milestone done. key_result: its title or id (may be omitted when the goal has one). date: when it happened, an ISO date or the user's phrase («вчера»); default today. Progress percent is computed by code."
+        "Record progress on a goal (it is recorded at once; the user can undo it): the new current value of a metric key result (e.g. the longest run is now 12 km) or a milestone done. key_result: its title or id (may be omitted when the goal has one). date: when it happened, an ISO date or the user's phrase («вчера»); default today. Progress percent is computed by code."
     }
 
     fn parameters(&self) -> Value {
@@ -149,6 +149,10 @@ impl Tool for GoalCheckin {
         Risk::Write
     }
 
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        true
+    }
+
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
         self.prepare_in(args, &ToolCtx::default())
     }
@@ -161,17 +165,30 @@ impl Tool for GoalCheckin {
             .map_err(|e| e.to_string())
     }
 
-    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let g = self
                 .0
                 .resolve_sync(&goal_arg(&args)?)
                 .map_err(|e| e.to_string())?;
+            let before = self.0.detail(&g.id).await.map_err(|e| e.to_string())?;
             let o = self
                 .0
                 .checkin(&g.id, checkin_req(&args))
                 .await
                 .map_err(|e| e.to_string())?;
+            let kr = before
+                .key_results
+                .iter()
+                .find(|k| Some(&k.kr.id) == o.checkin.kr_id.as_ref())
+                .map(|k| Box::new(k.kr.clone()));
+            ctx.done.push(
+                lh_core::tr!(ctx.lang, "done.goal_checkin", goal = g.title),
+                kr.map(|before| crate::undo::UndoOp::CheckinRevert {
+                    checkin_id: o.checkin.id.clone(),
+                    before,
+                }),
+            );
             Ok(detail_json(&o.detail).to_string())
         })
     }

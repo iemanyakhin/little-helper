@@ -64,9 +64,7 @@ test('chat: stream, approval, used facts, stop', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Собаку зовут Шарик' })).toBeVisible()
   // the new thread is in the sidebar list
   await expect(page.getByRole('heading', { level: 1, name: /Что любит Шарик\?/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Разговоры' }).click()
-  await expect(page.getByRole('list', { name: 'Разговоры' }).getByRole('link').first()).toContainText('Что любит Шарик?')
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('complementary', { name: 'Разговоры' }).getByRole('link').first()).toContainText('Что любит Шарик?')
 
   // Stop during a slow answer
   await input.fill('Ответь медленно')
@@ -85,9 +83,9 @@ test('memory: accept a proposal, history, source link', async ({ page }) => {
   await page.goto('/#/memory')
   await expect(page.getByRole('heading', { level: 1, name: 'Память' })).toBeVisible()
   await page.screenshot({ path: 'test-results/memory.png' })
-  await page.getByRole('tab', { name: 'Предложено (1)' }).click()
+  await page.getByRole('tab', { name: 'Предложено запомнить (1)' }).click()
   await page.getByRole('button', { name: 'Запомнить' }).click()
-  await expect(page.getByRole('tab', { name: 'Предложено (0)' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Предложено запомнить (0)' })).toBeVisible()
   await page.getByRole('tab', { name: 'Факты' }).click()
   await expect(page.getByText('Любит чай', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'из разговора' }).click()

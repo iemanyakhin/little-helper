@@ -5,7 +5,6 @@ import {
   Sidebar,
   SidebarItem,
   SidebarLayout,
-  SidebarSection,
   SidebarSeparator,
   SidebarSpacer,
   StatusBar,
@@ -28,7 +27,7 @@ import { SearchPage } from '@/pages/search-page'
 import { pj } from '@/lib/workspaces'
 import { useDaemonEvents } from '@/pages/reminders'
 import { ReviewPage } from '@/pages/review-page'
-import { reviewOn, rv } from '@/lib/review'
+import { rv } from '@/lib/review'
 import { ActivityPage } from '@/pages/activity-page'
 import { ChatPage } from '@/pages/chat-page'
 import { InboxPage } from '@/pages/inbox-page'
@@ -39,8 +38,6 @@ import { PermissionsPage } from '@/pages/permissions-page'
 import { ExtensionsPage } from '@/pages/extensions-page'
 import { PeoplePage } from '@/pages/people-page'
 import { PersonPage } from '@/pages/person-page'
-import { pe } from '@/lib/people'
-import { ex } from '@/lib/extensions'
 import { TodayPage } from '@/pages/today-page'
 import { MemoryPage } from '@/pages/memory-page'
 import { ModelChoiceDialog } from '@/pages/model-choice'
@@ -49,6 +46,7 @@ import { OutdatedBanner, OutdatedNotice } from '@/components/lh/outdated'
 import { isOutdated, missingFor } from '@/lib/compat'
 import type { DaemonStatus } from '@/lib/api'
 import { SettingsPage } from '@/pages/settings-page'
+import { SystemTabs } from '@/pages/system-page'
 import { Wizard } from '@/pages/wizard'
 import { needsOnboarding } from '@/lib/onboarding'
 import { ob } from '@/strings-onboarding'
@@ -56,8 +54,8 @@ import { t } from '@/strings'
 import { DataContext, isNotRunning, type AppData, type Banner } from './data'
 import { ModeProvider, useMode, useModeSync, type Mode } from './mode'
 import { CommandPalette } from './palette'
-import { sr } from '@/lib/search'
-import { navigate, useRoute, type Page, type Route } from './route'
+import { THREADS_CHANGED_EVENT } from '@/lib/chat/threads'
+import { EXTENDED_PAGES, navigate, useRoute, type ExtendedPage, type Page, type Route } from './route'
 import { ThemeProvider, useTheme, type Theme } from './theme'
 
 // The gallery is a dev page: loaded only when opened.
@@ -252,7 +250,6 @@ function Shell({
   const chatRoute = route.page === 'chat' ? route : lastChat
   const productivity = productivityOn(settings)
   const goals = goalsOn(settings)
-  const review = reviewOn(settings)
   // delivered reminders and a ready weekly review: toasts (the system notification is Rust's)
   useDaemonEvents()
 
@@ -348,9 +345,18 @@ function Shell({
   }, [mode])
 
   const chatRouteRef = useRef(chatRoute)
+  const routeRef = useRef(route)
+  const threadsRef = useRef(threads)
+  const modeRef = useRef(mode)
   useEffect(() => {
     chatRouteRef.current = chatRoute
+    routeRef.current = route
+    threadsRef.current = threads
+    modeRef.current = mode
   })
+
+  // the daemon announced a change of the thread list (add-chat-organization)
+  useEffect(() => listen(THREADS_CHANGED_EVENT, () => void refreshThreads()), [refreshThreads])
 
   // ⌘K palette, ⌘\ sidebar, ⌘N new chat, ⌘, settings, ⌘1…⌘6 screens (prototype app.js).
   useEffect(() => {
@@ -366,13 +372,13 @@ function Shell({
         setSidebarHidden((h) => !h)
       } else if (k === 'n' || k === 'т') {
         e.preventDefault()
-        navigate({ page: 'chat' })
+        navigate(newChatFrom(routeRef.current, threadsRef.current))
       } else if (e.key === ',') {
         e.preventDefault()
         navigate({ page: 'settings' })
-      } else if (/^[1-6]$/.test(e.key)) {
+      } else if (/^[1-7]$/.test(e.key)) {
         const page = SCREEN_KEYS[e.key]
-        if (page) {
+        if (page && (page !== 'system' || modeRef.current === 'extended')) {
           e.preventDefault()
           navigate(page === 'chat' ? chatRouteRef.current : { page })
         }
@@ -420,7 +426,11 @@ function Shell({
       case 'go.chat':
         return navigate(chatRoute)
       case 'new.chat':
-        return navigate({ page: 'chat' })
+        return navigate(newChatFrom(route, threads))
+      case 'go.system':
+        return navigate({ page: 'activity' })
+      case 'chats.archive':
+        return navigate({ page: 'chat', archive: true })
       case 'go.projects':
         return navigate({ page: 'projects' })
       case 'go.search':
@@ -528,7 +538,7 @@ function Shell({
     <SidebarItem
       key={page}
       href={`#/${page}`}
-      current={route.page === page || (page === 'goals' && route.page === 'goal') || (page === 'projects' && route.page === 'project') || (page === 'people' && route.page === 'person')}
+      current={isCurrent(page, route.page)}
       icon={<Icon name={icon} />}
       count={
         count ??
@@ -547,27 +557,22 @@ function Shell({
     </SidebarItem>
   )
 
+  // Navigation v2 (change nav-v2): six items in Simple mode, one «Система» item in Extended;
+  // Actions, the weekly review, people and search are reached from their screens and ⌘K.
   const sidebar = (
     <Sidebar label={t.appTitle}>
-      {productivity && (
-        <>
-          {item('today', t.navToday, 'today')}
-          {item(
-            'inbox',
-            t.navInbox,
-            'inbox',
-            inbox && productivity ? (
-              <span className="count" aria-label={`${t.navInbox}: ${inbox}`}>
-                {inbox}
-              </span>
-            ) : undefined,
-          )}
-          {item('actions', t.navActions, 'next')}
-          {goals && item('goals', g.title, 'goals')}
-          {review && item('review', rv.nav, 'review')}
-          <SidebarSeparator />
-        </>
-      )}
+      {productivity && item('today', t.navToday, 'today')}
+      {productivity &&
+        item(
+          'inbox',
+          t.navInbox,
+          'inbox',
+          inbox ? (
+            <span className="count" aria-label={`${t.navInbox}: ${inbox}`}>
+              {inbox}
+            </span>
+          ) : undefined,
+        )}
       {item(
         'chat',
         t.navChat,
@@ -579,6 +584,7 @@ function Shell({
         ) : undefined,
       )}
       {item('projects', pj.nav, 'folder')}
+      {goals && item('goals', g.title, 'goals')}
       {item(
         'memory',
         t.navMemory,
@@ -589,12 +595,11 @@ function Shell({
           </span>
         ) : undefined,
       )}
-      {item('people', pe.nav, 'people')}
-      {item('search', sr.nav, 'search')}
       {mode === 'extended' && (
-        <SidebarSection title={t.navExtended}>
-          {EXTENDED_NAV.map(([page, label, icon]) => item(page, label, icon))}
-        </SidebarSection>
+        <>
+          <SidebarSeparator />
+          {item('system', t.navSystem, 'activity')}
+        </>
       )}
       <SidebarSpacer />
       {item('settings', t.navSettings, 'settings')}
@@ -626,8 +631,20 @@ function Shell({
           </StatusBar>
         }
       >
-        <ChatPage active={route.page === 'chat'} threadId={chatRoute.threadId} focusSeq={chatRoute.seq} />
-        {route.page === 'memory' && <MemoryPage highlight={route.factId ?? null} />}
+        <ChatPage
+          active={route.page === 'chat'}
+          threadId={chatRoute.threadId}
+          focusSeq={chatRoute.seq}
+          newIn={chatRoute.newIn}
+          archive={chatRoute.archive}
+        />
+        {(route.page === 'memory' || route.page === 'people') && (
+          <MemoryPage
+            highlight={route.factId ?? null}
+            tab={route.page === 'people' ? 'people' : route.proposed ? 'proposed' : 'facts'}
+            people={gate(t.memoryTabPeople, <PeoplePage embedded />)}
+          />
+        )}
         {route.page === 'settings' && <SettingsPage section={route.section} onUpdated={onUpdated} />}
         {route.page === 'today' && gate(t.navToday, <TodayPage />)}
         {route.page === 'inbox' && gate(t.navInbox, <InboxPage />)}
@@ -636,16 +653,19 @@ function Shell({
         {route.page === 'goal' && route.goalId && gate(g.title, <GoalPage id={route.goalId} />)}
         {route.page === 'projects' && gate(pj.nav, <ProjectsPage />)}
         {route.page === 'project' && route.workspaceId && gate(pj.nav, <ProjectPage id={route.workspaceId} />)}
-        {route.page === 'people' && gate(pe.nav, <PeoplePage />)}
-        {route.page === 'person' && route.personId && gate(pe.nav, <PersonPage id={route.personId} />)}
+        {route.page === 'person' && route.personId && gate(t.memoryTabPeople, <PersonPage id={route.personId} />)}
         {route.page === 'search' && <SearchPage query={route.query ?? ''} />}
         {route.page === 'review' && gate(rv.nav, <ReviewPage />)}
-        {route.page === 'activity' && <ActivityPage />}
-        {route.page === 'models' && <ModelsPage />}
-        {route.page === 'permissions' && <PermissionsPage />}
-        {route.page === 'mcp' && <McpLogPage />}
-        {route.page === 'extensions' && <ExtensionsPage />}
-        {route.page === 'memdebug' && <MemoryDebugPage />}
+        {(route.page === 'system' || isExtended(route.page)) && (
+          <SystemTabs tab={route.page === 'system' ? 'activity' : (route.page as ExtendedPage)}>
+            {(route.page === 'activity' || route.page === 'system') && <ActivityPage />}
+            {route.page === 'models' && <ModelsPage />}
+            {route.page === 'permissions' && <PermissionsPage />}
+            {route.page === 'mcp' && <McpLogPage />}
+            {route.page === 'extensions' && <ExtensionsPage />}
+            {route.page === 'memdebug' && <MemoryDebugPage />}
+          </SystemTabs>
+        )}
         {route.page === 'components' && (
           <Suspense fallback={null}>
             <ComponentsPage />
@@ -658,15 +678,39 @@ function Shell({
   )
 }
 
-/** ⌘1…⌘6 as in the prototype: Today, Inbox, Actions, (Goals), Chat, Memory. */
-const SCREEN_KEYS: Record<string, Page> = { '1': 'today', '2': 'inbox', '3': 'actions', '4': 'goals', '5': 'chat', '6': 'memory' }
+/**
+ * A new chat: on a project page, or from a chat of a project, it starts in that project
+ * (add-chat-organization; nav-v2 «⌘N inherits the project»).
+ */
+export function newChatFrom(r: Route, threads: Thread[] | null): Route {
+  if (r.page === 'project' && r.workspaceId) return { page: 'chat', newIn: r.workspaceId }
+  if (r.page === 'chat') {
+    const ws = r.threadId ? threads?.find((th) => th.id === r.threadId)?.workspace_id : r.newIn
+    if (ws) return { page: 'chat', newIn: ws }
+  }
+  return { page: 'chat' }
+}
 
-/** Extended-only screens (ui-research §5); ⌘K opens them in both modes. */
-const EXTENDED_NAV: [Page, string, IconName][] = [
-  ['activity', t.navActivity, 'activity'],
-  ['models', t.navModels, 'models'],
-  ['permissions', t.navPermissions, 'permissions'],
-  ['mcp', t.navMcp, 'mcplog'],
-  ['extensions', ex.nav, 'extensions'],
-  ['memdebug', t.navMemDebug, 'search'],
-]
+/** ⌘1…⌘7 as in prototype v2: Today, Inbox, Chat, Projects, Goals, Memory, (Система). */
+const SCREEN_KEYS: Record<string, Page> = { '1': 'today', '2': 'inbox', '3': 'chat', '4': 'projects', '5': 'goals', '6': 'memory', '7': 'system' }
+
+const isExtended = (p: Page): p is ExtendedPage => (EXTENDED_PAGES as readonly string[]).includes(p)
+
+/** The sidebar item that stands for a page (nav-v2: people live in Memory, Extended screens in «Система»). */
+function isCurrent(item: Page, page: Page): boolean {
+  if (item === page) return true
+  switch (item) {
+    case 'goals':
+      return page === 'goal'
+    case 'projects':
+      return page === 'project'
+    case 'memory':
+      return page === 'people' || page === 'person'
+    case 'system':
+      return isExtended(page)
+    case 'today':
+      return page === 'actions' || page === 'review'
+    default:
+      return false
+  }
+}

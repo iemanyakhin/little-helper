@@ -107,7 +107,8 @@ async fn facts(h: &Harness, query: &str) -> Vec<MemoryFact> {
         .facts
 }
 
-/// One approved `memory_remember` call in a new thread: the approval card and the result.
+/// One `memory_remember` call after «запомни» in a new thread: the «Сделано» line and the
+/// result (no card: change undoable-actions).
 async fn remember(h: &Harness, args: Value) -> (String, Value) {
     let t = h.create().await;
     h.say(&t.id, "запомни", Some(M)).await;
@@ -115,23 +116,24 @@ async fn remember(h: &Harness, args: Value) -> (String, Value) {
         .next()
         .await
         .call_tools(&[("r1", "memory_remember", args)]);
-    let evs = h
-        .wait_event(&t.id, |k| k.type_name() == "approval_requested")
-        .await;
-    let card = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert_eq!(h.approve(&t.id, "r1", "allow").await, 200);
     let c = h.calls.next().await;
     let (content, is_error) = c.result("r1");
     assert!(!is_error, "{content}");
     c.answer(&["ок"]);
-    h.wait_until(&t.id, is_end).await;
-    (card, serde_json::from_str(&content).unwrap())
+    let evs = h.wait_until(&t.id, is_end).await;
+    assert!(
+        !evs.iter()
+            .any(|e| e.kind.type_name() == "approval_requested"),
+        "no card"
+    );
+    let line = evs
+        .iter()
+        .find_map(|e| match &e.kind {
+            EventKind::ActionDone { summary, .. } => Some(summary.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    (line, serde_json::from_str(&content).unwrap())
 }
 
 /// memory-facts "Remembering the same fact twice stores it once".
@@ -140,8 +142,9 @@ async fn remembering_the_same_fact_twice_stores_it_once() {
     let h = start(false, None).await;
     let (_, first) = remember(&h, json!({"text": "Пишу отчёты по ГОСТ"})).await;
     assert!(first["already_remembered"].is_null(), "{first}");
-    let (_, again) = remember(&h, json!({"text": "Пишет отчёты по ГОСТ"})).await;
+    let (line, again) = remember(&h, json!({"text": "Пишет отчёты по ГОСТ"})).await;
     assert_eq!(again["already_remembered"], json!(true), "{again}");
+    assert!(line.starts_with("Уже помню: "), "{line}");
     assert_eq!(again["fact_id"], first["fact_id"]);
     assert!(
         again["message"].as_str().unwrap().contains("уже помню"),
@@ -165,7 +168,7 @@ async fn remembered_fact_about_a_person_goes_to_the_person() {
         json!({"text": "Иван Петров ищет дизайнера", "kind": "fact"}),
     )
     .await;
-    assert!(card.contains("о человеке «Иван Петров»"), "{card}");
+    assert_eq!(card, "Запомнил: Иван Петров ищет дизайнера");
     assert_eq!(r["person"]["id"], json!(ivan.person.id));
     let f: MemoryFact = get(
         &h,

@@ -12,7 +12,7 @@ describe('Goals screen', () => {
   it('sidebar follows the module part', async () => {
     renderApp({ productivity: true, goalsPart: false })
     await ready()
-    expect(await within(nav()).findByRole('link', { name: 'Действия' })).toBeInTheDocument()
+    expect(await within(nav()).findByRole('link', { name: 'Входящие' })).toBeInTheDocument()
     expect(within(nav()).queryByRole('link', { name: 'Цели' })).toBeNull()
   })
 

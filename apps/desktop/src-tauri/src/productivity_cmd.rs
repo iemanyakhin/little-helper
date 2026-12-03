@@ -20,6 +20,9 @@ pub const REVIEW_READY: &str = "review-ready";
 pub const CALENDAR_CHANGED: &str = "calendar-changed";
 /// Event to the main window: people changed (payload: the version; add-people-v0).
 pub const PEOPLE_CHANGED: &str = "people-changed";
+/// Event to the main window: the thread list changed (payload: the version;
+/// add-chat-organization).
+pub const THREADS_CHANGED: &str = "threads-changed";
 
 #[tauri::command]
 pub async fn review_current(core: State<'_, Core>) -> Result<Option<Review>> {
@@ -143,6 +146,7 @@ pub fn spawn_watchers(app: &AppHandle) {
         "/v1/reviews/events",
         "/v1/calendar/changes",
         "/v1/people/changes",
+        "/v1/threads/changes",
     ] {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -163,5 +167,6 @@ fn deliver(app: &AppHandle, ev: &DaemonEvent) {
         DaemonEvent::ReviewReady { id } => app.emit_to(MAIN, REVIEW_READY, id),
         DaemonEvent::CalendarChanged { days } => app.emit_to(MAIN, CALENDAR_CHANGED, days),
         DaemonEvent::PeopleChanged { version } => app.emit_to(MAIN, PEOPLE_CHANGED, version),
+        DaemonEvent::ThreadsChanged { version } => app.emit_to(MAIN, THREADS_CHANGED, version),
     };
 }

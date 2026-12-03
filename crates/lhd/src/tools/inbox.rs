@@ -35,7 +35,7 @@ impl Tool for InboxAdd {
     }
 
     fn description(&self) -> &str {
-        "Put one item into the user's Inbox (the user approves it first). Use it when the user asks to add something to their tasks, to-dos or Inbox, or to capture a thought for later. Write the item as the user said it, in the user's language, keeping any time phrase (\"купить подарок маме до пятницы\"); do not compute dates yourself: the Inbox suggests a date from the text by code. One call per item. Returns {id, text, suggested_due}."
+        "Put one item into the user's Inbox (it runs at once; the user can undo it). Use it when the user asks to add something to their tasks, to-dos or Inbox, or to capture a thought for later. Write the item as the user said it, in the user's language, keeping any time phrase (\"купить подарок маме до пятницы\"); do not compute dates yourself: the Inbox suggests a date from the text by code. One call per item. Returns {id, text, suggested_due}."
     }
 
     fn parameters(&self) -> Value {
@@ -51,6 +51,10 @@ impl Tool for InboxAdd {
 
     fn risk(&self) -> Risk {
         Risk::Write
+    }
+
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        true
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
@@ -90,6 +94,12 @@ impl Tool for InboxAdd {
                 })
                 .await
                 .map_err(|e| e.to_string())?;
+            ctx.done.push(
+                tr!(ctx.lang, "done.inbox_add", text = item.text),
+                Some(crate::undo::UndoOp::InboxDelete {
+                    id: item.id.clone(),
+                }),
+            );
             Ok(json!({
                 "id": item.id,
                 "text": item.text,

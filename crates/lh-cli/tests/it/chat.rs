@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use assert_cmd::Command;
 use lh_models::mock::{MockServer, Reply};
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 fn fixture(case: &str) -> PathBuf {
@@ -334,7 +335,10 @@ fn approve_from_another_terminal() {
         }
     };
     let parts: Vec<&str> = approve.split_whitespace().collect();
-    assert_eq!(parts[2], "allow|deny|allow-thread", "{approve}");
+    assert_eq!(
+        parts[2], "allow|deny|allow-thread|allow-project",
+        "{approve}"
+    );
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0, "waits");
     env.lh()
         .args(["approve", parts[0], parts[1], "allow"])
@@ -457,4 +461,75 @@ fn cli_slash_capture() {
         .assert()
         .failure();
     assert!(env.mock.requests().is_empty(), "no model call");
+}
+
+/// cli-chat "Organizing threads": rename, pin, archive, search, move, delete and restore.
+#[test]
+fn organizing_threads() {
+    let env = Env::start(vec![Reply::sse_file(&fixture("text.sse"))]);
+    let out = env
+        .lh()
+        .args(["chat", "-m", "mock/gpt-test", "Смета кухни от Олега"])
+        .assert()
+        .success();
+    let id = thread_id(&out.get_output().stderr);
+    env.lh()
+        .args(["thread", "rename", &id, "Кухня:", "смета"])
+        .assert()
+        .success()
+        .stdout(contains("Переименован: «Кухня: смета»"));
+    env.lh()
+        .args(["thread", "pin", &id])
+        .assert()
+        .success()
+        .stdout(contains("Закреплён"));
+    env.lh()
+        .args(["threads", "--search", "ОЛЕГА"])
+        .assert()
+        .success()
+        .stdout(contains(&id))
+        .stdout(contains("📌 Кухня: смета"))
+        .stdout(contains("Смета кухни от Олега"));
+    env.lh()
+        .args(["threads", "--project", "none", "--json"])
+        .assert()
+        .success()
+        .stdout(contains(&id));
+    env.lh()
+        .args(["thread", "move", &id, "none"])
+        .assert()
+        .success()
+        .stdout(contains("Теперь без проекта"));
+    env.lh()
+        .args(["thread", "archive", &id])
+        .assert()
+        .success()
+        .stdout(contains("В архиве"));
+    env.lh()
+        .arg("threads")
+        .assert()
+        .success()
+        .stdout(contains(&id).not());
+    env.lh()
+        .args(["threads", "--archived"])
+        .assert()
+        .success()
+        .stdout(contains(&id));
+    env.lh()
+        .args(["thread", "delete", &id])
+        .assert()
+        .success()
+        .stdout(contains("Удалён. Вернуть до"))
+        .stdout(contains(format!("lh thread restore {id}")));
+    env.lh().args(["thread", "show", &id]).assert().code(1);
+    env.lh()
+        .args(["threads", "--deleted"])
+        .assert()
+        .success()
+        .stdout(contains(&id));
+    env.lh()
+        .args(["thread", "restore", &id])
+        .assert()
+        .success()
+        .stdout(contains("Восстановлен: «Кухня: смета»"));
 }

@@ -134,10 +134,17 @@ pub const DENIED: &str = "denied by the user";
 
 /// Live item for stream subscribers: committed events and ephemeral text deltas.
 #[derive(Debug, Clone, PartialEq)]
+// Committed events dominate; boxing them would only add an allocation per item.
+#[allow(clippy::large_enum_variant)]
 pub enum Live {
     Committed(ThreadEvent),
     Delta { turn_id: String, text: String },
 }
+
+const DAY_US: i64 = 86_400 * 1_000_000;
+
+/// Longest title a rename keeps, in characters.
+pub const TITLE_MAX_CHARS: usize = 200;
 
 /// Capacity of each thread's broadcast channel; slower subscribers recover from the journal.
 const LIVE_CAPACITY: usize = 256;
@@ -152,6 +159,9 @@ pub enum ThreadsError {
     InvalidRequest(String),
     /// Refused by a privacy rule (a private fact for a cloud model).
     Forbidden(String),
+    /// 409 with its own code (an undo that cannot run: `already_undone`, `undo_expired`,
+    /// `undo_conflict`).
+    Conflict(&'static str, String),
     Internal(String),
 }
 
@@ -179,6 +189,7 @@ impl std::fmt::Display for ThreadsError {
             }
             ThreadsError::InvalidRequest(m)
             | ThreadsError::Forbidden(m)
+            | ThreadsError::Conflict(_, m)
             | ThreadsError::Internal(m) => f.write_str(m),
         }
     }
@@ -232,6 +243,11 @@ pub struct Threads {
     skills: OnceLock<Arc<crate::skills::Skills>>,
     /// Model routing (change add-model-routing).
     router: OnceLock<Arc<crate::routing::Router>>,
+    /// `threads_changed` for list clients (change add-chat-organization).
+    changes: broadcast::Sender<lh_proto::ThreadsChanged>,
+    version: std::sync::atomic::AtomicU64,
+    /// Runs inverse operations of undoable actions (change undoable-actions).
+    reverter: OnceLock<crate::undo::Reverter>,
 }
 
 impl Threads {
@@ -256,7 +272,112 @@ impl Threads {
             sources: OnceLock::new(),
             skills: OnceLock::new(),
             router: OnceLock::new(),
+            changes: broadcast::channel(LIVE_CAPACITY).0,
+            version: std::sync::atomic::AtomicU64::new(0),
+            reverter: OnceLock::new(),
         })
+    }
+
+    /// Set once by the daemon: the services inverse operations need.
+    pub fn set_reverter(&self, r: crate::undo::Reverter) {
+        let _ = self.reverter.set(r);
+    }
+
+    /// Undoable actions of a thread (all threads when `None`), newest first.
+    pub async fn undo_list(&self, thread_id: Option<String>) -> Result<Vec<lh_proto::UndoEntry>> {
+        Ok(self
+            .store
+            .call(move |db| db.list_undo(thread_id.as_deref(), 200))
+            .await?)
+    }
+
+    /// Undo one action (`POST /v1/undo/{id}`): run its inverse operation while the entry has
+    /// not expired, mark it undone and journal `action_undone` in its thread.
+    pub async fn undo(self: &Arc<Self>, id: &str) -> Result<lh_proto::UndoEntry> {
+        let key = id.to_string();
+        let (mut entry, op, expires_us) = self
+            .store
+            .call(move |db| db.get_undo(&key))
+            .await?
+            .ok_or_else(|| ThreadsError::NotFound(format!("undo entry {id}")))?;
+        if entry.undone_at.is_some() {
+            return Err(ThreadsError::Conflict(
+                "already_undone",
+                format!("{} is already undone", entry.summary),
+            ));
+        }
+        if self.store.db().clock_us() > expires_us {
+            return Err(ThreadsError::Conflict(
+                "undo_expired",
+                format!("the undo window of «{}» has passed", entry.summary),
+            ));
+        }
+        let op: crate::undo::UndoOp = serde_json::from_str(&op)
+            .map_err(|e| ThreadsError::Internal(format!("undo entry {id}: {e}")))?;
+        let r = self.reverter.get().cloned().unwrap_or_default();
+        r.revert(&op).await.map_err(|e| match e {
+            crate::undo::RevertError::Conflict(m) => ThreadsError::Conflict("undo_conflict", m),
+            crate::undo::RevertError::Internal(m) => ThreadsError::Internal(m),
+        })?;
+        let key = id.to_string();
+        match self.store.call(move |db| db.mark_undone(&key)).await? {
+            Some(at) => entry.undone_at = Some(at),
+            None => {
+                return Err(ThreadsError::Conflict(
+                    "already_undone",
+                    format!("{} is already undone", entry.summary),
+                ));
+            }
+        }
+        let runner = self.runner(&entry.thread_id);
+        self.append(
+            &runner,
+            &entry.thread_id,
+            EventKind::ActionUndone {
+                undo_id: entry.id.clone(),
+                call_id: entry.call_id.clone(),
+                summary: entry.summary.clone(),
+            },
+        )
+        .await?;
+        Ok(entry)
+    }
+
+    /// Tools allowed in every conversation of a workspace project.
+    pub async fn project_grants(&self, workspace_id: &str) -> Result<Vec<lh_proto::ProjectGrant>> {
+        let id = workspace_id.to_string();
+        Ok(self.store.call(move |db| db.project_grants(&id)).await?)
+    }
+
+    /// Take back `allow_project` for a tool; `GrantNotFound` when it was not given.
+    pub async fn revoke_project_grant(&self, workspace_id: &str, tool: &str) -> Result<()> {
+        let (id, t) = (workspace_id.to_string(), tool.to_string());
+        if self
+            .store
+            .call(move |db| db.delete_project_grant(&id, &t))
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(ThreadsError::GrantNotFound(tool.to_string()))
+        }
+    }
+
+    /// `threads_changed` events from now on (spec: thread-organization, "List updates").
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<lh_proto::ThreadsChanged> {
+        self.changes.subscribe()
+    }
+
+    /// Announce that something in the thread list changed.
+    pub fn changed(&self, thread_id: Option<&str>) {
+        let version = self
+            .version
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let _ = self.changes.send(lh_proto::ThreadsChanged {
+            version,
+            thread_id: thread_id.map(String::from),
+        });
     }
 
     /// Set the composer context sources (once; later calls are ignored).
@@ -394,19 +515,84 @@ impl Threads {
     }
 
     pub async fn create(&self, title: Option<String>) -> Result<Thread> {
-        Ok(self
+        let t = self
             .store
             .call(move |db| db.create_thread(title.as_deref()))
-            .await?)
+            .await?;
+        self.changed(Some(&t.id));
+        Ok(t)
     }
 
+    /// A thread that is not deleted (a deleted one is 404 until restored).
     pub async fn get(&self, id: &str) -> Result<Thread> {
+        let t = self.get_any(id).await?;
+        if t.deleted_at.is_some() {
+            return Err(ThreadsError::NotFound(id.to_string()));
+        }
+        Ok(t)
+    }
+
+    /// A thread, deleted or not.
+    async fn get_any(&self, id: &str) -> Result<Thread> {
         let id = id.to_string();
         Ok(self.store.call(move |db| db.get_thread(&id)).await?)
     }
 
+    /// Threads that are neither archived nor deleted.
     pub async fn list(&self) -> Result<Vec<Thread>> {
         Ok(self.store.call(|db| db.list_threads()).await?)
+    }
+
+    /// `GET /v1/threads` with filters (spec: thread-organization, "Listing with filters").
+    pub async fn query(&self, q: lh_proto::ThreadQuery) -> Result<Vec<Thread>> {
+        Ok(self.store.call(move |db| db.query_threads(&q)).await?)
+    }
+
+    /// How long a deleted thread can be restored.
+    pub fn keep_deleted_days(&self) -> u32 {
+        self.settings.current().threads.keep_deleted_days
+    }
+
+    /// `DELETE /v1/threads/{id}`: soft delete; a running turn is stopped first.
+    pub async fn delete(self: &Arc<Self>, id: &str) -> Result<lh_proto::ThreadDeleted> {
+        self.get(id).await?;
+        self.stop(id).await?;
+        let key = id.to_string();
+        let deleted_at = self.store.call(move |db| db.delete_thread(&key)).await?;
+        self.changed(Some(id));
+        let days = i64::from(self.keep_deleted_days());
+        let purge_at = deleted_at
+            .parse::<jiff::Timestamp>()
+            .map(|t| crate::store::format_ts(t.as_microsecond() + days * DAY_US))
+            .unwrap_or_default();
+        Ok(lh_proto::ThreadDeleted {
+            id: id.to_string(),
+            deleted_at,
+            purge_at,
+        })
+    }
+
+    /// `POST /v1/threads/{id}/restore`: undo a delete (404 once purged).
+    pub async fn restore(&self, id: &str) -> Result<Thread> {
+        self.get_any(id).await?;
+        let key = id.to_string();
+        self.store.call(move |db| db.restore_thread(&key)).await?;
+        self.changed(Some(id));
+        self.get(id).await
+    }
+
+    /// Remove threads deleted more than `threads.keep_deleted_days` ago. Returns how many.
+    pub async fn purge_deleted(&self) -> Result<usize> {
+        let days = i64::from(self.keep_deleted_days());
+        let ids = self
+            .store
+            .call(move |db| db.purge_deleted(days * DAY_US))
+            .await?;
+        if !ids.is_empty() {
+            tracing::info!("purged {} deleted thread(s)", ids.len());
+            self.changed(None);
+        }
+        Ok(ids.len())
     }
 
     /// `PATCH /v1/threads/{id}`: link a task project, set the thread's model (spec:
@@ -452,6 +638,30 @@ impl Threads {
                 .call(move |db| db.set_thread_model(&key, model.as_deref()))
                 .await?;
         }
+        // spec: thread-organization, "Rename", "Pin", "Archive"
+        if let Some(title) = p.title {
+            let title = title.trim().to_string();
+            if title.is_empty() {
+                return Err(ThreadsError::InvalidRequest("empty title".into()));
+            }
+            let title: String = title.chars().take(TITLE_MAX_CHARS).collect();
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_title(&key, &title))
+                .await?;
+        }
+        if let Some(archived) = p.archived {
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_archived(&key, archived))
+                .await?;
+        }
+        if let Some(pinned) = p.pinned {
+            let key = id.to_string();
+            self.store
+                .call(move |db| db.set_thread_pinned(&key, pinned))
+                .await?;
+        }
         // spec: workspace-links, "Thread linked to a project"
         if let Some(ws) = p.workspace_id {
             let ws = ws.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -468,6 +678,7 @@ impl Threads {
                 )));
             }
         }
+        self.changed(Some(id));
         self.get(id).await
     }
 
@@ -490,6 +701,21 @@ impl Threads {
         let id = thread_id.to_string();
         let ev = self.store.call(move |db| db.append(&id, &kind)).await?;
         let _ = runner.live.send(Live::Committed(ev.clone()));
+        // the list shows titles, order and «Нужно решение»: tool steps do not change it
+        if matches!(
+            ev.kind,
+            EventKind::UserMessage { .. }
+                | EventKind::AssistantMessage { .. }
+                | EventKind::ApprovalRequested { .. }
+                | EventKind::ApprovalResolved { .. }
+                | EventKind::TurnFinished { .. }
+                | EventKind::TurnFailed { .. }
+                | EventKind::TurnStopped { .. }
+                | EventKind::ActionDone { .. }
+                | EventKind::ActionUndone { .. }
+        ) {
+            self.changed(Some(thread_id));
+        }
         Ok(ev)
     }
 
@@ -616,6 +842,29 @@ impl Threads {
     }
 }
 
+/// How often deleted threads past `threads.keep_deleted_days` are purged.
+pub const PURGE_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// Delay of the first purge after start (the daemon is busy starting; a short-lived daemon in
+/// tests never holds its stores for a purge while another opens them).
+pub const PURGE_FIRST_AFTER: Duration = Duration::from_secs(60);
+
+/// Purge [`PURGE_FIRST_AFTER`] after start and every [`PURGE_EVERY`] while the daemon runs.
+pub fn spawn_purge(threads: &Arc<Threads>) {
+    let weak = Arc::downgrade(threads);
+    tokio::spawn(async move {
+        tokio::time::sleep(PURGE_FIRST_AFTER).await;
+        loop {
+            let Some(t) = weak.upgrade() else { return };
+            if let Err(e) = t.purge_deleted().await {
+                tracing::warn!("purging deleted threads failed: {e}");
+            }
+            drop(t);
+            tokio::time::sleep(PURGE_EVERY).await;
+        }
+    });
+}
+
 async fn run_loop(
     threads: Arc<Threads>,
     thread_id: String,
@@ -645,6 +894,7 @@ async fn run_loop(
             memory_ids: None,
             project_id: None,
             workspace: None,
+            user_text: String::new(),
         };
         if let Err(e) = turn.run(&post, &mut rx).await {
             tracing::error!(thread = %thread_id, "turn failed internally: {e}");
@@ -755,6 +1005,9 @@ struct Turn<'a> {
     project_id: Option<String>,
     /// The thread's effective workspace project, read before every model call.
     workspace: Option<crate::store::workspaces::WorkspaceRow>,
+    /// The latest user message, read before every batch of tool calls (memory tools run
+    /// without a card only when it asks explicitly; change undoable-actions).
+    user_text: String,
 }
 
 impl Turn<'_> {
@@ -1160,6 +1413,8 @@ impl Turn<'_> {
             workspace_id: self.workspace.as_ref().map(|w| w.id.clone()),
             workspace_name: self.workspace.as_ref().map(|w| w.name.clone()),
             lang: self.threads.settings.lang(),
+            user_text: self.user_text.clone(),
+            done: crate::undo::DoneSink::default(),
         }
     }
 
@@ -1223,61 +1478,105 @@ impl Turn<'_> {
             }
             return Ok(());
         }
+        self.user_text = self.latest_user_text().await?;
+        let untrusted_before = self.untrusted_seen;
+        // 1. Check and describe every call; the ones that must ask are asked together, in
+        //    one card (change undoable-actions).
+        let mut plans: Vec<Plan> = Vec::with_capacity(calls.len());
         for (c, policy_reason) in calls.iter().zip(asks) {
             let risk = reg.risk(&c.name);
             let asks = policy_reason.is_some();
-            // Module state is read again for every call: an earlier call of this batch (or the
-            // user, while an approval waited) may have turned a module off.
             let active = self.threads.active_modules();
-            // Unknown tools and invalid arguments never reach the user: they fail at once.
+            // Unknown tools and invalid arguments never reach the user: they fail when run.
             let valid = reg.check_in(&c.name, &c.args, &active).is_ok();
+            if !valid || (risk == Risk::Read && !asks) {
+                plans.push(Plan::Run);
+                continue;
+            }
             // Risky calls are checked and described (diff, command) before anyone is asked;
             // a call that cannot run fails at once instead of asking the user (design §3).
-            let mut details = None;
-            if valid && (risk != Risk::Read || asks) {
-                match reg.prepare_in(&c.name, &c.args, &self.ctx(c)) {
-                    Ok(d) => details = d,
-                    Err(e) => {
-                        self.record(
-                            c,
-                            Outcome {
-                                content: e,
-                                is_error: true,
-                                original_bytes: None,
-                                untrusted: false,
-                                duration: Duration::ZERO,
-                            },
-                        )
-                        .await?;
-                        continue;
-                    }
+            let ctx = self.ctx(c);
+            let details = match reg.prepare_in(&c.name, &c.args, &ctx) {
+                Ok(d) => d,
+                Err(e) => {
+                    plans.push(Plan::Fail(e));
+                    continue;
                 }
+            };
+            let quiet = !asks
+                && !(risk == Risk::External && self.untrusted_seen)
+                && reg.without_asking(&c.name, &c.args, &ctx);
+            if quiet || !self.needs_approval(&c.name, risk).await? {
+                plans.push(Plan::Run);
+                continue;
             }
-            if valid && (risk != Risk::Read || asks) && self.needs_approval(&c.name, risk).await? {
-                let reason = match policy_reason {
-                    Some(r) => Some(r),
-                    None => self.untrusted_reason(c, risk).await?,
-                };
-                match self.wait_approval(c, risk, details, reason).await? {
-                    Some(Decision::Deny) => {
-                        self.record(
-                            c,
-                            Outcome {
-                                content: DENIED.into(),
-                                is_error: true,
-                                original_bytes: None,
-                                untrusted: false,
-                                duration: Duration::ZERO,
-                            },
-                        )
-                        .await?;
-                        continue;
-                    }
-                    Some(_) => {}
-                    None => return Err(Abort::End(End::Stopped)),
+            let reason = match policy_reason {
+                Some(r) => Some(r),
+                None => self.untrusted_reason(c, risk).await?,
+            };
+            plans.push(Plan::Ask(details, reason));
+        }
+        let ask: Vec<(&ToolCall, Risk, Option<String>, Option<String>)> = calls
+            .iter()
+            .zip(&plans)
+            .filter_map(|(c, p)| match p {
+                Plan::Ask(d, r) => Some((c, reg.risk(&c.name), d.clone(), r.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut decisions: HashMap<String, Decision> = HashMap::new();
+        if !ask.is_empty() {
+            match self.wait_approvals(&ask).await? {
+                Some(d) => decisions = d,
+                None => return Err(Abort::End(End::Stopped)),
+            }
+        }
+        // 2. Run in call order.
+        for (c, plan) in calls.iter().zip(plans) {
+            let risk = reg.risk(&c.name);
+            let fail = match plan {
+                Plan::Fail(e) => Some(e),
+                Plan::Ask(..) if decisions.get(&c.id) == Some(&Decision::Deny) => {
+                    Some(DENIED.into())
                 }
+                Plan::Ask(..) => None,
+                // An untrusted result earlier in this batch: an external call asks again.
+                Plan::Run if risk == Risk::External && self.untrusted_seen && !untrusted_before => {
+                    let reason = self.untrusted_reason(c, risk).await?.or_else(|| {
+                        Some(
+                            lh_core::i18n::t(self.ctx(c).lang, "approval.reason.untrusted")
+                                .to_string(),
+                        )
+                    });
+                    let details = reg
+                        .prepare_in(&c.name, &c.args, &self.ctx(c))
+                        .ok()
+                        .flatten();
+                    match self.wait_approvals(&[(c, risk, details, reason)]).await? {
+                        Some(d) if d.get(&c.id) == Some(&Decision::Deny) => Some(DENIED.into()),
+                        Some(_) => None,
+                        None => return Err(Abort::End(End::Stopped)),
+                    }
+                }
+                Plan::Run => None,
+            };
+            if let Some(content) = fail {
+                self.record(
+                    c,
+                    Outcome {
+                        content,
+                        is_error: true,
+                        original_bytes: None,
+                        untrusted: false,
+                        duration: Duration::ZERO,
+                    },
+                )
+                .await?;
+                continue;
             }
             let ctx = self.ctx(c);
+            // Module state is read again for every call: an earlier call of this batch (or the
+            // user, while an approval waited) may have turned a module off.
             let active = self.threads.active_modules();
             let o = tokio::select! {
                 biased;
@@ -1287,7 +1586,63 @@ impl Turn<'_> {
                 }
                 o = reg.execute_in(&c.name, c.args.clone(), &ctx, &active) => o,
             };
+            let ok = !o.is_error;
             self.record(c, o).await?;
+            let done = ctx.done.take();
+            if ok {
+                self.report_done(c, done).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The text of the latest user message in the thread.
+    async fn latest_user_text(&self) -> Result<String> {
+        let events = self.threads.events_after(self.thread_id, 0).await?;
+        Ok(events
+            .iter()
+            .rev()
+            .find_map(|e| match &e.kind {
+                EventKind::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default())
+    }
+
+    /// Journal `action_done` for what a call did, storing each inverse operation for
+    /// [`crate::undo::UNDO_WINDOW_MINUTES`] (change undoable-actions).
+    async fn report_done(&self, c: &ToolCall, done: Vec<crate::undo::Done>) -> Result<()> {
+        for d in done {
+            let (undo_id, expires_at) = match &d.op {
+                Some(op) => {
+                    let n = crate::store::undo::NewUndo {
+                        thread_id: self.thread_id.to_string(),
+                        turn_id: self.turn_id.clone(),
+                        call_id: c.id.clone(),
+                        tool: c.name.clone(),
+                        summary: d.summary.clone(),
+                        op: serde_json::to_string(op)
+                            .map_err(|e| ThreadsError::Internal(e.to_string()))?,
+                        window_us: crate::undo::UNDO_WINDOW_MINUTES * 60 * 1_000_000,
+                    };
+                    let e = self
+                        .threads
+                        .store
+                        .call(move |db| db.insert_undo(&n))
+                        .await?;
+                    (Some(e.id), Some(e.expires_at))
+                }
+                None => (None, None),
+            };
+            self.append(EventKind::ActionDone {
+                turn_id: self.turn_id.clone(),
+                call_id: c.id.clone(),
+                tool: c.name.clone(),
+                summary: d.summary,
+                undo_id,
+                expires_at,
+            })
+            .await?;
         }
         Ok(())
     }
@@ -1298,8 +1653,24 @@ impl Turn<'_> {
         if risk == Risk::External && self.untrusted_seen || self.threads.tools.always_ask(tool) {
             return Ok(true);
         }
+        Ok(!self.granted(tool).await?)
+    }
+
+    /// `allow_thread` in this thread or `allow_project` in its project is in force for `tool`.
+    async fn granted(&self, tool: &str) -> Result<bool> {
+        if let Some(ws) = &self.workspace {
+            let (id, t) = (ws.id.clone(), tool.to_string());
+            if self
+                .threads
+                .store
+                .call(move |db| db.has_project_grant(&id, &t))
+                .await?
+            {
+                return Ok(true);
+            }
+        }
         let events = self.threads.events_after(self.thread_id, 0).await?;
-        Ok(!thread_grants(&events).contains(tool))
+        Ok(thread_grants(&events).contains(tool))
     }
 
     /// The card's reason when the untrusted-content rule asks although `allow_thread` was given
@@ -1310,68 +1681,135 @@ impl Turn<'_> {
         {
             return Ok(None);
         }
-        let events = self.threads.events_after(self.thread_id, 0).await?;
-        Ok(thread_grants(&events)
-            .contains(c.name.as_str())
+        Ok(self
+            .granted(&c.name)
+            .await?
             .then(|| lh_core::i18n::t(self.ctx(c).lang, "approval.reason.untrusted").to_string()))
     }
 
-    /// Journal the request, wait for the user or a stop; `None` when stopped.
-    async fn wait_approval(
+    /// Journal the requests (one card when there are several), wait for the user or a stop;
+    /// `None` when stopped. Each answer is journaled as it comes; `allow_project` in a thread
+    /// with a project stores a project grant, without a project it counts as `allow_thread`.
+    async fn wait_approvals(
         &mut self,
-        c: &ToolCall,
-        risk: Risk,
-        details: Option<String>,
-        reason: Option<String>,
-    ) -> Result<Option<Decision>> {
-        let (tx, rx) = oneshot::channel();
-        // register before the request is visible, so an immediate answer finds it
-        self.runner
-            .approvals
-            .lock()
-            .expect("approvals")
-            .insert(c.id.clone(), tx);
+        ask: &[(&ToolCall, Risk, Option<String>, Option<String>)],
+    ) -> Result<Option<HashMap<String, Decision>>> {
+        let mut rxs = futures::stream::FuturesUnordered::new();
+        // register before the requests are visible, so an immediate answer finds them
+        for (c, ..) in ask {
+            let (tx, rx) = oneshot::channel();
+            self.runner
+                .approvals
+                .lock()
+                .expect("approvals")
+                .insert(c.id.clone(), tx);
+            let id = c.id.clone();
+            rxs.push(async move { (id, rx.await.ok()) });
+        }
         // status first: whoever sees the request already sees the thread waiting
         self.threads
             .set_status(self.thread_id, ThreadStatus::WaitingApproval)
             .await?;
-        self.append(EventKind::ApprovalRequested {
-            turn_id: self.turn_id.clone(),
-            call_id: c.id.clone(),
-            tool: c.name.clone(),
-            args: c.args.clone(),
-            risk,
-            details,
-            reason,
-        })
-        .await?;
+        let batch = (ask.len() > 1).then(|| {
+            Box::new(lh_proto::ApprovalBatch {
+                id: uuid::Uuid::now_v7().to_string(),
+                size: ask.len() as u32,
+            })
+        });
+        let project = self.workspace.as_ref().map(|w| w.name.clone());
+        for (c, risk, details, reason) in ask {
+            self.append(EventKind::ApprovalRequested {
+                turn_id: self.turn_id.clone(),
+                call_id: c.id.clone(),
+                tool: c.name.clone(),
+                args: c.args.clone(),
+                risk: *risk,
+                details: details.clone(),
+                reason: reason.clone(),
+                batch: batch.clone(),
+                project: project.clone(),
+            })
+            .await?;
+        }
         self.clock.pause();
-        let got = tokio::select! {
-            biased;
-            _ = self.token.cancelled() => None,
-            d = rx => d.ok(),
-        };
+        let mut got: HashMap<String, Decision> = HashMap::new();
+        let mut stopped = false;
+        while got.len() < ask.len() {
+            let next = tokio::select! {
+                biased;
+                _ = self.token.cancelled() => None,
+                n = futures::StreamExt::next(&mut rxs) => n,
+            };
+            let Some((id, d)) = next else {
+                stopped = true;
+                break;
+            };
+            let Some(mut d) = d else {
+                stopped = true;
+                break;
+            };
+            let tool = ask
+                .iter()
+                .find(|a| a.0.id == id)
+                .map(|a| a.0.name.clone())
+                .unwrap_or_default();
+            if d == Decision::AllowProject {
+                match &self.workspace {
+                    Some(ws) => {
+                        let (wid, t) = (ws.id.clone(), tool.clone());
+                        self.threads
+                            .store
+                            .call(move |db| db.put_project_grant(&wid, &t))
+                            .await?;
+                    }
+                    None => d = Decision::AllowThread,
+                }
+            }
+            self.runner.approvals.lock().expect("approvals").remove(&id);
+            self.append(EventKind::ApprovalResolved {
+                turn_id: self.turn_id.clone(),
+                call_id: id.clone(),
+                tool,
+                decision: d,
+            })
+            .await?;
+            got.insert(id, d);
+        }
         self.clock.resume();
-        self.runner
-            .approvals
-            .lock()
-            .expect("approvals")
-            .remove(&c.id);
-        self.append(EventKind::ApprovalResolved {
-            turn_id: self.turn_id.clone(),
-            call_id: c.id.clone(),
-            tool: c.name.clone(),
-            decision: got.unwrap_or(Decision::Deny),
-        })
-        .await?;
-        if got.is_none() {
+        if stopped {
+            for (c, ..) in ask {
+                if got.contains_key(&c.id) {
+                    continue;
+                }
+                self.runner
+                    .approvals
+                    .lock()
+                    .expect("approvals")
+                    .remove(&c.id);
+                self.append(EventKind::ApprovalResolved {
+                    turn_id: self.turn_id.clone(),
+                    call_id: c.id.clone(),
+                    tool: c.name.clone(),
+                    decision: Decision::Deny,
+                })
+                .await?;
+            }
             return Ok(None);
         }
         self.threads
             .set_status(self.thread_id, ThreadStatus::Running)
             .await?;
-        Ok(got)
+        Ok(Some(got))
     }
+}
+
+/// What the runner does with one call of a batch.
+enum Plan {
+    Run,
+    /// Fails without asking (the error from `prepare`).
+    Fail(String),
+    /// Asks: details and reason for the card.
+    Ask(Option<String>, Option<String>),
 }
 
 /// Tools allowed for the whole thread, rebuilt from the journal in order (design §5): an
@@ -1412,6 +1850,8 @@ struct HistoryBuilder {
     /// Call ids of the open assistant step, in order.
     calls: Vec<String>,
     results: HashMap<String, Part>,
+    /// Summaries of actions the user undid since the last user message.
+    undone: Vec<String>,
 }
 
 impl HistoryBuilder {
@@ -1446,7 +1886,17 @@ impl HistoryBuilder {
 
     fn user(&mut self, text: &str) {
         self.flush();
-        self.out.push(Message::user(text));
+        if self.undone.is_empty() {
+            self.out.push(Message::user(text));
+        } else {
+            let notes: Vec<String> = self
+                .undone
+                .drain(..)
+                .map(|s| format!("[The user undid this action: {s}]"))
+                .collect();
+            self.out
+                .push(Message::user(&format!("{}\n\n{text}", notes.join("\n"))));
+        }
     }
 
     /// Whether the current step already has results (so new assistant output is a new step).
@@ -1585,7 +2035,10 @@ pub fn history(events: &[ThreadEvent], local: bool) -> Vec<Message> {
             | EventKind::ApprovalResolved { .. }
             | EventKind::MemoryContext { .. }
             | EventKind::TemporalFix { .. }
-            | EventKind::GrantRevoked { .. } => {}
+            | EventKind::GrantRevoked { .. }
+            | EventKind::ActionDone { .. } => {}
+            // The model learns what the user undid with the next user message.
+            EventKind::ActionUndone { summary, .. } => b.undone.push(summary.clone()),
         }
     }
     b.flush();

@@ -80,6 +80,25 @@ pub struct SettingsFile {
     /// Calendar refresh (spec: settings, "Calendar refresh settings").
     #[serde(default)]
     pub calendar: CalendarSettings,
+    /// Conversations (spec: thread-organization, "Soft delete and purge").
+    #[serde(default)]
+    pub threads: ThreadsSettings,
+}
+
+/// `threads:` section (change add-chat-organization).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadsSettings {
+    /// Days a deleted thread can be restored before it is purged.
+    pub keep_deleted_days: u32,
+}
+
+impl Default for ThreadsSettings {
+    fn default() -> Self {
+        ThreadsSettings {
+            keep_deleted_days: 30,
+        }
+    }
 }
 
 /// `calendar:` section (add-calendar-live-updates design §5).
@@ -963,6 +982,15 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
         if !(1..=1440).contains(&v) {
             bad(k, format!("{v} must be between 1 and 1440 minutes"));
         }
+    }
+    if !(1..=365).contains(&s.threads.keep_deleted_days) {
+        bad(
+            "threads.keep_deleted_days",
+            format!(
+                "{} must be between 1 and 365 days",
+                s.threads.keep_deleted_days
+            ),
+        );
     }
     let c = n.reflection.cadence.trim();
     if c != "framework" && !c.starts_with("FREQ=") {

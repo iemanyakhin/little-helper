@@ -749,33 +749,22 @@ async fn complete_through_the_agent() {
         .await;
     let c = h.calls.next().await;
     c.call_tools(&[("u1", "task_update", json!({"id": it.id, "done": true}))]);
-    let evs = h
-        .wait_event(
-            &t.id,
-            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "u1"),
-        )
-        .await;
-    let details = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert_eq!(details, "Завершить задачу: Позвонить Олегу");
-    let still: TaskItem = get(&h, &format!("/v1/tasks/{}", it.id)).await;
-    assert_eq!(still.status, "next");
-    assert_eq!(h.approve(&t.id, "u1", "allow").await, 200);
     let c = h.calls.next().await;
     let (out, err) = c.result("u1");
     assert!(!err, "{out}");
     c.answer(&["Готово"]);
-    h.wait_until(&t.id, is_end).await;
+    let evs = h.wait_until(&t.id, is_end).await;
+    // no card; the line «Сделано · Отменить» (change undoable-actions)
+    assert!(evs.iter().any(|e| matches!(
+        &e.kind,
+        EventKind::ActionDone { summary, undo_id: Some(_), .. }
+            if summary == "Отметил сделанным: «Позвонить Олегу»"
+    )));
     let done: TaskItem = get(&h, &format!("/v1/tasks/{}", it.id)).await;
     assert_eq!(done.status, "done");
 }
 
-/// `task_add` approval shows the date computed by code; refuses one change too many.
+/// `task_add` stores the date computed by code; refuses one change too many.
 #[tokio::test]
 async fn add_through_the_agent_shows_the_date() {
     let h = start().await;
@@ -788,26 +777,6 @@ async fn add_through_the_agent_shows_the_date() {
         "task_add",
         json!({"title": "Купить подарок", "context": "@город", "due": "до пятницы"}),
     )]);
-    let evs = h
-        .wait_event(
-            &t.id,
-            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "a1"),
-        )
-        .await;
-    let details = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap_or_default();
-    assert!(
-        details.contains("Добавить задачу: Купить подарок"),
-        "{details}"
-    );
-    assert!(details.contains("контекст: @город"), "{details}");
-    assert!(details.contains("4 дек 2026"), "{details}");
-    assert_eq!(h.approve(&t.id, "a1", "allow").await, 200);
     let c = h.calls.next().await;
     let (out, err) = c.result("a1");
     assert!(!err, "{out}");
@@ -836,12 +805,12 @@ async fn approval_texts_follow_the_language() {
     let t = h.create().await;
     h.say(&t.id, "отметь звонок Олегу выполненным", Some(M))
         .await;
-    let details = |evs: &[lh_proto::ThreadEvent], id: &str| {
+    let summary = |evs: &[lh_proto::ThreadEvent], id: &str| {
         evs.iter()
             .find_map(|e| match &e.kind {
-                EventKind::ApprovalRequested {
-                    details, call_id, ..
-                } if call_id == id => details.clone(),
+                EventKind::ActionDone {
+                    summary, call_id, ..
+                } if call_id == id => Some(summary.clone()),
                 _ => None,
             })
             .unwrap_or_default()
@@ -850,31 +819,19 @@ async fn approval_texts_follow_the_language() {
         .next()
         .await
         .call_tools(&[("u1", "task_update", json!({"id": it.id, "done": true}))]);
-    let evs = h
-        .wait_event(
-            &t.id,
-            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "u1"),
-        )
-        .await;
-    assert_eq!(details(&evs, "u1"), "Complete task: Позвонить Олегу");
+    let c = h.calls.next().await;
+    let evs = h.events(&t.id).await;
+    assert_eq!(summary(&evs, "u1"), "Marked done: «Позвонить Олегу»");
     let r = patch(&h, "/v1/settings", json!({"ui": {"language": "ru"}})).await;
     assert_eq!(r.status(), 200);
-    assert_eq!(h.approve(&t.id, "u1", "deny").await, 200);
-    h.calls.next().await.call_tools(&[(
+    c.call_tools(&[(
         "a1",
         "task_add",
         json!({"title": "Купить подарок", "estimate_min": 30}),
     )]);
-    let evs = h
-        .wait_event(
-            &t.id,
-            |k| matches!(k, EventKind::ApprovalRequested { call_id, .. } if call_id == "a1"),
-        )
-        .await;
-    assert_eq!(
-        details(&evs, "a1"),
-        "Добавить задачу: Купить подарок\nсписок: Следующие действия\nоценка: 30 мин"
-    );
+    h.calls.next().await.answer(&["ok"]);
+    let evs = h.wait_until(&t.id, is_end).await;
+    assert_eq!(summary(&evs, "a1"), "Добавил дело «Купить подарок»");
 }
 
 /// localization "Error hints in the UI language": the code stays `module_disabled`, the

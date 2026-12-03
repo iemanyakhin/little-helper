@@ -326,7 +326,7 @@ async fn approval_via_callback() {
     let kb = &body["reply_markup"]["inline_keyboard"];
     assert_eq!(kb[0][0]["text"], "Разрешить");
     assert_eq!(kb[0][1]["text"], "Отклонить");
-    assert_eq!(kb[1][0]["text"], "Разрешить в этой ветке");
+    assert_eq!(kb[1][0]["text"], "Разрешать сегодня");
     // a press from another chat changes nothing
     mock.push_callback(STRANGER, STRANGER, id, &button(&body, 0, 0));
     mock.push_callback(OWNER, STRANGER, id, &button(&body, 0, 0));
@@ -440,4 +440,77 @@ async fn model_unavailable() {
         assert!(Instant::now() < end, "{:#?}", mock3.sent_to(OWNER));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// A sent message whose keyboard's first button has `label`: (message id, body).
+async fn keyboard_message(mock: &Mock, label: &str) -> (i64, Value) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let all = mock.calls("sendMessage");
+        if let Some(idx) = all.iter().rposition(|r| {
+            r.body["chat_id"] == OWNER
+                && r.body["reply_markup"]["inline_keyboard"][0][0]["text"] == label
+        }) {
+            return (1000 + idx as i64, all[idx].body.clone());
+        }
+        assert!(Instant::now() < end, "no message with «{label}»");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// telegram-bot "Command menu and greeting" (change telegram-ux-p1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn command_menu_and_greeting() {
+    let mock = Mock::start("lh_test_bot").await;
+    let _h = start(&mock, SETTINGS).await;
+    let menu = mock.calls("setMyCommands");
+    assert!(!menu.is_empty(), "setMyCommands called");
+    let names: Vec<&str> = menu[0].body["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["chat", "capture", "inbox", "brief", "stop", "help"]);
+    let hello = text(&mock.sent_to(OWNER)[0]);
+    assert!(hello.contains("? что у меня завтра"), "{hello}");
+}
+
+/// telegram-bot "A question captured by mistake".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_captured_by_mistake() {
+    let mock = Mock::start("lh_test_bot").await;
+    let h = start(&mock, SETTINGS).await;
+    let reply = say(&mock, "купить хлеб").await;
+    assert!(reply.starts_with("Во «Входящих»"), "{reply}");
+    assert!(mock.sent_to(OWNER).last().unwrap()["reply_markup"].is_null());
+    mock.push_text(OWNER, "что у меня завтра");
+    let (id, body) = keyboard_message(&mock, "Это вопрос — ответить").await;
+    assert_eq!(inbox(&h).await.len(), 2);
+    mock.push_callback(OWNER, OWNER, id, &button(&body, 0, 0));
+    let c = h.calls.next().await;
+    assert_eq!(asked(&c), "что у меня завтра");
+    c.answer(&["Завтра свободно."]);
+    wait_text(&mock, |t| t.contains("Завтра свободно")).await;
+    let left: Vec<String> = inbox(&h).await.into_iter().map(|i| i.text).collect();
+    assert_eq!(left, ["купить хлеб"]);
+}
+
+/// telegram-chat "Done actions with undo".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn done_actions_with_undo() {
+    let mock = Mock::start("lh_test_bot").await;
+    let h = start(&mock, SETTINGS).await;
+    mock.push_text(OWNER, "? запиши мысль позвонить маме");
+    h.calls
+        .next()
+        .await
+        .call_tools(&[("i1", "inbox_add", json!({"text": "позвонить маме"}))]);
+    h.calls.next().await.answer(&["Записал."]);
+    let (id, body) = keyboard_message(&mock, "Отменить").await;
+    assert_eq!(text(&body), "✓ Записал во «Входящие»: позвонить маме");
+    assert_eq!(inbox(&h).await.len(), 1);
+    mock.push_callback(OWNER, OWNER, id, &button(&body, 0, 0));
+    wait_text(&mock, |t| t.starts_with("↩ Отменено: Записал")).await;
+    assert!(inbox(&h).await.is_empty());
 }
