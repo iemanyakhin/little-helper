@@ -134,6 +134,19 @@ export interface FakeOptions {
   chatgpt?: { signedIn?: boolean; fail?: string; email?: string }
   /** A service definition exists (`service_info`; default: as `running`). */
   installed?: boolean
+  /**
+   * Voice input (add-voice-input): the speech model state (default `ready`; a download takes
+   * three status polls), the recognized text (default «Позвонить Ивану послезавтра в 10»), or
+   * an error code for `stt_transcribe`.
+   */
+  stt?: { model?: 'missing' | 'ready' | 'failed'; text?: string; error?: string }
+  /**
+   * The fake microphone (`window.__LH_FAKE_RECORDER__`): `deny` rejects like a refused macOS
+   * prompt; levels are reported while recording. `micExplained` (default true) is the flag set
+   * after the explanation screen.
+   */
+  recorder?: { deny?: boolean; levels?: number[] }
+  micExplained?: boolean
 }
 
 export interface FakeHandle {
@@ -181,6 +194,9 @@ export interface FakeHandle {
   telegram: Record<string, unknown>
   /** Feature groups the running service lacks (emptied by `update_service`). */
   missing: string[]
+  /** Speech model state and the recordings the fake microphone made (add-voice-input). */
+  stt: { state: string; downloaded: number; text: string; error: string | null }
+  recorder: { started: number; stopped: number; cancelled: number }
 }
 
 export function installFakeTauri(opts: FakeOptions = {}) {
@@ -212,6 +228,63 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     polling: true,
     last_error: null,
     ...opts.telegram,
+  }
+
+  const STT_TOTAL = 487_601_967
+  const stt = {
+    state: (opts.stt?.model ?? 'ready') as string,
+    downloaded: opts.stt?.model === 'ready' || !opts.stt?.model ? STT_TOTAL : 0,
+    text: opts.stt?.text ?? 'Позвонить Ивану послезавтра в 10',
+    error: opts.stt?.error ?? null,
+  }
+  const sttStatus = () => {
+    if (stt.state === 'downloading') {
+      stt.downloaded = Math.min(STT_TOTAL, stt.downloaded + Math.ceil(STT_TOTAL / 3))
+      if (stt.downloaded >= STT_TOTAL) stt.state = 'ready'
+    }
+    return {
+      model: 'small',
+      state: stt.state,
+      downloaded: stt.downloaded,
+      total: STT_TOTAL,
+      error: stt.state === 'failed' ? 'https://huggingface.co/…: HTTP 503' : null,
+      loaded: false,
+      dir: '/Users/me/Library/Caches/Little Helper/stt',
+      models: [{ id: 'small', bytes: STT_TOTAL, ready: stt.state === 'ready' }],
+    }
+  }
+  const rec = { started: 0, stopped: 0, cancelled: 0 }
+  try {
+    if (opts.micExplained === false) localStorage.removeItem('lh.voice.explained')
+    else localStorage.setItem('lh.voice.explained', '1')
+  } catch {
+    // no storage
+  }
+  w.__LH_FAKE_RECORDER__ = {
+    start(onLevel: (l: number) => void) {
+      if (opts.recorder?.deny) {
+        const e = new Error('Permission denied')
+        e.name = 'NotAllowedError'
+        return Promise.reject(e)
+      }
+      rec.started++
+      const levels = opts.recorder?.levels ?? [0.2, 0.7, 0.4, 0.9]
+      let i = 0
+      onLevel(levels[0])
+      const timer = setInterval(() => onLevel(levels[++i % levels.length]), 50)
+      return Promise.resolve({
+        stop() {
+          clearInterval(timer)
+          rec.stopped++
+          // a tiny WAV header: the fake service does not read it
+          return Promise.resolve({ audio: new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0]), mime: 'audio/wav' })
+        },
+        cancel() {
+          clearInterval(timer)
+          rec.cancelled++
+        },
+      })
+    },
   }
 
   const calls: [string, unknown][] = []
@@ -2318,12 +2391,37 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         proposals.splice(i, 1)
         return { id: a.id, rejected: true }
       }
+      case 'stt_model_status':
+        return sttStatus()
+      case 'stt_model_download':
+        if (stt.state !== 'ready') {
+          stt.state = 'downloading'
+          stt.downloaded = 0
+        }
+        return sttStatus()
+      case 'stt_transcribe': {
+        if (stt.state !== 'ready') throw err('stt_model_missing', 'the speech model is not downloaded')
+        if (!a.audio) throw err('bad_audio', 'the recording is empty')
+        if (stt.error) throw err(stt.error, 'fake stt failure')
+        await sleep(delay)
+        return {
+          text: stt.text,
+          language: 'ru',
+          duration_ms: 1800,
+          elapsed_ms: 400,
+          engine: 'local/whisper',
+          model: 'small',
+          route: { model: 'local/whisper', class: 'stt' },
+        }
+      }
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }
   }
 
   const handle: FakeHandle = {
+    stt,
+    recorder: rec,
     calls,
     facts,
     candidates,

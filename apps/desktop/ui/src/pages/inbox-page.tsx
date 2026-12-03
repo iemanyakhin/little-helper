@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useData } from '@/app/data'
 import { Extended } from '@/app/mode'
 import { Empty, ErrorLine, Page, useLoad } from '@/components/lh/page'
@@ -9,6 +9,8 @@ import { commandError, shortTime } from '@/lib/chat/format'
 import { t } from '@/strings'
 import { oldestDays } from './today-page'
 import { captureText } from '@/lib/capture'
+import { VoiceInput } from '@/components/lh/voice-input'
+import { insertDictation } from '@/lib/voice'
 
 /** The parts of a suggestion: `parts` of a split card, else the flat fields as one part. */
 export const partsOf = (s: ClarifySuggestion): ClarifyPart[] => (s.parts?.length ? s.parts : [s])
@@ -327,6 +329,7 @@ function Card({
 export function CaptureField({ onChange }: { onChange: () => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!text.trim() || busy) return
@@ -338,12 +341,25 @@ export function CaptureField({ onChange }: { onChange: () => void }) {
   return (
     <form className="mb-4 flex items-center gap-2" onSubmit={(e) => void submit(e)} data-testid="capture-field">
       <Input
+        ref={field}
         className="flex-1"
         aria-label={t.captureField}
         aria-description={t.captureHint}
         placeholder={t.captureField}
         value={text}
         onChange={(e) => setText(e.target.value)}
+      />
+      <VoiceInput
+        field={field}
+        onText={(said) => {
+          const el = field.current
+          const r = insertDictation(text, el?.selectionStart ?? text.length, said)
+          setText(r.value)
+          requestAnimationFrame(() => {
+            el?.focus()
+            el?.setSelectionRange(r.caret, r.caret)
+          })
+        }}
       />
       <Button type="submit" disabled={busy || !text.trim()}>
         {t.captureBtn}
