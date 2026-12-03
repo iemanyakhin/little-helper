@@ -16,6 +16,9 @@ npm run lint
 npm test           # Vitest + тесты старых экранов (node --test)
 npm run build      # dist/ — его встраивает Tauri (frontendDist)
 npx playwright install webkit && npm run test:e2e   # WebKit: все экраны с CSP приложения, axe, снимки в test-results/
+npm run showcase   # снимки для README (1440×900, демо-данные) в test-results/showcase/
 ```
+
+Снимки в `docs/assets/screenshots/` — это PNG из `npm run showcase`, пережатые в WebP (libwebp через sharp, качество 82).
 
 Без `npm run build` `cargo build -p lh-desktop` всё равно собирается: `build.rs` кладёт в `dist/` заглушку со старыми экранами.
