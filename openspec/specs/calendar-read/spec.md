@@ -84,19 +84,29 @@ On macOS the daemon SHALL ask the system for calendar access only when the user 
 - **THEN** the API answers 501 `unsupported`
 
 ### Requirement: EventKit store that sees no calendars
-A read in which the system store sees none of the account's calendars SHALL fail with `unavailable`, never succeed with no events: EventKit answers a store that is not connected to its daemon with no calendars and no events instead of an error, and such an answer must not be cached as an empty day.
+A read in which the system store sees none of the account's calendars SHALL be retried once, with a new store, after a short delay (2 s); only when the retry also sees none SHALL it fail with `unavailable`, never succeed with no events: EventKit answers a store that is not connected to its daemon with no calendars and no events instead of an error, and such an answer must not be cached as an empty day.
 
 #### Scenario: Store that sees no calendars
 - **GIVEN** a connected EventKit account with an event cached for a day, and the cache has expired
 - **WHEN** the day is requested again while the system store sees none of the calendars
 - **THEN** the cached event is returned with `stale: true` and an `unavailable` issue
 
+#### Scenario: Blind store recovers on the retry
+- **GIVEN** a connected EventKit account whose store sees no calendars on the first read only
+- **WHEN** the day is requested
+- **THEN** the store is read twice and the day's events are returned with `stale: false`
+
 ### Requirement: Calendar cache
-The daemon SHALL keep accounts, calendars and fetched occurrences in `lh.db`. A range covered by a fetch younger than 15 minutes SHALL be answered from the cache without contacting the source. When a source fails, the cached occurrences SHALL be returned marked stale with the failure as an issue. Disconnecting an account SHALL delete its cached data and its secret.
+The daemon SHALL keep accounts, calendars and fetched occurrences in `lh.db`. A range covered by a fetch younger than the account's refresh interval (`calendar.refresh_minutes` for CalDAV, `calendar.eventkit_refresh_minutes` for EventKit) SHALL be answered from the cache without contacting the source. When a source fails, the cached occurrences SHALL be returned marked stale with the failure as an issue. Disconnecting an account SHALL delete its cached data and its secret.
 
 #### Scenario: Fresh cache answers
-- **WHEN** the same day is requested twice within 15 minutes
+- **WHEN** the same day is requested twice within the refresh interval
 - **THEN** the source is queried once
+
+#### Scenario: Freshness follows the setting
+- **GIVEN** `calendar.eventkit_refresh_minutes: 1`
+- **WHEN** a day is requested, and again 2 minutes later
+- **THEN** the source is queried twice
 
 #### Scenario: Offline source gives stale data
 - **GIVEN** a day was fetched and the cache has expired
@@ -145,3 +155,80 @@ The tool `calendar_events` SHALL return the user's events for a range of at most
 #### Scenario: Tool hidden with the module off
 - **WHEN** the productivity module is off
 - **THEN** the model request does not list `calendar_events`
+
+### Requirement: EventKit change notifications
+Once an EventKit account is connected, the daemon SHALL observe the system store's change notification (`EKEventStoreChangedNotification`) without asking for access. Notifications SHALL be debounced (2 s of quiet, at most 10 s after the first); then the daemon SHALL drop the account's cached windows, re-read today plus 14 days and announce the changed days.
+
+#### Scenario: Notification refreshes after the debounce
+- **GIVEN** a connected EventKit account with today's events cached
+- **WHEN** an event is moved and the store sends three change notifications within a second
+- **THEN** the store is read once after the debounce and one `calendar_changed` event names today's date
+
+### Requirement: Calendar changes stream
+`GET /v1/calendar/changes` SHALL be an SSE stream of `calendar_changed` events `{days: ["YYYY-MM-DD", …]}` (the daemon's zone, sorted) sent whenever a refresh (notification, poll, fallback re-read or `POST /v1/calendar/sync`) finds occurrences added, removed or changed on those days. A refresh that changes nothing SHALL send nothing.
+
+#### Scenario: Sync announces changed days
+- **GIVEN** a subscriber on `/v1/calendar/changes`, a synced account, and an event then added in the source for a day without other changes
+- **WHEN** `POST /v1/calendar/sync` runs
+- **THEN** the subscriber receives `calendar_changed` with that date only, and a second sync sends nothing
+
+### Requirement: CalDAV change polling
+Every `calendar.refresh_minutes` the daemon SHALL check each CalDAV calendar for changes: with `sync-collection` (RFC 6578) from the last `sync-token` where the server gives one, else by comparing `getctag`. Only changed calendars SHALL be re-fetched (today plus 14 days); when none changed, the account's cache SHALL be marked fresh without fetching. A failed check SHALL double the account's wait, up to 60 minutes, until a check succeeds.
+
+#### Scenario: Unchanged calendar is not fetched
+- **GIVEN** a CalDAV account polled once
+- **WHEN** it is polled again and the server's ctag and sync-token are unchanged
+- **THEN** no calendar-query REPORT is sent and no `calendar_changed` event is sent
+
+#### Scenario: Sync token detects a change
+- **GIVEN** a CalDAV calendar with a sync-token
+- **WHEN** the server reports a changed member for the last token
+- **THEN** only that calendar is queried and the new token is kept
+
+#### Scenario: Errors back off
+- **WHEN** the server fails three checks in a row
+- **THEN** the waits before the next checks are 2, 4 and 8 times the interval
+
+### Requirement: Fallback refresh
+Every account SHALL be re-read in the background at least once per its refresh interval (EventKit: `calendar.eventkit_refresh_minutes`), so a missed notification is noticed and announced; `lh calendar sync` SHALL keep forcing a full re-read.
+
+#### Scenario: Missed notification caught by the fallback
+- **GIVEN** a connected EventKit account and an event added without a notification
+- **WHEN** the EventKit refresh interval passes
+- **THEN** the event is read and announced in `calendar_changed`
+
+### Requirement: Attendees
+Events SHALL carry attendees: iCalendar `ATTENDEE` (`CN`, `mailto:` address lowercased) and EventKit participants (name, `mailto:` URL, the current user left out); they SHALL be cached and returned by the API.
+
+#### Scenario: Attendees
+- **WHEN** an event has `ATTENDEE;CN=Анна Котова:mailto:Anna@Example.com`, `ATTENDEE:MAILTO:bob@example.com` and a room without email
+- **THEN** the event has three attendees with names and lowercase emails where given
+
+### Requirement: Main run loop on macOS
+On macOS `lhd` SHALL run the daemon on a worker thread and serve the main run loop on the main thread for its whole life, so that frameworks delivering work through the main run loop or main dispatch queue (EventKit change notifications) reach it. The process SHALL exit with the daemon's exit code.
+
+#### Scenario: Daemon starts and stops with the main run loop
+- **WHEN** `lhd` starts, logs «lhd listening» and receives SIGTERM
+- **THEN** it exits successfully
+
+### Requirement: EventKit notification self-test
+Every EventKit change notification SHALL be counted and logged as «calendar change notification received». `GET /v1/calendar/watch` SHALL return `watching` (the observer runs), `notifications` (count since start) and `last_notification` (RFC 3339, when any).
+
+#### Scenario: Watch self-test
+- **WHEN** an EventKit account is connected, the observer runs and three change notifications arrive
+- **THEN** `GET /v1/calendar/watch` reports `watching: true`, `notifications: 3` and a `last_notification` time
+
+#### Scenario: Debounce waits for quiet time at most max
+- **WHEN** the debounce starts with no notification, with a queued burst, and with a steady stream every 20 ms
+- **THEN** it returns after about one quiet time, consumes the burst, and returns at `debounce_max` for the stream
+
+### Requirement: EventKit through a helper process
+On macOS EventKit SHALL be read through a helper process (`/usr/bin/osascript` running JavaScript for Automation) that prints JSON, so the workspace has no `unsafe` code and `lh-platform` forbids it. Change notifications SHALL come from a long-lived helper with its own run loop, restarted when it exits; the helper SHALL exit when the daemon is gone. `lhd` SHALL NOT need to serve its main run loop (this replaces «Main run loop on macOS» of change fix-known-issues-2026-12).
+
+#### Scenario: EventKit read through the helper keeps every field
+- **WHEN** the helper answers with an event with time zone, status, availability, recurrence and attendees (one with a `MAILTO:` URL, one with a blank name, one with a non-mail URL)
+- **THEN** the parsed event has the same fields, the email lowercased without the scheme, and asking for calendars none of which is visible is an error
+
+#### Scenario: No unsafe code in the workspace
+- **WHEN** the workspace is built
+- **THEN** every crate, `lh-platform` included, has `unsafe_code` forbidden

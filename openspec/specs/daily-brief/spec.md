@@ -140,3 +140,18 @@ The app SHALL always get the brief (storage and event). When `nudges.channels` c
 - **GIVEN** `nudges.channels` is `[app, telegram]`
 - **WHEN** a brief is built with the built-in Telegram stub, and again with a working channel
 - **THEN** the first brief has a `telegram` delivery `failed` with a reason mentioning Telegram, the second `delivered` and the channel received the brief's text
+
+### Requirement: Fresh calendar for scheduled briefs
+The scheduled brief and the Telegram `/brief` SHALL read the day's calendar from the sources, not the cache, including the blind-store retry; a source that still fails gives the cached events marked stale as before.
+
+#### Scenario: Scheduled brief bypasses the cache
+- **GIVEN** today's calendar was read a minute ago and an event was added since
+- **WHEN** the scheduled brief is built
+- **THEN** the brief lists the new event
+
+### Requirement: People with open waiting items
+With the productivity module on, the brief SHALL list persons with open waiting items under «Ждём от людей» as «• name — count», most first.
+
+#### Scenario: Brief names people with waiting items
+- **WHEN** «Олег» has one open waiting item and a brief is made
+- **THEN** its text has «Ждём от людей» and «Олег — 1»
