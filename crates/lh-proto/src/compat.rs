@@ -32,6 +32,7 @@ pub const FEATURES: &[&str] = &[
     SECRETS,
     SECRET_VAULT,
     SEARCH_ALL,
+    CHATGPT_LOGIN,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -64,6 +65,9 @@ pub const COMPOSER: &str = "composer";
 /// `GET /v1/search/all` (change unified-command-search).
 pub const SEARCH_ALL: &str = "search_all";
 pub const SECRETS: &str = "secrets";
+/// ChatGPT sign-in started by a client, run by the daemon (`/v1/auth/chatgpt`; change
+/// add-onboarding-wizard).
+pub const CHATGPT_LOGIN: &str = "chatgpt_login";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
 pub const SECRET_VAULT: &str = "secret_vault";
 

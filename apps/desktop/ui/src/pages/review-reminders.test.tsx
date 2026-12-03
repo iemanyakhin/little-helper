@@ -232,19 +232,15 @@ describe('settings sections', () => {
     )
   })
 
-  it('language, Telegram on request with pairing, backup and MCP', async () => {
+  it('language, Telegram pairing link, backup and MCP', async () => {
     const { fake } = renderApp({}, { hash: '#/settings' })
     const user = userEvent.setup()
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Язык' }), 'en')
     await waitFor(() => expect(called(fake, 'set_setting')[0]).toEqual({ key: 'ui.language', value: 'en' }))
 
-    await user.click(screen.getByRole('button', { name: 'Telegram' }))
-    // the status reads the bot token: only on request
-    expect(called(fake, 'telegram_status')).toHaveLength(0)
-    await user.click(await screen.findByRole('button', { name: 'Проверить' }))
-    expect(await screen.findByTestId('tg-status')).toHaveTextContent('@little_helper_bot')
-    await user.click(screen.getByRole('button', { name: 'Привязать' }))
-    expect(await screen.findByTestId('tg-pairing')).toHaveTextContent('/start 482913')
+    await user.click(screen.getByRole('button', { name: 'Ключи и Telegram' }))
+    // a token and no owner: the pairing link at once
+    expect(await screen.findByTestId('tg-pairing')).toHaveTextContent('t.me/little_helper_bot?start=K7Q29F')
 
     await user.click(screen.getByRole('button', { name: 'Память и бэкап' }))
     expect(await screen.findByText(/memory: 3 facts/)).toBeInTheDocument()

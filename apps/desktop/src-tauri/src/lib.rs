@@ -5,6 +5,7 @@
 pub mod core;
 mod extensions_cmd;
 mod goals_cmd;
+mod onboarding_cmd;
 mod people_cmd;
 mod productivity_cmd;
 mod search_cmd;
@@ -632,6 +633,16 @@ pub fn run() {
             workspaces_cmd::template_get,
             workspaces_cmd::set_thread_workspace,
             workspaces_cmd::workspace_open,
+            onboarding_cmd::update_service,
+            onboarding_cmd::service_info,
+            onboarding_cmd::chatgpt_status,
+            onboarding_cmd::chatgpt_login,
+            onboarding_cmd::secrets_presence,
+            onboarding_cmd::secret_set,
+            onboarding_cmd::secret_delete,
+            onboarding_cmd::telegram_link,
+            onboarding_cmd::telegram_unpair,
+            onboarding_cmd::calendar_connect_eventkit,
             search_cmd::search_query,
             search_cmd::search_all,
             search_cmd::index_status,

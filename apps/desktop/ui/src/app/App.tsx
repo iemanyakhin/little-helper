@@ -49,6 +49,9 @@ import { OutdatedBanner, OutdatedNotice } from '@/components/lh/outdated'
 import { isOutdated, missingFor } from '@/lib/compat'
 import type { DaemonStatus } from '@/lib/api'
 import { SettingsPage } from '@/pages/settings-page'
+import { Wizard } from '@/pages/wizard'
+import { needsOnboarding } from '@/lib/onboarding'
+import { ob } from '@/strings-onboarding'
 import { t } from '@/strings'
 import { DataContext, isNotRunning, type AppData, type Banner } from './data'
 import { ModeProvider, useMode, useModeSync, type Mode } from './mode'
@@ -87,6 +90,16 @@ const statusOf = (h: DaemonStatus): Status =>
     ? { kind: 'ready', version: h.version ?? null, missing: h.missing ?? [], outdated: Boolean(h.outdated) }
     : { kind: 'service', error: h.error ?? null }
 
+/** A first request from the wizard's last step: a new chat with it, opened. */
+async function startChat(text: string) {
+  try {
+    const r = await invoke('send_message', { threadId: null, text, model: null })
+    navigate({ page: 'chat', threadId: r.thread.id })
+  } catch {
+    navigate({ page: 'chat' })
+  }
+}
+
 /** Health re-check while the shell runs: a service updated meanwhile drops the banner. */
 const HEALTH_POLL_MS = 30_000
 
@@ -97,6 +110,11 @@ const HEALTH_POLL_MS = 30_000
  */
 function Main() {
   const [status, setStatus] = useState<Status>({ kind: 'loading' })
+  const route = useRoute()
+  // first run (add-onboarding-wizard): the wizard opens by itself until «Готово»/«Пропустить»;
+  // later only from Settings or ⌘K (`#/welcome`)
+  const [firstRun, setFirstRun] = useState(false)
+  const [health, setHealth] = useState<DaemonStatus | null>(null)
   const boot = useCallback(async () => {
     try {
       setStatus(statusOf(await invoke('health')))
@@ -121,10 +139,19 @@ function Main() {
   }, [])
   useEffect(() => {
     let live = true
-    invoke('health').then(
-      (h) => live && setStatus(statusOf(h)),
-      (e) => live && setStatus({ kind: 'service', error: commandError(e) }),
-    )
+    void (async () => {
+      try {
+        const h = await invoke('health')
+        if (!live) return
+        setHealth(h)
+        const settings = h.running ? await invoke('get_settings').catch(() => null) : null
+        if (!live) return
+        setFirstRun(needsOnboarding(h, settings))
+        setStatus(statusOf(h))
+      } catch (e) {
+        if (live) setStatus({ kind: 'service', error: commandError(e) })
+      }
+    })()
     return () => {
       live = false
     }
@@ -142,6 +169,22 @@ function Main() {
         {t.loading}
       </p>
     )
+  if (firstRun || route.page === 'welcome')
+    return (
+      <Wizard
+        status={health}
+        onStatus={(h) => {
+          setHealth(h)
+          setStatus(statusOf(h))
+        }}
+        onDone={(q) => {
+          setFirstRun(false)
+          if (q) void startChat(q)
+          else navigate({ page: 'chat' })
+          void recheck()
+        }}
+      />
+    )
   if (status.kind === 'service')
     return <ServiceScreen error={status.error} onRetry={boot} onStarted={(h) => setStatus(statusOf(h))} />
   return (
@@ -150,6 +193,10 @@ function Main() {
       missing={status.missing}
       outdated={status.outdated}
       onOutdated={recheck}
+      onUpdated={(h) => {
+        setHealth(h)
+        setStatus(statusOf(h))
+      }}
       onDown={(error) => setStatus({ kind: 'service', error })}
     />
   )
@@ -174,12 +221,14 @@ function Shell({
   missing,
   outdated,
   onOutdated,
+  onUpdated,
   onDown,
 }: {
   version: string | null
   missing: string[]
   outdated: boolean
   onOutdated: () => void
+  onUpdated: (h: DaemonStatus) => void
   onDown: (error: string | null) => void
 }) {
   const route = useRoute()
@@ -384,6 +433,11 @@ function Shell({
         return navigate({ page: 'people' })
       case 'go.settings':
         return navigate({ page: 'settings' })
+      case 'setup.wizard':
+        return navigate({ page: 'welcome' })
+      case 'setup.update':
+      case 'setup.keys':
+        return navigate({ page: 'settings', section: c.id === 'setup.update' ? 'service' : 'keys' })
       case 'go.components':
         return navigate({ page: 'components' })
       case 'go.today':
@@ -476,7 +530,10 @@ function Shell({
       href={`#/${page}`}
       current={route.page === page || (page === 'goals' && route.page === 'goal') || (page === 'projects' && route.page === 'project') || (page === 'people' && route.page === 'person')}
       icon={<Icon name={icon} />}
-      count={count}
+      count={
+        count ??
+        (missingFor(page, missing) ? <span className="upd" role="img" aria-label={ob.needsUpdateDot} title={ob.needsUpdateDot} /> : undefined)
+      }
       onClick={
         page === 'chat'
           ? (e) => {
@@ -546,7 +603,8 @@ function Shell({
 
   const running = (threads ?? []).filter((th) => th.status !== 'idle').length
   // a screen whose feature the running service lacks shows the update hint instead
-  const gate = (title: string, page: ReactNode) => (missingFor(route.page, missing) ? <OutdatedNotice title={title} /> : page)
+  const gate = (title: string, page: ReactNode) =>
+    missingFor(route.page, missing) ? <OutdatedNotice title={title} onUpdated={onUpdated} /> : page
 
   return (
     <DataContext value={data}>
@@ -554,7 +612,7 @@ function Shell({
         header={header}
         sidebar={sidebar}
         sidebarHidden={sidebarHidden}
-        banner={outdated ? <OutdatedBanner /> : undefined}
+        banner={outdated ? <OutdatedBanner missing={missing} onUpdated={onUpdated} /> : undefined}
         statusBar={
           <StatusBar data-testid="status-bar">
             <span className="inline-flex items-center gap-1.5" title={version ? `lhd ${version}` : undefined}>
@@ -570,7 +628,7 @@ function Shell({
       >
         <ChatPage active={route.page === 'chat'} threadId={chatRoute.threadId} focusSeq={chatRoute.seq} />
         {route.page === 'memory' && <MemoryPage highlight={route.factId ?? null} />}
-        {route.page === 'settings' && <SettingsPage />}
+        {route.page === 'settings' && <SettingsPage section={route.section} onUpdated={onUpdated} />}
         {route.page === 'today' && gate(t.navToday, <TodayPage />)}
         {route.page === 'inbox' && gate(t.navInbox, <InboxPage />)}
         {route.page === 'actions' && gate(t.navActions, <ActionsPage />)}

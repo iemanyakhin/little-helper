@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 @import './styles/tokens.css';
 @import './styles/screens.css';
+@import './styles/onboarding.css';
 
 /* Dark variant = explicit dark theme, or the OS is dark and the light theme was not forced. */
 @custom-variant dark {

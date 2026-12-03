@@ -19,21 +19,29 @@ import {
   NudgesSection,
   Row,
   ScheduleRows,
-  TelegramSection,
 } from './settings-sections'
+import { KeysTelegramSection, RerunRow, ServiceSection } from './settings-keys'
+import type { DaemonStatus } from '@/lib/api'
+import { ob } from '@/strings-onboarding'
 
 /**
  * Settings, basic page: the default model and providers, the quick ask shortcut (as the
  * legacy settings dialog), modules from `/v1/modules` with their on/off switches, and the
  * view (mode, theme).
  */
-export function SettingsPage() {
+export function SettingsPage({ section: initial, onUpdated }: { section?: string; onUpdated?: (s: DaemonStatus) => void } = {}) {
   const { models, settings, setSettings, reloadModels } = useData()
   const [shortcut, setShortcut] = useState<ShortcutStatus | null>(null)
   const [shortcutText, setShortcutText] = useState('')
   const [shortcutError, setShortcutError] = useState<string | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
-  const [section, setSection] = useState('general')
+  const [section, setSection] = useState(initial ?? 'general')
+  // `#/settings/<section>` (⌘K «Ключи и Telegram», «Обновить службу») opens that section
+  const [prevInitial, setPrevInitial] = useState(initial)
+  if (initial !== prevInitial) {
+    setPrevInitial(initial)
+    if (initial) setSection(initial)
+  }
 
   useEffect(() => {
     void reloadModels()
@@ -62,6 +70,7 @@ export function SettingsPage() {
     <>
       <LanguageRow />
       <View />
+      <RerunRow />
       <Row title={t.settingsShortcut} hint={t.settingsShortcutHint}>
         <form
           className="flex gap-2"
@@ -138,7 +147,8 @@ export function SettingsPage() {
     ['modules', t.settingsModules, <Modules key="m" />],
     ['reminders', t.setReminders, <NudgesSection key="r" />],
     ['models', t.settingsModels, modelsBody],
-    ['telegram', t.setTelegram, <TelegramSection key="tg" />],
+    ['keys', ob.keysSection, <KeysTelegramSection key="keys" />],
+    ['service', ob.svcSection, <ServiceSection key="svc" onUpdated={onUpdated} />],
     ['backup', t.setBackup, <BackupSection key="b" />],
     ['mcp', t.setMcp, <McpSection key="mcp" />],
   ]

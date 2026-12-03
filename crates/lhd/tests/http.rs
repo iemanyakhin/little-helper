@@ -51,6 +51,7 @@ async fn health_lists_features() {
         (f::SECRETS, "/v1/secrets"),
         (f::SECRET_VAULT, "/v1/secret-store"),
         (f::SEARCH_ALL, "/v1/search/all"),
+        (f::CHATGPT_LOGIN, "/v1/auth/chatgpt"),
     ];
     for f in f::FEATURES.iter().filter(|x| **x != f::TELEGRAM_CHAT) {
         assert!(probes.iter().any(|(p, _)| p == f), "no probe for {f}");

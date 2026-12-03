@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useData } from '@/app/data'
 import { navigate } from '@/app/route'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -20,8 +19,6 @@ import {
   TONE_EXAMPLE,
   TONES,
   type BackupStatus,
-  type TelegramPairing,
-  type TelegramStatus,
 } from '@/lib/reminders'
 import { reviewOn } from '@/lib/review'
 import { t } from '@/strings'
@@ -252,67 +249,6 @@ export function NudgesSection() {
       {error && <ErrorLine text={error} />}
       <p className="mt-3 mb-0 text-small text-fg-2">{t.setGoalRules}</p>
       <RemindersSection />
-    </section>
-  )
-}
-
-/** Telegram: status on request (the daemon reads the bot token for it) and pairing. */
-export function TelegramSection() {
-  const [status, setStatus] = useState<TelegramStatus | null>(null)
-  const [pairing, setPairing] = useState<TelegramPairing | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const run = async <T,>(f: () => Promise<T>, then: (v: T) => void) => {
-    setBusy(true)
-    setError(null)
-    try {
-      then(await f())
-    } catch (e) {
-      setError(commandError(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  const load = () => run(() => invoke('telegram_status'), setStatus)
-  return (
-    <section aria-label={t.setTelegram}>
-      <p className="mt-0 mb-1 text-fg-2">{t.tgLead}</p>
-      <Row title={t.tgStatus} hint={status ? undefined : t.tgLoadHint}>
-        {status ? (
-          <span className="flex flex-wrap items-center gap-2" data-testid="tg-status">
-            {!status.token_set ? (
-              <Badge variant="neutral">{t.tgNoToken}</Badge>
-            ) : (
-              <>
-                {status.bot && <span>{t.tgBot(status.bot.username)}</span>}
-                <Badge variant={status.polling ? 'success' : 'warning'}>{status.polling ? t.tgPolling : t.tgStopped}</Badge>
-              </>
-            )}
-          </span>
-        ) : null}
-        <Button size="sm" onClick={() => void load()} disabled={busy}>
-          {t.tgLoad}
-        </Button>
-      </Row>
-      {status && (status.bot_error || status.last_error) && (
-        <p className="m-0 py-1 text-small text-warning-fg">
-          {t.tgError}: {status.bot_error ?? status.last_error}
-        </p>
-      )}
-      {status?.token_set && (
-        <Row title={t.tgOwner} hint={status.paired && status.owner ? t.tgPaired(status.owner.name) : t.tgNotPaired}>
-          <Button size="sm" onClick={() => void run(() => invoke('telegram_pair'), setPairing)} disabled={busy}>
-            {t.tgPair}
-          </Button>
-        </Row>
-      )}
-      {pairing && (
-        <div className="callout my-3" data-testid="tg-pairing">
-          <p className="m-0 font-medium">{t.tgCode(pairing.code, pairing.bot_username)}</p>
-          <p className="m-0 text-small text-fg-2">{t.tgUntil(momentText(pairing.expires_at))}</p>
-        </div>
-      )}
-      {error && <ErrorLine text={error} />}
     </section>
   )
 }

@@ -33,6 +33,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "nudges.quiet_days",
     "nudges.daily_limit",
     "backup.enabled",
+    "telegram.enabled",
     "mcp.allow_propose",
 ];
 

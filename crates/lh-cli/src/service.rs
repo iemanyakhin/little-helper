@@ -72,27 +72,8 @@ pub fn install_signed(
     )
 }
 
-/// How `lh` signs the pinned copy of an ad-hoc/unsigned `lhd` (like `scripts/dev-sign.sh`).
-fn sign_fn(signer: &DevSigner) -> impl Fn(&Path) -> anyhow::Result<()> + '_ {
-    move |p: &Path| {
-        signer
-            .sign(
-                p,
-                LHD_IDENTIFIER,
-                Some(lh_platform::signing::LHD_ENTITLEMENTS),
-            )
-            .map_err(anyhow::Error::msg)
-    }
-}
-
-/// Code-signing identifier of `lhd` (as in `scripts/dev-sign.sh`).
-pub const LHD_IDENTIFIER: &str = "dev.littlehelper.lhd";
-
-/// The signer `lh service install|update` use: the system one on macOS unless
-/// `--allow-unsigned` (then nothing needs signing), none elsewhere.
-pub fn system_signer(os: Os, allow_unsigned: bool) -> Option<DevSigner> {
-    (os == Os::Macos && !allow_unsigned).then(DevSigner::system)
-}
+// How `lh` signs the pinned copy, shared with the desktop app's «Обновить службу».
+pub use lh_client::service::{LHD_IDENTIFIER, sign_fn, system_signer};
 
 /// Replace the pinned copy with `lhd` (default: the one next to `lh`) and restart the service,
 /// only when the build differs. Tests only; `lh` signs ([`update_signed`]).

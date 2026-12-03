@@ -128,6 +128,16 @@
     "allow-people-capture",
     "allow-people-proposals",
     "allow-people-proposal-accept",
-    "allow-people-proposal-reject"
+    "allow-people-proposal-reject",
+    "allow-update-service",
+    "allow-service-info",
+    "allow-chatgpt-status",
+    "allow-chatgpt-login",
+    "allow-secrets-presence",
+    "allow-secret-set",
+    "allow-secret-delete",
+    "allow-telegram-link",
+    "allow-telegram-unpair",
+    "allow-calendar-connect-eventkit"
   ]
 }

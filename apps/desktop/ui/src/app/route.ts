@@ -5,6 +5,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/chat/<id>[/<seq>]'      a thread (scrolled to event <seq>, from a fact's source link)
 //   '#/memory[/<factId>]'      Memory (the fact highlighted)
 //   '#/settings', '#/components'
+//   '#/welcome'                                               (first-run wizard, add-onboarding-wizard)
 //   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
 //   '#/goals', '#/goals/<id>'                                  (add-goals: list, goal page)
 //   '#/projects', '#/projects/<id>'                           (add-projects: list, project page)
@@ -28,10 +29,11 @@ export type Page =
   | 'search'
   | 'people'
   | 'person'
+  | 'welcome'
   | (typeof SIMPLE_PAGES)[number]
   | ExtendedPage
 
-const PLAIN: readonly string[] = ['settings', 'components', 'review', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
+const PLAIN: readonly string[] = ['settings', 'components', 'review', 'welcome', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
 
 export interface Route {
   page: Page
@@ -44,6 +46,8 @@ export interface Route {
   personId?: string
   /** Search query (`search`). */
   query?: string
+  /** Settings section (`#/settings/<section>`). */
+  section?: string
 }
 
 export function parseRoute(hash: string): Route {
@@ -69,6 +73,8 @@ export function parseRoute(hash: string): Route {
       return parts[1] ? { page: 'person', personId: parts[1] } : { page: 'people' }
     case 'search':
       return parts[1] ? { page: 'search', query: parts.slice(1).join('/') } : { page: 'search' }
+    case 'settings':
+      return parts[1] ? { page: 'settings', section: parts[1] } : { page: 'settings' }
     case 'chat': {
       if (!parts[1]) return { page: 'chat' }
       const seq = Number(parts[2])
@@ -102,6 +108,8 @@ export function href(r: Route): string {
       return r.personId ? `#/people/${e(r.personId)}` : '#/people'
     case 'search':
       return r.query ? `#/search/${e(r.query)}` : '#/search'
+    case 'settings':
+      return r.section ? `#/settings/${e(r.section)}` : '#/settings'
     default:
       return `#/${r.page}`
   }
