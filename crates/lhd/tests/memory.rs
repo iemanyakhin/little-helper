@@ -654,14 +654,24 @@ impl Drop for Kill {
     }
 }
 
-async fn wait_ready(base: &str) {
-    for _ in 0..500 {
-        if reqwest::get(format!("{base}/v1/health")).await.is_ok() {
+/// Wait for this daemon's own "lhd listening" log line (written once the server accepts
+/// requests), up to 60 s on a loaded machine; panics when the daemon exits first. Unlike
+/// polling `/v1/health`, another test's daemon on a reused port cannot answer for it.
+async fn wait_listening(d: &mut Kill, log: &std::path::Path) {
+    let start = std::time::Instant::now();
+    loop {
+        if std::fs::read_to_string(log).is_ok_and(|t| t.contains("lhd listening")) {
             return;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        if let Some(status) = d.0.try_wait().unwrap() {
+            panic!("lhd exited ({status}) before listening");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "lhd did not start in 60 s"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("lhd did not start");
 }
 
 #[test]
@@ -696,14 +706,18 @@ async fn kill_after_write() {
         .unwrap();
         let port = free_port();
         let base = format!("http://127.0.0.1:{port}");
+        let log1 = home.path().join("lhd-1.log");
         let mut d = Kill(
             lhd(home.path(), port)
+                .arg("--log-file")
+                .arg(&log1)
+                .env("LH_LOG", "info")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap(),
         );
-        wait_ready(&base).await;
+        wait_listening(&mut d, &log1).await;
         let token = std::fs::read_to_string(home.path().join("data/api-token")).unwrap();
         let http = reqwest::Client::new();
         let r = http
@@ -718,14 +732,18 @@ async fn kill_after_write() {
         d.0.kill().unwrap(); // SIGKILL right after the acknowledgement
         d.0.wait().unwrap();
 
-        let _d2 = Kill(
+        let log2 = home.path().join("lhd-2.log");
+        let mut d2 = Kill(
             lhd(home.path(), port)
+                .arg("--log-file")
+                .arg(&log2)
+                .env("LH_LOG", "info")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap(),
         );
-        wait_ready(&base).await;
+        wait_listening(&mut d2, &log2).await;
         let got: MemoryFact = http
             .get(format!("{base}/v1/memory/facts/{}", f.id))
             .bearer_auth(&token)

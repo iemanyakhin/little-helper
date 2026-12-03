@@ -1,6 +1,8 @@
 //! PDF text per page: pdf-extract (pure Rust, on lopdf); when it fails or finds no text and
-//! `pdftotext` (poppler) is installed, that is tried instead. Scanned pages without a text
-//! layer give no text (OCR is a later change). Each page becomes paragraph blocks.
+//! `pdftotext` (poppler) is installed, that is tried instead. Pages that still have no text
+//! (scans) are recognized with OCR when an engine exists ([`crate::ocr`]) and get
+//! [`Locator::OcrPage`] («стр. N (OCR)»). Each page becomes paragraph blocks. Images are read
+//! the same way, as one OCR page ([`read_image`]).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,19 +14,107 @@ use crate::{Block, BlockKind, Error, Locator, Result, Sink};
 const PARA_CHARS: usize = 1500;
 
 pub fn read(path: &Path, sink: &mut Sink) -> Result<()> {
-    let pages = match extract(path) {
-        Ok(p) if p.iter().any(|t| !t.trim().is_empty()) => p,
+    let extracted = match extract(path) {
+        Ok(p) if p.iter().any(|t| !t.trim().is_empty()) => Ok(p),
         first => match pdftotext(path, sink.remaining()) {
-            Some(p) => p,
-            None => first?,
+            Some(p) => Ok(p),
+            None => first,
         },
     };
+    let mut pages = extracted?;
+    let ocr_done = ocr_empty_pages(path, &mut pages, sink);
     for (i, text) in pages.iter().enumerate() {
         sink.check_time()?;
-        if !page(i as u32 + 1, text, sink) {
+        let n = i as u32 + 1;
+        let locator = if ocr_done.contains(&n) {
+            Locator::OcrPage { page: n }
+        } else {
+            Locator::Page { page: n }
+        };
+        if !page(locator, text, sink) {
             break;
         }
     }
+    Ok(())
+}
+
+/// Recognize the pages without text (at most [`crate::ocr::MAX_OCR_PAGES`]) in place; returns
+/// the 1-based pages that got OCR text. Without an engine a warning says so.
+fn ocr_empty_pages(path: &Path, pages: &mut [String], sink: &mut Sink) -> Vec<u32> {
+    let empty: Vec<u32> = pages
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.trim().is_empty())
+        .map(|(i, _)| i as u32 + 1)
+        .collect();
+    if empty.is_empty() {
+        return Vec::new();
+    }
+    let Some(engine) = crate::ocr::engine().filter(|e| e.reads_pdf()) else {
+        sink.warnings.push(format!(
+            "{} page(s) have no text layer (scans) and were not recognized: {}",
+            empty.len(),
+            crate::ocr::no_engine_hint()
+        ));
+        return Vec::new();
+    };
+    let wanted: Vec<u32> = empty
+        .iter()
+        .copied()
+        .take(crate::ocr::MAX_OCR_PAGES)
+        .collect();
+    if wanted.len() < empty.len() {
+        sink.warnings.push(format!(
+            "only the first {} pages without a text layer were recognized (OCR limit)",
+            wanted.len()
+        ));
+    }
+    match crate::ocr::pdf_pages(&engine, path, &wanted, sink.remaining()) {
+        Ok(texts) => {
+            let mut done = Vec::new();
+            for (n, t) in wanted.iter().zip(texts) {
+                if !t.trim().is_empty() {
+                    pages[*n as usize - 1] = t;
+                    done.push(*n);
+                }
+            }
+            if !done.is_empty() {
+                sink.warnings.push(format!(
+                    "text of {} page(s) recognized by OCR ({}); check numbers against the original",
+                    done.len(),
+                    engine.name()
+                ));
+            }
+            done
+        }
+        Err(e) => {
+            sink.warnings
+                .push(format!("text recognition ({}) failed: {e}", engine.name()));
+            Vec::new()
+        }
+    }
+}
+
+/// An image through OCR: one page with [`Locator::OcrPage`]; without an engine an error.
+pub fn read_image(path: &Path, sink: &mut Sink) -> Result<()> {
+    let Some(engine) = crate::ocr::engine() else {
+        return Err(Error::Invalid(format!(
+            "an image has text only through OCR, and there is {}",
+            crate::ocr::no_engine_hint()
+        )));
+    };
+    let text = crate::ocr::image(&engine, path, sink.remaining())
+        .map_err(|e| Error::Invalid(format!("text recognition ({}) failed: {e}", engine.name())))?;
+    if text.trim().is_empty() {
+        sink.warnings
+            .push(format!("no text found in the image ({})", engine.name()));
+    } else {
+        sink.warnings.push(format!(
+            "text recognized by OCR ({}); check numbers against the original",
+            engine.name()
+        ));
+    }
+    page(Locator::OcrPage { page: 1 }, &text, sink);
     Ok(())
 }
 
@@ -91,7 +181,8 @@ fn pdftotext(path: &Path, budget: Duration) -> Option<Vec<String>> {
 }
 
 /// Split a page into paragraphs (blank lines; long ones on line boundaries).
-fn page(n: u32, text: &str, sink: &mut Sink) -> bool {
+fn page(locator: Locator, text: &str, sink: &mut Sink) -> bool {
+    let n = locator.page_number().unwrap_or(1);
     let mut paras: Vec<String> = Vec::new();
     let mut cur = String::new();
     for line in text.lines() {
@@ -115,7 +206,7 @@ fn page(n: u32, text: &str, sink: &mut Sink) -> bool {
     }
     for p in paras {
         let ok = sink.push(Block {
-            locator: Locator::Page { page: n },
+            locator: locator.clone(),
             kind: BlockKind::Page,
             text: p,
             context: None,

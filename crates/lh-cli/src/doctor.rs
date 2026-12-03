@@ -378,7 +378,9 @@ pub(crate) fn signing_check(
     service_installed: bool,
 ) -> Check {
     use lh_platform::signing::Signature;
-    const FIX: &str = "build with `scripts/build-dev.sh` (it runs `scripts/dev-sign.sh`; once: `scripts/dev-cert.sh`), then `lh service update`";
+    // `lh service update` signs the pinned copy of any build, including a plain `cargo build`
+    // (change keychain-single-item-vault), so the hint no longer asks for build-dev.sh.
+    const FIX: &str = "run `lh service update`: it signs the service's copy of lhd with the «Little Helper Dev» identity (create it once with `scripts/dev-cert.sh`)";
     if os != lh_platform::paths::Os::Macos {
         return check(
             "signing",
@@ -419,7 +421,7 @@ pub(crate) fn signing_check(
                     "signing",
                     CheckStatus::Ok,
                     format!(
-                        "lhd ({p}) is {kind}; fine without the service, before `lh service install` use `scripts/build-dev.sh`"
+                        "lhd ({p}) is {kind}; fine without the service, `lh service install` signs its copy (once: `scripts/dev-cert.sh`)"
                     ),
                 )
             }
@@ -635,7 +637,8 @@ mod tests {
         let adhoc = || Ok(parse_codesign_display("Identifier=lhd\nSignature=adhoc\n"));
         let c = signing_check(Os::Macos, Some((lhd, adhoc())), true);
         assert_eq!((c.id.as_str(), c.status), ("signing", CheckStatus::Warn));
-        assert!(c.message.contains("scripts/dev-sign.sh"), "{}", c.message);
+        assert!(c.message.contains("lh service update"), "{}", c.message);
+        assert!(c.message.contains("scripts/dev-cert.sh"), "{}", c.message);
         let c = signing_check(Os::Macos, Some((lhd, adhoc())), false);
         assert_eq!(c.status, CheckStatus::Ok, "{}", c.message);
         assert!(c.message.contains("ad-hoc"), "{}", c.message);

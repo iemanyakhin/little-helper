@@ -57,6 +57,46 @@ impl Timing {
     }
 }
 
+/// What the EventKit observer has seen since the daemon started (`GET /v1/calendar/watch`,
+/// `lh calendar watch --test`; change fix-known-issues-2026-12). Updated from the thread that
+/// EventKit posts the notification on, so plain atomics.
+#[derive(Debug, Default)]
+pub struct WatchStats {
+    watching: std::sync::atomic::AtomicBool,
+    notifications: std::sync::atomic::AtomicU64,
+    /// Microseconds since the Unix epoch of the last notification; 0 for none.
+    last_us: std::sync::atomic::AtomicI64,
+}
+
+impl WatchStats {
+    /// Record one change notification (logs «calendar change notification received»).
+    pub fn received(&self) {
+        use std::sync::atomic::Ordering;
+        let n = self.notifications.fetch_add(1, Ordering::SeqCst) + 1;
+        self.last_us
+            .store(jiff::Timestamp::now().as_microsecond(), Ordering::SeqCst);
+        tracing::info!(count = n, "calendar change notification received");
+    }
+
+    pub fn set_watching(&self, on: bool) {
+        self.watching.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The wire form.
+    pub fn status(&self) -> lh_proto::calendar::CalendarWatchStatus {
+        use std::sync::atomic::Ordering;
+        let last = self.last_us.load(Ordering::SeqCst);
+        lh_proto::calendar::CalendarWatchStatus {
+            watching: self.watching.load(Ordering::SeqCst),
+            notifications: self.notifications.load(Ordering::SeqCst),
+            last_notification: (last != 0)
+                .then(|| jiff::Timestamp::from_microsecond(last).ok())
+                .flatten()
+                .map(|t| t.to_string()),
+        }
+    }
+}
+
 /// When an account is checked next, and how many checks failed in a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Due {
@@ -128,17 +168,20 @@ async fn start_watch(cal: &Arc<Calendar>, tx: &mpsc::UnboundedSender<()>) -> boo
     }
     let es = cal.backends().event_store.clone();
     let tx = tx.clone();
+    let stats = cal.watch_stats().clone();
     let r = tokio::task::spawn_blocking(move || {
         if es.status() != Access::FullAccess {
             return Err(EventStoreError::PermissionDenied(es.status()));
         }
         es.watch(Arc::new(move || {
+            stats.received();
             let _ = tx.send(());
         }))
     })
     .await;
     match r {
         Ok(Ok(())) => {
+            cal.watch_stats().set_watching(true);
             tracing::info!("calendar: watching EventKit changes");
             true
         }
@@ -224,6 +267,64 @@ async fn poll_due(cal: &Arc<Calendar>, due: &mut HashMap<String, Due>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// calendar-read "Notification refreshes after the debounce" (the wait): one notification
+    /// ends the wait after the quiet time; a steady stream ends it at `debounce_max`; queued
+    /// notifications of the burst are consumed.
+    #[tokio::test]
+    async fn debounce_waits_for_quiet_time_at_most_max() {
+        let t = Timing {
+            debounce: Duration::from_millis(80),
+            debounce_max: Duration::from_millis(400),
+            ..Timing::fast()
+        };
+        // quiet: returns after about one debounce
+        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+        let start = std::time::Instant::now();
+        debounce(&mut rx, t).await;
+        let took = start.elapsed();
+        assert!(took >= Duration::from_millis(75), "{took:?}");
+        assert!(took < Duration::from_millis(390), "{took:?}");
+
+        // queued burst: consumed, then one quiet time
+        for _ in 0..5 {
+            tx.send(()).unwrap();
+        }
+        debounce(&mut rx, t).await;
+        assert!(rx.try_recv().is_err(), "the burst is consumed");
+
+        // a steady stream every 20 ms: cut at debounce_max
+        let sender = tx.clone();
+        let feeder = tokio::spawn(async move {
+            loop {
+                if sender.send(()).is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let start = std::time::Instant::now();
+        debounce(&mut rx, t).await;
+        let took = start.elapsed();
+        feeder.abort();
+        assert!(took >= Duration::from_millis(390), "{took:?}");
+        assert!(took < Duration::from_millis(2000), "{took:?}");
+    }
+
+    /// The self-test counters (`GET /v1/calendar/watch`).
+    #[test]
+    fn watch_stats_count_notifications() {
+        let s = WatchStats::default();
+        let st = s.status();
+        assert!(!st.watching && st.notifications == 0 && st.last_notification.is_none());
+        s.set_watching(true);
+        s.received();
+        s.received();
+        let st = s.status();
+        assert!(st.watching);
+        assert_eq!(st.notifications, 2);
+        assert!(st.last_notification.is_some());
+    }
 
     /// calendar-read "Errors back off" (the waits).
     #[test]

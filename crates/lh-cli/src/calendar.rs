@@ -1,11 +1,13 @@
-//! `lh calendar list|events|connect|disconnect|sync` (spec: cli-calendar).
+//! `lh calendar list|events|connect|disconnect|sync|watch` (spec: cli-calendar).
 
 use std::io::{BufRead, IsTerminal};
 use std::process::ExitCode;
 
 use clap::Subcommand;
 use lh_client::{Daemon, Error as Failure};
-use lh_proto::calendar::{CalendarEvent, CalendarEvents, CalendarIssue, NewCalendarAccount};
+use lh_proto::calendar::{
+    CalendarEvent, CalendarEvents, CalendarIssue, CalendarWatchStatus, NewCalendarAccount,
+};
 
 use crate::chat::report;
 
@@ -46,6 +48,16 @@ pub enum CalendarCommand {
     Disconnect { id: String },
     /// Re-read calendars and the next two weeks now.
     Sync,
+    /// Whether the daemon observes Calendar.app changes and how many change notifications it
+    /// received. With `--test`: wait until you change an event in Calendar.app.
+    Watch {
+        /// Wait for a new change notification (exit 0) or the timeout (exit 1).
+        #[arg(long)]
+        test: bool,
+        /// Seconds `--test` waits.
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -85,6 +97,7 @@ pub async fn run(base: &str, cmd: CalendarCommand) -> ExitCode {
             println!("Disconnected {id}; its cached events and password are deleted.");
             ExitCode::SUCCESS
         }),
+        CalendarCommand::Watch { test, timeout } => watch(&d, test, timeout).await,
         CalendarCommand::Sync => d.calendar_sync().await.map(|s| {
             for a in &s.accounts {
                 println!(
@@ -306,6 +319,49 @@ async fn connect(d: &Daemon, source: ConnectSource) -> Result<ExitCode, Failure>
         println!("  {}  {}", c.id, c.name);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn watch_line(w: &CalendarWatchStatus) -> String {
+    format!(
+        "EventKit observer: {}; change notifications received: {}{}",
+        if w.watching { "on" } else { "off" },
+        w.notifications,
+        w.last_notification
+            .as_deref()
+            .map(|t| format!(" (last {t})"))
+            .unwrap_or_default()
+    )
+}
+
+/// `lh calendar watch [--test]` (change fix-known-issues-2026-12): the self-test of EventKit
+/// change notifications. Only reads the daemon's counters; never touches EventKit itself.
+async fn watch(d: &Daemon, test: bool, timeout: u64) -> Result<ExitCode, Failure> {
+    let w: CalendarWatchStatus = d.get("/v1/calendar/watch").await?;
+    println!("{}", watch_line(&w));
+    if !test {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !w.watching {
+        println!(
+            "The observer starts once an EventKit account is connected with full access (lh calendar connect eventkit); calendar changes are then also re-read every calendar.eventkit_refresh_minutes."
+        );
+        return Ok(ExitCode::from(1));
+    }
+    println!("Now add, move or delete an event in Calendar.app (waiting up to {timeout} s)…");
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(timeout) {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let now: CalendarWatchStatus = d.get("/v1/calendar/watch").await?;
+        if now.notifications > w.notifications {
+            println!("calendar change notification received");
+            println!("{}", watch_line(&now));
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+    println!(
+        "No change notification within {timeout} s. Live updates still work through the periodic re-read (calendar.eventkit_refresh_minutes); look for «calendar change notification received» in `lh service logs`."
+    );
+    Ok(ExitCode::from(1))
 }
 
 #[cfg(test)]
