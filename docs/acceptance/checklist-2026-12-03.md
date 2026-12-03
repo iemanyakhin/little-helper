@@ -79,12 +79,12 @@ cd ~/Projects/little-helper && export PATH="$HOME/.cargo/bin:$PATH" && alias lh=
 - [ ] Telegram: утренняя сводка в 09:00 пришла с встречами
 - [ ] Codex: проект по шаблону `code` во временной папке, `lh code <проект> "добавь README"` — работает (если токен не принят — в `codex.yaml` поставить `auth: codex`)
 - [ ] Даты на ChatGPT без «размышления»: `lh eval temporal -m chatgpt/gpt-6-luna --pipeline-only` — без ошибки 400, точность ≥ 8/12 на трудных
-- [ ] Аватар бота: @BotFather → `/setuserpic` → `docs/design/icon/telegram-avatar-640.png`
+- [x] Аватар бота (поставлен пользователем 2026-12-03): @BotFather → `/setuserpic` → `docs/design/icon/telegram-avatar-640.png`
 
 ## 8. Витрина
 
 - [x] README на https://github.com/iemanyakhin/little-helper — русский текст, 8 скриншотов
-- [ ] `scripts/build-dmg.sh` → открыть `.dmg` → правой кнопкой «Открыть» → приложение запускается
+- [x] (запускал пользователь 2026-12-03) `scripts/build-dmg.sh` → открыть `.dmg` → правой кнопкой «Открыть» → приложение запускается
 - [x] Материалы `~/Documents/little-helper-private/research/video-60s-script.md` и `habr-article-1-outline.md` сверены с `media-promotion.md`
 
 ## 9. Решения за вами
