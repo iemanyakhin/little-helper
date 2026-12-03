@@ -17,8 +17,8 @@ use lh_models::{ChatRequest, Message};
 use lh_proto::calendar::CalendarEvent;
 use lh_proto::people::{
     AcceptProposal, AliasChange, InteractionSource, InteractionView, MergedEntity, NewInteraction,
-    NewPerson, PeopleList, PeopleProposal, PersonDetail, PersonPatch, PersonRef, PersonSummary,
-    ProposalAccepted, ProposedFact, ProposedPerson, Resolved,
+    NewPerson, PeopleList, PeopleProposal, PersonDetail, PersonPatch, PersonPrep, PersonRef,
+    PersonSummary, ProposalAccepted, ProposedFact, ProposedPerson, Resolved,
 };
 use lh_proto::{MemoryFact, TaskItem};
 use serde_json::{Value, json};
@@ -38,6 +38,52 @@ pub const PAST_DAYS: i64 = 365;
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Longest capture text in characters.
 pub const MAX_CAPTURE_CHARS: usize = 2000;
+/// Facts and interactions in a meeting brief.
+const PREP_FACTS: usize = 10;
+const PREP_RECENT: usize = 3;
+const PREP_SYSTEM: &str = "Ты помогаешь подготовиться к встрече с человеком. По карточке ниже напиши summary — 2–3 коротких предложения по-русски: кто это и что сейчас важно, — и topics — 2–4 темы, которые стоит обсудить. Используй только факты из карточки, ничего не выдумывай; даты не пересчитывай.";
+
+/// The JSON answer of the meeting brief model.
+pub fn prep_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string"},
+            "topics": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["summary", "topics"],
+        "additionalProperties": false
+    })
+}
+
+/// `(summary, topics)` from the model answer; `None` when it is not the asked JSON.
+pub fn parse_prep(answer: &str) -> Option<(String, Vec<String>)> {
+    let t = answer.trim();
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .map(|x| x.trim_end_matches("```"))
+        .unwrap_or(t);
+    let v: Value = serde_json::from_str(t.trim()).ok()?;
+    let summary = v.get("summary")?.as_str()?.trim().to_string();
+    if summary.is_empty() {
+        return None;
+    }
+    let topics = v
+        .get("topics")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .take(4)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((summary, topics))
+}
 
 #[derive(Debug)]
 pub enum PeopleError {
@@ -638,6 +684,85 @@ impl People {
         let id = Self::pick(&snap.dir, r, None)?;
         snap.detail(&id)
             .ok_or_else(|| PeopleError::NotFound(format!("«{r}» not found")))
+    }
+
+    /// `POST /v1/people/{ref}/prepare` (change people-ux-p1): the next meeting, facts, open
+    /// waiting items and the last interactions are picked by code; the chat model only
+    /// phrases a short summary and what to discuss. Private persons go only to a local model.
+    pub async fn prepare(&self, r: &str) -> Result<PersonPrep> {
+        let snap = self.snapshot().await?;
+        let id = Self::pick(&snap.dir, r, None)?;
+        let d = snap
+            .detail(&id)
+            .ok_or_else(|| PeopleError::NotFound(format!("«{r}» not found")))?;
+        let mut prep = PersonPrep {
+            person: d.person.clone(),
+            meeting: d.upcoming.first().cloned(),
+            facts: d.facts.iter().take(PREP_FACTS).cloned().collect(),
+            waiting: d.waiting.clone(),
+            recent: d.interactions.iter().take(PREP_RECENT).cloned().collect(),
+            summary: None,
+            topics: Vec::new(),
+            model: None,
+            note: None,
+        };
+        let Some(threads) = self.threads.get().and_then(std::sync::Weak::upgrade) else {
+            prep.note = Some("модель недоступна".into());
+            return Ok(prep);
+        };
+        let Some(model) = threads
+            .settings()
+            .current()
+            .default_model
+            .or_else(|| crate::memory::extraction_model(&threads))
+            .filter(|m| !m.trim().is_empty())
+        else {
+            prep.note = Some("модель не выбрана — показано то, что известно".into());
+            return Ok(prep);
+        };
+        let local = threads.models().is_local(&model);
+        let Some(card) = snap.card_for_model(&id, local) else {
+            prep.note = Some(
+                "человек личный: сводку пишет только локальная модель — показано то, что известно"
+                    .into(),
+            );
+            return Ok(prep);
+        };
+        let mut text = card;
+        if let Some(m) = &prep.meeting {
+            text.push_str(&format!("\nближайшая встреча: {} {}", m.start, m.title));
+        }
+        let req = ChatRequest {
+            model: model.clone(),
+            system: Some(format!(
+                "{PREP_SYSTEM}\n\n{}",
+                threads.time().context_block("").await
+            )),
+            messages: vec![Message::user(&text)],
+            response_schema: Some(prep_schema()),
+            ..ChatRequest::default()
+        };
+        let answer = tokio::time::timeout(
+            CAPTURE_TIMEOUT,
+            crate::temporal::collect(threads.models().stream(req)),
+        )
+        .await;
+        match answer {
+            Ok(Ok(a)) => match parse_prep(&a) {
+                Some((summary, topics)) => {
+                    prep.summary = Some(summary);
+                    prep.topics = topics;
+                    prep.model = Some(model);
+                }
+                None => prep.note = Some("модель ответила не по форме".into()),
+            },
+            Ok(Err(e)) => {
+                tracing::warn!("people prepare: {e}");
+                prep.note = Some("модель не ответила — показано то, что известно".into());
+            }
+            Err(_) => prep.note = Some("модель не ответила вовремя".into()),
+        }
+        Ok(prep)
     }
 
     async fn detail_of(&self, id: &str) -> Result<PersonDetail> {

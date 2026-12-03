@@ -1,10 +1,12 @@
-import { Pin } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { MoreHorizontal, Pin } from 'lucide-react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useData } from '@/app/data'
 import { Extended } from '@/app/mode'
 import { navigate } from '@/app/route'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { toast } from '@/components/ui/toast'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -22,25 +24,23 @@ const TABS = 'lh-tabs h-auto w-full justify-start gap-4 rounded-none bg-transpar
 const TAB =
   'h-auto rounded-none bg-transparent px-0 py-2 shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none'
 
+export type MemoryTab = 'facts' | 'people' | 'proposed'
+
 /**
- * Memory screen (memory-ui "Memory screen", "Review queue in the app"): facts with search,
- * kind filter, edit / forget / pin / private / history / erase; proposed facts to accept
- * (text editable) or reject. `highlight` comes from «Использованы факты» in the chat.
+ * Memory screen (memory-ui "Memory screen", "Review queue in the app"; change memory-ux-p1):
+ * tabs «Факты · Люди · Предложено запомнить» (nav-v2), facts with search and kind filter, one
+ * button «Исправить» and a «…» menu (pin, private, history, «Больше не учитывать», «Удалить
+ * навсегда…»); proposed facts to accept (text editable) or reject. `highlight` comes from
+ * «Использованы факты» in the chat. `people` is the people list (its own screen component).
  */
-export function MemoryPage({ highlight }: { highlight: string | null }) {
+export function MemoryPage({ highlight, tab = 'facts', people }: { highlight: string | null; tab?: MemoryTab; people?: ReactNode }) {
   const { setPending } = useData()
   const [m, box] = useBox(() =>
     createMemory(invoke, { openThread: (threadId, seq) => navigate({ page: 'chat', threadId, seq }) }),
   )
   const [banner, setBanner] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [tab, setTab] = useState('facts')
-  // a link to a fact shows it: on the facts tab, without a search hiding it
-  const [shown, setShown] = useState(highlight)
-  if (shown !== highlight) {
-    setShown(highlight)
-    if (highlight) setTab('facts')
-  }
+  const setTab = (v: string) => navigate(v === 'people' ? { page: 'people' } : { page: 'memory', proposed: v === 'proposed' })
   const [editing, setEditing] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState<ReadonlySet<string>>(new Set())
   const [erasing, setErasing] = useState<MemoryFact | null>(null)
@@ -109,10 +109,14 @@ export function MemoryPage({ highlight }: { highlight: string | null }) {
           <TabsTrigger className={TAB} value="facts">
             {t.memoryFacts}
           </TabsTrigger>
+          <TabsTrigger className={TAB} value="people">
+            {t.memoryTabPeople}
+          </TabsTrigger>
           <TabsTrigger className={TAB} value="proposed">
             {t.memoryProposed} ({m.candidates.length})
           </TabsTrigger>
         </TabsList>
+        <TabsContent value="people">{tab === 'people' && people}</TabsContent>
         <TabsContent value="facts">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Input
@@ -208,7 +212,7 @@ export function MemoryPage({ highlight }: { highlight: string | null }) {
                 void act(() => m.erase(id))
               }}
             >
-              {t.memoryErase}
+              {t.memoryEraseConfirm}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -279,21 +283,36 @@ function FactCard({
         <Button size="sm" onClick={onEdit}>
           {t.memoryEdit}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void act(() => m.forget(f.id))}>
-          {t.memoryForget}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => void act(() => m.setPinned(f.id, !f.pinned))}>
-          {f.pinned ? t.memoryUnpin : t.memoryPin}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => void act(() => m.setPrivate(f.id, !f.private))}>
-          {f.private ? t.memoryMakePublic : t.memoryMakePrivate}
-        </Button>
-        <Button size="sm" variant="ghost" aria-expanded={historyOpen} onClick={onHistory}>
-          {historyOpen ? t.memoryHideHistory : t.memoryHistory}
-        </Button>
-        <Button size="sm" variant="ghost" className="text-danger-fg" onClick={onErase}>
-          {t.memoryErase}
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon" variant="ghost" aria-label={t.memoryMore(f.text)} data-testid="fact-more">
+              <MoreHorizontal aria-hidden className="size-4" strokeWidth={1.5} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem onSelect={() => void act(() => m.setPinned(f.id, !f.pinned))}>
+              {f.pinned ? t.memoryUnpin : t.memoryPin}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void act(() => m.setPrivate(f.id, !f.private))}>
+              {f.private ? t.memoryMakePublic : t.memoryMakePrivate}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onHistory}>{historyOpen ? t.memoryHideHistory : t.memoryHistory}</DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                void act(async () => {
+                  await m.forget(f.id)
+                  toast({ title: t.memoryForgotten(f.text) })
+                })
+              }
+            >
+              {t.memoryForget}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="danger" onSelect={onErase}>
+              {t.memoryErase}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {history && (
         <ol className="mt-3 mb-0 flex flex-col gap-1 border-l border-line pl-4 text-small" aria-label={t.memoryHistory}>

@@ -5,7 +5,8 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/chat/new/<projectId>'   new chat in a workspace project (add-chat-organization)
 //   '#/chat/archive'           the chat list shows the archive
 //   '#/chat/<id>[/<seq>]'      a thread (scrolled to event <seq>, from a fact's source link)
-//   '#/memory[/<factId>]'      Memory (the fact highlighted)
+//   '#/memory[/<factId>]'      Memory (the fact highlighted); '#/memory/proposed' its third tab
+//   '#/system'                 «Система» (Extended; its tabs are the Extended routes below, nav-v2)
 //   '#/settings', '#/components'
 //   '#/welcome'                                               (first-run wizard, add-onboarding-wizard)
 //   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
@@ -32,10 +33,11 @@ export type Page =
   | 'people'
   | 'person'
   | 'welcome'
+  | 'system'
   | (typeof SIMPLE_PAGES)[number]
   | ExtendedPage
 
-const PLAIN: readonly string[] = ['settings', 'components', 'review', 'welcome', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
+const PLAIN: readonly string[] = ['settings', 'components', 'review', 'welcome', 'system', ...SIMPLE_PAGES, ...EXTENDED_PAGES]
 
 export interface Route {
   page: Page
@@ -48,6 +50,8 @@ export interface Route {
   personId?: string
   /** Search query (`search`). */
   query?: string
+  /** Memory shows «Предложено запомнить» (`#/memory/proposed`). */
+  proposed?: boolean
   /** Settings section (`#/settings/<section>`). */
   section?: string
   /** New chat in this workspace project (`chat`). */
@@ -70,6 +74,7 @@ export function parseRoute(hash: string): Route {
     })
   switch (parts[0]) {
     case 'memory':
+      if (parts[1] === 'proposed') return { page: 'memory', proposed: true }
       return parts[1] ? { page: 'memory', factId: parts[1] } : { page: 'memory' }
     case 'goals':
       return parts[1] ? { page: 'goal', goalId: parts[1] } : { page: 'goals' }
@@ -103,7 +108,7 @@ export function href(r: Route): string {
       if (r.newIn) return `#/chat/new/${e(r.newIn)}`
       return r.archive ? '#/chat/archive' : '#/chat'
     case 'memory':
-      return r.factId ? `#/memory/${e(r.factId)}` : '#/memory'
+      return r.factId ? `#/memory/${e(r.factId)}` : r.proposed ? '#/memory/proposed' : '#/memory'
     case 'goals':
       return '#/goals'
     case 'goal':

@@ -8,6 +8,7 @@ import { invoke, type AcceptRequest, type ClarifyEdit, type ClarifyPart, type Cl
 import { commandError, shortTime } from '@/lib/chat/format'
 import { t } from '@/strings'
 import { oldestDays } from './today-page'
+import { captureText } from '@/lib/capture'
 
 /** The parts of a suggestion: `parts` of a split card, else the flat fields as one part. */
 export const partsOf = (s: ClarifySuggestion): ClarifyPart[] => (s.parts?.length ? s.parts : [s])
@@ -27,7 +28,7 @@ function resolvedText(s: ClarifySuggestion): string {
  */
 export function InboxPage() {
   const { refreshInbox } = useData()
-  const { data, setData, error } = useLoad(async () => {
+  const { data, setData, error, reload } = useLoad(async () => {
     const [items, cards] = await Promise.all([invoke('inbox_list', { status: 'inbox' }), invoke('inbox_suggestions')])
     return { items, suggestions: Object.fromEntries(cards.map((c) => [c.item.id, c.suggestion])) as Record<string, ClarifySuggestion> }
   })
@@ -98,6 +99,12 @@ export function InboxPage() {
         ) : undefined
       }
     >
+      <CaptureField
+        onChange={() => {
+          reload()
+          void refreshInbox()
+        }}
+      />
       {(error || actionError) && <ErrorLine text={(error || actionError)!} />}
       {data && !data.items.length && (
         <Empty>
@@ -310,5 +317,37 @@ function Card({
         </div>
       )}
     </li>
+  )
+}
+
+/**
+ * «Записать мысль…» (change quick-capture-field): one line at the top of the Inbox; Enter
+ * stores the text as is, the toast offers «Открыть» and «Отменить».
+ */
+export function CaptureField({ onChange }: { onChange: () => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!text.trim() || busy) return
+    setBusy(true)
+    const it = await captureText(text, onChange)
+    setBusy(false)
+    if (it) setText('')
+  }
+  return (
+    <form className="mb-4 flex items-center gap-2" onSubmit={(e) => void submit(e)} data-testid="capture-field">
+      <Input
+        className="flex-1"
+        aria-label={t.captureField}
+        aria-description={t.captureHint}
+        placeholder={t.captureField}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <Button type="submit" disabled={busy || !text.trim()}>
+        {t.captureBtn}
+      </Button>
+    </form>
   )
 }

@@ -282,7 +282,7 @@ impl Tool for TaskAdd {
     }
 
     fn description(&self) -> &str {
-        "Add one task directly to a list (the user approves it first): list next (default), waiting (needs waiting_on), someday or reference. Title: the next physical action, verb first, in the user's language. project: the outcome it belongs to (found or created). due and defer_until: an ISO date or the time phrase as the user said it (\"в пятницу\"); code computes the date, never compute it yourself. For raw thoughts to sort later use inbox_add instead."
+        "Add one task directly to a list (it runs at once; the user can undo it): list next (default), waiting (needs waiting_on), someday or reference. Title: the next physical action, verb first, in the user's language. project: the outcome it belongs to (found or created). due and defer_until: an ISO date or the time phrase as the user said it (\"в пятницу\"); code computes the date, never compute it yourself. For raw thoughts to sort later use inbox_add instead."
     }
 
     fn parameters(&self) -> Value {
@@ -307,6 +307,10 @@ impl Tool for TaskAdd {
 
     fn risk(&self) -> Risk {
         Risk::Write
+    }
+
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        true
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
@@ -373,6 +377,13 @@ impl Tool for TaskAdd {
                 .create(with_thread_project(new_task(&args)?, ctx))
                 .await
                 .map_err(|e| e.to_string())?;
+            ctx.done.push(
+                tr!(ctx.lang, "done.task_add", title = it.title),
+                Some(crate::undo::UndoOp::TaskDelete {
+                    id: it.id.clone(),
+                    updated_at: it.updated_at.clone(),
+                }),
+            );
             Ok(item_json(&it).to_string())
         })
     }
@@ -452,7 +463,7 @@ impl Tool for TaskUpdate {
     }
 
     fn description(&self) -> &str {
-        "Change one task (the user approves first), one kind of change per call: done=true completes it; list moves it (next, waiting with waiting_on, someday, reference, trashed; a done task reopens with next); defer_until hides it until a date (ISO or the user's phrase; empty clears); or edit fields (title, context, project outcome of an existing project, due, energy, estimate_min, waiting_on; empty string clears). Dates are computed by code. After completing, if the result says project_stalled, propose the project's next action."
+        "Change one task (it runs at once; the user can undo it), one kind of change per call: done=true completes it; list moves it (next, waiting with waiting_on, someday, reference, trashed; a done task reopens with next); defer_until hides it until a date (ISO or the user's phrase; empty clears); or edit fields (title, context, project outcome of an existing project, due, energy, estimate_min, waiting_on; empty string clears). Dates are computed by code. After completing, if the result says project_stalled, propose the project's next action."
     }
 
     fn parameters(&self) -> Value {
@@ -479,6 +490,10 @@ impl Tool for TaskUpdate {
 
     fn risk(&self) -> Risk {
         Risk::Write
+    }
+
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        true
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
@@ -560,13 +575,16 @@ impl Tool for TaskUpdate {
         Ok(Some(what))
     }
 
-    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let id = id_arg(&args)?;
             let t = &self.0;
             let e = |e: crate::tasks::TasksError| e.to_string();
+            let before = t.get(&id).await.map_err(e)?;
+            let mut key = "done.task_update";
             let out = match change(&args)? {
                 Change::Complete => {
+                    key = "done.task_complete";
                     let c = t.complete(&id).await.map_err(e)?;
                     json!({
                         "item": item_json(&c.item),
@@ -587,6 +605,16 @@ impl Tool for TaskUpdate {
                     item_json(&t.patch(&id, p).await.map_err(e)?)
                 }
             };
+            let after = t.get(&id).await.map_err(e)?;
+            if after.updated_at != before.updated_at {
+                ctx.done.push(
+                    tr!(ctx.lang, key, title = after.title),
+                    Some(crate::undo::UndoOp::TaskRestore {
+                        before: Box::new(before),
+                        updated_at: after.updated_at,
+                    }),
+                );
+            }
             Ok(out.to_string())
         })
     }

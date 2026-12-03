@@ -2,6 +2,7 @@ import { Lock } from 'lucide-react'
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { invoke } from '@/lib/api'
+import { captureText } from '@/lib/capture'
 import { commandScore, otherLayout } from '@/lib/fuzzy'
 import { sr, type SearchAllGroup, type SearchAllItem } from '@/lib/search'
 import type { Command } from '@/lib/types'
@@ -172,7 +173,11 @@ export function CommandPalette({ open, onOpenChange, onRun, productivity = true 
       out.push({
         id: 'actions',
         title: t.paletteActions,
-        rows: [{ key: 'search-docs', title: docs.title, shortcut: '↵', run: close(() => onRun(docs)) }],
+        rows: [
+          { key: 'search-docs', title: docs.title, shortcut: '↵', run: close(() => onRun(docs)) },
+          // «Записать: …» (quick-capture-field): the typed text goes to the Inbox as is
+          { key: 'capture', title: t.captureRow(q), run: close(() => void captureText(q)) },
+        ],
       })
     }
     return out

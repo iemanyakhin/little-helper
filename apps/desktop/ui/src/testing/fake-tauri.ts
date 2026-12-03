@@ -78,6 +78,8 @@ export interface FakeOptions {
   }
   /** Active task projects (composer project picker, `@` picker). */
   projects?: { id: string; outcome: string }[]
+  /** `allow_project` grants (`project_grants`, change undoable-actions). */
+  projectGrants?: { workspace_id: string; tool: string; granted_at: string }[]
   /** `brief_today` (absent: no brief yet). */
   brief?: { text: string; created_at: string; trigger?: string; source?: string; model?: string }
   /** Reminders as `GET /v1/reminders` returns them (missing fields filled in). */
@@ -1164,6 +1166,12 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       }
       case 'resolve_approval': {
         const r = waiting.get(a.callId as string)
+        // a seeded journal: the card is answered in the journal only
+        const seeded = !r && (events.get(a.threadId as string) ?? []).find((e) => e.type === 'approval_requested' && e.call_id === a.callId)
+        if (seeded) {
+          push(a.threadId as string, { type: 'approval_resolved', turn_id: seeded.turn_id, call_id: a.callId, tool: seeded.tool, decision: a.decision })
+          return a.decision
+        }
         if (!r) throw err('not_found', 'no pending approval')
         waiting.delete(a.callId as string)
         r(a.decision as string)
@@ -1564,6 +1572,38 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       }
       case 'projects_list':
         return (opts.projects ?? []).map((p) => ({ ...p, status: 'active', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z' }))
+      case 'inbox_delete':
+        if (!inbox.delete(a.id as string)) throw err('not_found', 'no such item')
+        return { id: a.id }
+      case 'undo_action': {
+        for (const [tid, list] of events) {
+          const done = list.find((e) => e.type === 'action_done' && e.undo_id === a.id)
+          if (!done) continue
+          if (list.some((e) => e.type === 'action_undone' && e.undo_id === a.id)) throw err('already_undone', 'already undone')
+          push(tid, { type: 'action_undone', undo_id: a.id, call_id: done.call_id, summary: done.summary })
+          return { id: a.id, thread_id: tid, turn_id: done.turn_id, call_id: done.call_id, tool: done.tool, summary: done.summary, created_at: now(), expires_at: now(), undone_at: now() }
+        }
+        throw err('not_found', 'no such action')
+      }
+      case 'undo_list':
+        return { entries: [] }
+      case 'project_grants':
+        return { grants: (opts.projectGrants ?? []).filter((g) => g.workspace_id === a.workspaceId) }
+      case 'revoke_project_grant':
+        opts.projectGrants = (opts.projectGrants ?? []).filter((g) => !(g.workspace_id === a.workspaceId && g.tool === a.tool))
+        return null
+      case 'person_prepare': {
+        const d = personDetail(resolvePerson(String(a.id)))
+        return {
+          person: d.person,
+          meeting: d.upcoming[0],
+          facts: d.facts.slice(0, 10),
+          waiting: d.waiting,
+          recent: d.interactions.slice(0, 3),
+          ...(d.person.private ? { note: 'человек личный: сводку пишет только локальная модель — показано то, что известно' } : { summary: `${d.person.name}: сводка от модели.`, topics: ['сроки'], model: 'fake/echo' }),
+          topics: d.person.private ? [] : ['сроки'],
+        }
+      }
       case 'inbox_capture': {
         const text = String(a.text ?? '').trim()
         if (!text) throw err('invalid_request', 'empty text')

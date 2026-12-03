@@ -71,6 +71,7 @@ impl IntoResponse for ThreadsError {
                 error(StatusCode::BAD_REQUEST, "invalid_request", m.clone())
             }
             ThreadsError::Forbidden(m) => error(StatusCode::FORBIDDEN, "forbidden", m.clone()),
+            ThreadsError::Conflict(code, m) => error(StatusCode::CONFLICT, code, m.clone()),
             ThreadsError::Internal(m) => {
                 tracing::error!("internal error: {m}");
                 error(

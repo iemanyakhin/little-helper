@@ -1,9 +1,11 @@
+import { Folder, MessageSquare } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@/components/lh/icons'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { invoke, type ComposerCommands, type ContextRef, type Project } from '@/lib/api'
 import * as c from '@/lib/chat/composer'
+import { ch } from '@/lib/chat/threads'
 import { cn } from '@/lib/utils'
 import { pj, type Workspace } from '@/lib/workspaces'
 import { t } from '@/strings'
@@ -345,15 +347,19 @@ export function choiceLabel(c: ProjectChoice | null): string | null {
 }
 
 /**
- * The project chip of the composer bar (spec: workspace-links, "Thread linked to a project"):
- * none by default; the picker lists workspace projects («Проекты», each with its linked
- * outcomes), then outcomes linked to no project («Результаты»).
+ * The project chip in the chat header (spec: workspace-links, "Thread linked to a project";
+ * nav-v2: the only project picker of a chat): none by default; the picker lists workspace
+ * projects («Проекты», each with its linked outcomes), then outcomes linked to no project
+ * («Результаты»).
  */
 export function ProjectPicker({
   current,
   outcomes,
   onPick,
+  chip = false,
 }: {
+  /** The header chip look (folder or chat icon, «Без проекта»). */
+  chip?: boolean
   current: ProjectChoice | null
   /** Task projects exist (the productivity module is on). */
   outcomes: boolean
@@ -391,10 +397,18 @@ export function ProjectPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="composer-project" aria-label={`${t.projectLabel(label)}. ${t.projectPick}`}>
-          <Icon name="folder" size={13} />
-          <span className="truncate">{label ?? t.projectNone}</span>
-        </Button>
+        {chip ? (
+          <button type="button" className="proj-chip" title={ch.chipTitle} aria-label={`${ch.chipMenu}: ${label ?? ch.noProject}`}>
+            {current?.workspace || current?.outcome ? <Folder aria-hidden /> : <MessageSquare aria-hidden />}
+            {label ?? ch.noProject}
+            <span aria-hidden>▾</span>
+          </button>
+        ) : (
+          <Button type="button" variant="ghost" size="sm" className="composer-project" aria-label={`${t.projectLabel(label)}. ${t.projectPick}`}>
+            <Icon name="folder" size={13} />
+            <span className="truncate">{label ?? t.projectNone}</span>
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-1">
         <ul aria-label={t.projectPick} className="m-0 flex max-h-72 list-none flex-col gap-px overflow-auto p-0">

@@ -335,7 +335,10 @@ fn approve_from_another_terminal() {
         }
     };
     let parts: Vec<&str> = approve.split_whitespace().collect();
-    assert_eq!(parts[2], "allow|deny|allow-thread", "{approve}");
+    assert_eq!(
+        parts[2], "allow|deny|allow-thread|allow-project",
+        "{approve}"
+    );
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 0, "waits");
     env.lh()
         .args(["approve", parts[0], parts[1], "allow"])

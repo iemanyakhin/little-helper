@@ -579,7 +579,7 @@ async fn phrase_enables_the_module_after_confirmation() {
     );
     assert!(d.starts_with("Изменить настройки:"), "{d}");
     assert!(d.contains("Включается: Продуктивность и цели"), "{d}");
-    assert!(d.contains("Сегодня, Входящие, Действия, Цели"), "{d}");
+    assert!(d.contains("Сегодня, Входящие, Дела, Цели"), "{d}");
     assert!(d.contains("При выключении все данные сохраняются"), "{d}");
     // module tools are registered after the settings tools; they must still be listed
     assert!(d.contains("inbox_add") && d.contains("tasks_now"), "{d}");

@@ -29,7 +29,7 @@ impl Tool for ReminderAdd {
     }
 
     fn description(&self) -> &str {
-        "Set a reminder the user asked for («напомни завтра в 10 позвонить Олегу»); the user approves it first. text: what to remind of, in the user's words, without the time. when: the time phrase exactly as the user said it («завтра в 10», «в пятницу вечером») or an ISO date/datetime; code computes the moment, never compute it yourself. The reminder comes in the app and in Telegram when that channel is on."
+        "Set a reminder the user asked for («напомни завтра в 10 позвонить Олегу»); it is set at once; the user can undo it. text: what to remind of, in the user's words, without the time. when: the time phrase exactly as the user said it («завтра в 10», «в пятницу вечером») or an ISO date/datetime; code computes the moment, never compute it yourself. The reminder comes in the app and in Telegram when that channel is on."
     }
 
     fn parameters(&self) -> Value {
@@ -46,6 +46,10 @@ impl Tool for ReminderAdd {
 
     fn risk(&self) -> Risk {
         Risk::Write
+    }
+
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        true
     }
 
     fn prepare(&self, args: &Value) -> Result<Option<String>, String> {
@@ -73,9 +77,17 @@ impl Tool for ReminderAdd {
         Ok(Some(out.join("\n")))
     }
 
-    fn call<'a>(&'a self, args: Value, _ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
+    fn call<'a>(&'a self, args: Value, ctx: &'a ToolCtx) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
             let r = self.0.add(req(&args)).await.map_err(|e| e.to_string())?;
+            let when = match r.due.parse::<jiff::Timestamp>() {
+                Ok(t) => when_text(t, &self.0.now_for_preview(), ctx.lang),
+                Err(_) => r.when_text.clone().unwrap_or_else(|| r.due.clone()),
+            };
+            ctx.done.push(
+                tr!(ctx.lang, "done.reminder_add", when = when, text = r.text),
+                Some(crate::undo::UndoOp::ReminderCancel { id: r.id.clone() }),
+            );
             Ok(json!({"id": r.id, "text": r.text, "due": r.due, "status": r.status}).to_string())
         })
     }

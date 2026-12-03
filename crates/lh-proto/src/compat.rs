@@ -34,6 +34,7 @@ pub const FEATURES: &[&str] = &[
     SEARCH_ALL,
     CHATGPT_LOGIN,
     THREAD_ORGANIZATION,
+    UNDO,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -72,6 +73,8 @@ pub const CHATGPT_LOGIN: &str = "chatgpt_login";
 /// Pin, archive, soft delete and restore of threads, `GET /v1/threads/changes` (change
 /// add-chat-organization).
 pub const THREAD_ORGANIZATION: &str = "thread_organization";
+/// `GET /v1/undo`, `POST /v1/undo/{id}`, project grants (change undoable-actions).
+pub const UNDO: &str = "undo";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
 pub const SECRET_VAULT: &str = "secret_vault";
 

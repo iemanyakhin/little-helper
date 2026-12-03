@@ -180,6 +180,8 @@ pub struct GoalWrite {
     pub key_results: Vec<KeyResult>,
     pub delete_key_results: Vec<String>,
     pub checkin: Option<CheckIn>,
+    /// A check-in removed again (undo, change undoable-actions).
+    pub delete_checkin: Option<String>,
     pub analysis: Option<Analysis>,
     pub reflection: Option<Reflection>,
 }
@@ -274,6 +276,9 @@ impl Db {
                     ci.created_at
                 ],
             )?;
+        }
+        if let Some(id) = &w.delete_checkin {
+            tx.execute("DELETE FROM goal_checkins WHERE id = ?1", [id])?;
         }
         if let Some(a) = &w.analysis {
             tx.execute(

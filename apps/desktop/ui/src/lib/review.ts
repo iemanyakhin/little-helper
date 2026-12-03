@@ -88,8 +88,8 @@ export const pendingIn = (s: ReviewStep) =>
   s.entries.reduce((n, e) => n + (e.proposals ?? []).filter((p) => p.status === 'pending').length, 0)
 
 export const rv = {
-  title: 'Еженедельный обзор',
-  nav: 'Обзор',
+  title: 'Итоги недели',
+  nav: 'Итоги недели',
   lead: 'Пройдите шаги по порядку. Предложения посчитал код по вашим спискам; ничего не меняется, пока вы не примете.',
   start: 'Начать обзор',
   starting: 'Готовлю обзор…',

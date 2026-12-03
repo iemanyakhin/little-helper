@@ -231,6 +231,16 @@ impl Tool for OfficeEdit {
             })
             .await
             .map_err(|e| format!("office edit failed: {e}"))??;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            ctx.done.push(
+                lh_core::tr!(ctx.lang, "done.office_edit", name = name),
+                Some(crate::undo::UndoOp::OfficeUndo {
+                    version: v.id.clone(),
+                }),
+            );
             let short = &v.id[..12.min(v.id.len())];
             let mut out = format!(
                 "edited {}: {} change(s): {}.\nThe previous version is kept (version {short}); undo with `lh office undo {short}`.",

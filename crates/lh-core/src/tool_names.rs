@@ -153,7 +153,7 @@ pub const TOOLS: &[ToolName] = &[
     ),
     n(
         "memory_forget",
-        "Забыть факт",
+        "Больше не учитывать факт",
         "Forget a fact",
         "Помечает факт в памяти как неактуальный; история сохраняется.",
         "Marks a memory fact as no longer true; its history is kept.",
