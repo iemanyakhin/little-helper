@@ -22,6 +22,8 @@ openspec validate --all --strict
 
 Desktop UI (`apps/desktop/ui`, React; see its README): `npm ci && npm run lint && npm test && npm run build` there; `npm run test:e2e` needs `npx playwright install webkit`. Tokens come only from `docs/design/tokens/tokens.json` (`npm run tokens`).
 
+Integration tests of `lhd` and `lh-cli` live in one binary per crate: add a new file as a module under `crates/<crate>/tests/it/` (`use crate::common;`, list it in `it/main.rs`), not as `tests/<name>.rs` — each extra test binary links the whole crate again (~250 MB in debug). Only a test that needs its own process (installs a global tracing subscriber, mutates env vars or the cwd) stays a separate `tests/<name>.rs`. Run one file with `cargo test -p lhd --test it <file>::`.
+
 On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + `scripts/dev-sign.sh`): ad-hoc signed builds trigger a Keychain dialog after every rebuild, which blocks `lhd` running as a service. One-time setup by the user: `scripts/dev-cert.sh`, then "Always Allow" once per Keychain item. Never run `dev-cert.sh` or trigger Keychain dialogs from an agent. `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test it dev_signing::` exercises the scripts in a throwaway keychain (no dialogs). The service runs a pinned copy of `lhd` (`<data dir>/bin/lhd`, see `paths::service_binary`), so builds never change what it runs; only `lh service install|update` replace it (they sign the copy with the dev identity, so a plain `cargo build` is enough for the service), and on macOS each new build then costs one Keychain approval — agents never run them against the user's real service.
 
 On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.

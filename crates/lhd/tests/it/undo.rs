@@ -1,7 +1,7 @@
 //! Change undoable-actions: group A/B tools run without a card and can be undone, asking calls
 //! of one step make one card, project grants, undo errors (spec: agent-loop and the tool specs).
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};

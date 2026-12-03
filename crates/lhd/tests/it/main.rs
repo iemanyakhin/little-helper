@@ -42,5 +42,7 @@ mod secrets;
 mod settings;
 mod skills;
 mod temporal;
+mod thread_organization;
 mod threads;
+mod undo;
 mod workspaces;

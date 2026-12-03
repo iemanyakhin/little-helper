@@ -1,7 +1,7 @@
 //! thread-organization spec scenarios over HTTP (change add-chat-organization): rename, pin,
 //! archive, move between projects, filters and search, soft delete with restore, list updates.
 
-mod common;
+use crate::common;
 
 use common::{Harness, is_end};
 use lh_proto::workspaces::CreatedWorkspace;
