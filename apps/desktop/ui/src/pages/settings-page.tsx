@@ -43,7 +43,11 @@ export function SettingsPage({ section: initial, onUpdated }: { section?: string
   const section = initial ?? 'general'
   const setSection = (id: string) => {
     const next = href({ page: 'settings', section: id })
-    if (window.location.hash !== next) window.location.assign(next)
+    if (window.location.hash === next) return
+    // pushState + an explicit hashchange: the route updates in this click (a plain hash
+    // assignment notifies asynchronously), Back still returns to the previous section
+    window.history.pushState(null, '', next)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
   }
 
   useEffect(() => {
