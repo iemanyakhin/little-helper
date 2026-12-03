@@ -432,6 +432,12 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     ("brief.due_today", "Срок сегодня:", "Due today:"),
     (
+        "brief.waiting_people",
+        "Ждём от людей:",
+        "Waiting on people:",
+    ),
+    ("brief.waiting_person", "• {name} — {n}", "• {name} — {n}"),
+    (
         "brief.waiting",
         "Пора напомнить (ожидаю):",
         "Time to follow up (waiting):",

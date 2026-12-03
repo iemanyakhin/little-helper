@@ -61,6 +61,7 @@ fn timed(title: &str, start: &str, end: &str) -> Event {
         status: Status::Confirmed,
         transparency: None,
         recurring: false,
+        attendees: Vec::new(),
     }
 }
 
@@ -198,6 +199,7 @@ fn ek_event(title: &str, start: &str, end: &str) -> EkEvent {
         status: EkStatus::Confirmed,
         availability: EkAvailability::Busy,
         recurring: false,
+        attendees: Vec::new(),
     }
 }
 
@@ -299,6 +301,7 @@ async fn store_that_sees_no_calendars() {
                 status: EkStatus::Confirmed,
                 availability: EkAvailability::Busy,
                 recurring: false,
+                attendees: Vec::new(),
             }),
     )
     .await;

@@ -57,7 +57,9 @@ impl std::fmt::Display for MemoryError {
 impl From<lh_memory::Error> for MemoryError {
     fn from(e: lh_memory::Error) -> Self {
         match e {
-            lh_memory::Error::NotFound(_) => MemoryError::NotFound(e.to_string()),
+            lh_memory::Error::NotFound(_) | lh_memory::Error::Missing(_) => {
+                MemoryError::NotFound(e.to_string())
+            }
             lh_memory::Error::Invalid(_) => MemoryError::Invalid(e.to_string()),
             lh_memory::Error::NotCurrent(_) => MemoryError::Conflict(e.to_string()),
             lh_memory::Error::Locked { .. } | lh_memory::Error::Store(_) => {
@@ -236,6 +238,63 @@ impl Memory {
                 idx.rebuild(&all_facts(g)?)?;
             }
             Ok(out)
+        })
+        .await
+    }
+
+    /// The engine (sync reads such as the waiting-person resolver).
+    pub fn graph(&self) -> Arc<dyn MemoryGraph> {
+        self.graph.clone()
+    }
+
+    /// A read on the engine's blocking pool (people, change add-people-v0).
+    pub async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&dyn MemoryGraph) -> lh_memory::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.call(f).await
+    }
+
+    /// A write of entities or interactions (no fact changes, so the search index stays);
+    /// the backup and project exports are told.
+    pub async fn people_write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&dyn MemoryGraph) -> lh_memory::Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let changed = self.changed.clone();
+        let version = self.version.clone();
+        self.call(move |g| {
+            let out = f(g)?;
+            changed.notify_one();
+            version.send_modify(|v| *v += 1);
+            Ok(out)
+        })
+        .await
+    }
+
+    /// Every typed entity and interaction.
+    pub async fn people_all(
+        &self,
+    ) -> Result<(
+        Vec<lh_memory::people::Entity>,
+        Vec<lh_memory::people::Interaction>,
+    )> {
+        self.call(|g| Ok((g.entities()?, g.interactions()?))).await
+    }
+
+    /// Replace every typed entity and interaction (restore from a backup).
+    pub async fn replace_people(
+        &self,
+        entities: Vec<lh_memory::people::Entity>,
+        interactions: Vec<lh_memory::people::Interaction>,
+    ) -> Result<()> {
+        self.people_write(move |g| {
+            let old: Vec<String> = g.entities()?.into_iter().map(|e| e.id).collect();
+            g.delete_entities(&old)?;
+            let old: Vec<String> = g.interactions()?.into_iter().map(|i| i.id).collect();
+            g.delete_interactions(&old)?;
+            g.put_entities(&entities)?;
+            g.put_interactions(&interactions)
         })
         .await
     }

@@ -116,6 +116,8 @@ pub struct Facts {
     pub calendar: BriefCalendar,
     /// Active goals; `None` while the part `goals` is off (no step).
     pub goals: Option<Vec<GoalSummary>>,
+    /// Person entity id → name, for waiting items linked to a person (add-people-v0).
+    pub person_names: std::collections::BTreeMap<String, String>,
 }
 
 struct Ids(u32);
@@ -283,7 +285,11 @@ pub fn build(as_of: &ZonedDateTime, f: &Facts, lang: Lang) -> Vec<ReviewStep> {
         .take(STEP_MAX)
         .map(|it| {
             let mut d = Vec::new();
-            if let Some(w) = &it.waiting_on {
+            let person = it
+                .waiting_person_id
+                .as_ref()
+                .and_then(|p| f.person_names.get(p));
+            if let Some(w) = person.or(it.waiting_on.as_ref()) {
                 d.push(tr!(lang, "review.d.waiting_on", who = w));
             }
             if let Some(when) = date_text(&it, as_of, lang) {
@@ -594,6 +600,7 @@ pub struct Reviews {
     telegram: Arc<dyn BriefChannel>,
     events: broadcast::Sender<ReviewReady>,
     write: Mutex<()>,
+    people: std::sync::OnceLock<std::sync::Weak<crate::people::People>>,
 }
 
 /// The services a review reads and changes.
@@ -605,6 +612,11 @@ pub struct Parts {
 }
 
 impl Reviews {
+    /// People for waiting items linked to a person (add-people-v0).
+    pub fn set_people(&self, p: &Arc<crate::people::People>) {
+        let _ = self.people.set(Arc::downgrade(p));
+    }
+
     pub fn new(
         store: Store,
         time: Arc<TimeCtx>,
@@ -621,6 +633,7 @@ impl Reviews {
             telegram: p.telegram,
             events: broadcast::channel(16).0,
             write: Mutex::new(()),
+            people: std::sync::OnceLock::new(),
         }
     }
 
@@ -664,6 +677,18 @@ impl Reviews {
                 ))
             })
             .await?;
+        let person_names = match self.people.get().and_then(std::sync::Weak::upgrade) {
+            Some(p) => p
+                .directory()
+                .await
+                .map(|d| {
+                    d.all()
+                        .filter_map(|e| d.root(&e.id).map(|r| (e.id.clone(), r.name.clone())))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => Default::default(),
+        };
         let goals = if self.goals.enabled() {
             match self.goals.list("active").await {
                 Ok(l) => Some(l.goals),
@@ -683,6 +708,7 @@ impl Reviews {
                 projects,
                 calendar,
                 goals,
+                person_names,
             },
         ))
     }
@@ -1146,6 +1172,7 @@ mod tests {
             }),
             defer_until: None,
             waiting_on: None,
+            waiting_person_id: None,
             inbox_id: None,
             created_at: format!("2026-11-0{}T10:00:00.000000Z", id.len()),
             updated_at: "2026-11-01T10:00:00.000000Z".into(),
@@ -1192,6 +1219,7 @@ mod tests {
             ],
             calendar: BriefCalendar::default(),
             goals: None,
+            person_names: Default::default(),
         }
     }
 

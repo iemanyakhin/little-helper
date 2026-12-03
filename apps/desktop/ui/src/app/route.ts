@@ -8,6 +8,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 //   '#/today', '#/inbox', '#/actions'                         (add-ui-modes, both modes)
 //   '#/goals', '#/goals/<id>'                                  (add-goals: list, goal page)
 //   '#/projects', '#/projects/<id>'                           (add-projects: list, project page)
+//   '#/people', '#/people/<id>'                               (add-people-v0: list, person page)
 //   '#/search[/<query>]'                                      (add-search-ui: document search)
 //   '#/review'                                                 (weekly review)
 //   '#/activity', '#/models', '#/permissions', '#/mcp', '#/extensions', '#/memdebug' (Extended)
@@ -25,6 +26,8 @@ export type Page =
   | 'project'
   | 'review'
   | 'search'
+  | 'people'
+  | 'person'
   | (typeof SIMPLE_PAGES)[number]
   | ExtendedPage
 
@@ -37,6 +40,8 @@ export interface Route {
   factId?: string
   goalId?: string
   workspaceId?: string
+  /** Person (entity) id (`person`). */
+  personId?: string
   /** Search query (`search`). */
   query?: string
 }
@@ -60,6 +65,8 @@ export function parseRoute(hash: string): Route {
       return parts[1] ? { page: 'goal', goalId: parts[1] } : { page: 'goals' }
     case 'projects':
       return parts[1] ? { page: 'project', workspaceId: parts[1] } : { page: 'projects' }
+    case 'people':
+      return parts[1] ? { page: 'person', personId: parts[1] } : { page: 'people' }
     case 'search':
       return parts[1] ? { page: 'search', query: parts.slice(1).join('/') } : { page: 'search' }
     case 'chat': {
@@ -89,6 +96,10 @@ export function href(r: Route): string {
       return '#/projects'
     case 'project':
       return r.workspaceId ? `#/projects/${e(r.workspaceId)}` : '#/projects'
+    case 'people':
+      return '#/people'
+    case 'person':
+      return r.personId ? `#/people/${e(r.personId)}` : '#/people'
     case 'search':
       return r.query ? `#/search/${e(r.query)}` : '#/search'
     default:

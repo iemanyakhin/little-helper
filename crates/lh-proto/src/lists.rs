@@ -67,6 +67,9 @@ pub struct TaskPatch {
     pub due: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
+    /// Link to a person entity by id or exact name (change add-people-v0); empty clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_person_id: Option<String>,
 }
 
 /// `POST /v1/tasks/{id}/move` body.

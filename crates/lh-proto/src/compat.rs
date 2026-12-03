@@ -27,6 +27,7 @@ pub const FEATURES: &[&str] = &[
     MCP_CLIENT,
     ROUTING,
     CODE,
+    PEOPLE,
     COMPOSER,
     SECRETS,
     SECRET_VAULT,
@@ -56,6 +57,8 @@ pub const MCP_CLIENT: &str = "mcp_client";
 pub const ROUTING: &str = "routing";
 /// Code tasks through the Codex app-server (`/v1/code/jobs`; change add-codex-executor).
 pub const CODE: &str = "code";
+/// People: typed entities, interactions, capture (`/v1/people`; change add-people-v0).
+pub const PEOPLE: &str = "people";
 pub const COMPOSER: &str = "composer";
 pub const SECRETS: &str = "secrets";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).

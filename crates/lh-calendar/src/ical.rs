@@ -5,8 +5,9 @@
 use calcard::common::timezone::Tz;
 use calcard::icalendar::dates::TimeOrDelta;
 use calcard::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarProperty, ICalendarStatus,
-    ICalendarTransparency, ICalendarValue,
+    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarParameterName,
+    ICalendarParameterValue, ICalendarProperty, ICalendarStatus, ICalendarTransparency,
+    ICalendarValue,
 };
 use calcard::{Entry, Parser};
 use chrono::{DateTime, Datelike};
@@ -32,6 +33,26 @@ fn text(c: &ICalendarComponent, p: ICalendarProperty) -> Option<String> {
         .and_then(|v| v.as_text())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// `ATTENDEE` lines: `CN` and the `mailto:` address (change add-people-v0).
+fn attendees(c: &ICalendarComponent) -> Vec<crate::Attendee> {
+    c.properties(&ICalendarProperty::Attendee)
+        .filter_map(|e| {
+            let email = e
+                .values
+                .first()
+                .and_then(|v| v.as_text())
+                .and_then(lh_platform::calendar::mailto);
+            let name = e.params.iter().find_map(|p| match (&p.name, &p.value) {
+                (ICalendarParameterName::Cn, ICalendarParameterValue::Text(t)) => {
+                    Some(t.trim().to_string()).filter(|t| !t.is_empty())
+                }
+                _ => None,
+            });
+            (name.is_some() || email.is_some()).then_some(crate::Attendee { name, email })
+        })
+        .collect()
 }
 
 /// Whether DTSTART is a date without a time (an all-day event).
@@ -157,6 +178,7 @@ fn expand_one(
                 None => None,
             },
             recurring: comp.is_recurrent_or_override(),
+            attendees: attendees(comp),
         });
     }
 }
@@ -369,6 +391,39 @@ mod tests {
                 .to_zoned_datetime(z.clone())
                 .to_string(),
             "2026-12-03T12:00:00+03:00[Europe/Moscow]"
+        );
+    }
+
+    /// calendar-read "Attendees" (add-people-v0).
+    #[test]
+    fn attendees_with_names_and_emails() {
+        let ics = crlf(
+            "BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            UID:meet@example.com
+            DTSTART:20261203T100000Z
+            DTEND:20261203T110000Z
+            SUMMARY:Встреча
+            ATTENDEE;CN=Анна Котова;ROLE=REQ-PARTICIPANT:mailto:Anna@Example.com
+            ATTENDEE:MAILTO:bob@example.com
+            ATTENDEE;CN=Room 5:urn:uuid:42
+            END:VEVENT
+            END:VCALENDAR",
+        );
+        let r = Range::new(ts("2026-12-03T00:00:00Z"), ts("2026-12-04T00:00:00Z"));
+        let v = expand(&ics, "c", &r, &TimeZone::UTC);
+        let a: Vec<(Option<&str>, Option<&str>)> = v[0]
+            .attendees
+            .iter()
+            .map(|a| (a.name.as_deref(), a.email.as_deref()))
+            .collect();
+        assert_eq!(
+            a,
+            [
+                (Some("Анна Котова"), Some("anna@example.com")),
+                (None, Some("bob@example.com")),
+                (Some("Room 5"), None),
+            ]
         );
     }
 

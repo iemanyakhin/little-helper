@@ -183,6 +183,7 @@ pub fn build(as_of: &ZonedDateTime, f: Facts, quiet_day: bool) -> BriefData {
         inbox: f.inbox,
         goals: f.goals,
         reminders: Vec::new(),
+        waiting_people: Vec::new(),
     }
 }
 
@@ -396,6 +397,15 @@ pub fn render(d: &BriefData, lang: Lang) -> String {
             .collect(),
         lang,
     );
+    section(
+        &mut out,
+        t(lang, "brief.waiting_people"),
+        d.waiting_people
+            .iter()
+            .map(|p| tr!(lang, "brief.waiting_person", name = p.name, n = p.open))
+            .collect(),
+        lang,
+    );
     if let Some(line) = crate::goals::brief_line(&d.goals, lang) {
         out.push(String::new());
         out.push(line);
@@ -589,6 +599,8 @@ pub struct Briefs {
     goals: std::sync::OnceLock<std::sync::Weak<crate::goals::Goals>>,
     /// Reminders held back into the brief (add-reminders).
     reminders: std::sync::OnceLock<std::sync::Weak<crate::reminders::Reminders>>,
+    /// People with open waiting items (add-people-v0).
+    people: std::sync::OnceLock<std::sync::Weak<crate::people::People>>,
 }
 
 impl Briefs {
@@ -608,10 +620,15 @@ impl Briefs {
             events: broadcast::channel(16).0,
             goals: std::sync::OnceLock::new(),
             reminders: std::sync::OnceLock::new(),
+            people: std::sync::OnceLock::new(),
         }
     }
 
     /// Reminders folded into the brief (add-reminders).
+    pub fn set_people(&self, p: &Arc<crate::people::People>) {
+        let _ = self.people.set(Arc::downgrade(p));
+    }
+
     pub fn set_reminders(&self, r: &Arc<crate::reminders::Reminders>) {
         let _ = self.reminders.set(Arc::downgrade(r));
     }
@@ -712,6 +729,14 @@ impl Briefs {
             quiet,
         );
         d.reminders = reminders;
+        if let Some(p) = self.people.get().and_then(std::sync::Weak::upgrade) {
+            d.waiting_people = p
+                .waiting_people()
+                .await
+                .into_iter()
+                .map(|(name, open)| lh_proto::brief::WaitingPerson { name, open })
+                .collect();
+        }
         Ok(d)
     }
 
@@ -860,6 +885,7 @@ mod tests {
             due: due_v.and_then(due),
             defer_until: None,
             waiting_on: None,
+            waiting_person_id: None,
             inbox_id: None,
             created_at: format!("2026-11-2{id}T10:00:00.000000Z"),
             updated_at: "2026-11-20T10:00:00.000000Z".into(),

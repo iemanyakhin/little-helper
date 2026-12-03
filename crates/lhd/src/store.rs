@@ -17,6 +17,7 @@ pub mod calendar;
 pub mod goals;
 mod inbox;
 pub mod insights;
+pub mod people;
 pub mod reminders;
 pub mod review;
 pub mod tasks;
@@ -42,6 +43,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0012_reviews.sql"),
     include_str!("../migrations/0013_reminders.sql"),
     include_str!("../migrations/0014_workspaces.sql"),
+    include_str!("../migrations/0015_people.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").
@@ -95,7 +97,12 @@ pub struct Db {
     reader: Mutex<Connection>,
     clock: Clock,
     last_us: Mutex<i64>,
+    /// Name → person entity id for waiting items (change add-people-v0), set once by lhd.
+    person_resolver: std::sync::OnceLock<PersonResolver>,
 }
+
+/// Resolves a `waiting_on` name to exactly one person entity id.
+pub type PersonResolver = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 fn open_conn(path: &Path) -> Result<Connection> {
     let c = Connection::open(path)?;
@@ -198,7 +205,18 @@ impl Db {
             reader: Mutex::new(reader),
             clock,
             last_us: Mutex::new(i64::MIN),
+            person_resolver: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Install the waiting-person resolver (the first call wins).
+    pub fn set_person_resolver(&self, r: PersonResolver) {
+        let _ = self.person_resolver.set(r);
+    }
+
+    /// The person id `name` resolves to, when a resolver is installed and the match is unique.
+    pub fn resolve_person(&self, name: &str) -> Option<String> {
+        self.person_resolver.get().and_then(|r| r(name))
     }
 
     /// Strictly increasing timestamps, so ordering by time never ties within this process.

@@ -20,6 +20,7 @@ mod mcp_servers;
 mod memory;
 mod models;
 mod office;
+mod people;
 mod project;
 mod remind;
 mod review;
@@ -240,6 +241,12 @@ enum Command {
     Skills {
         #[command(subcommand)]
         command: skills::SkillsCommand,
+    },
+    /// People you know: list, show («последний контакт N дней назад»), add, alias, merge,
+    /// split, note, log, capture («встретил Ивана…») and its review.
+    People {
+        #[command(subcommand)]
+        command: people::PeopleCommand,
     },
     /// Document index: status, add, rm, rebuild (project folders are indexed
     /// automatically).
@@ -976,6 +983,7 @@ async fn main() -> ExitCode {
         Command::Index { command } => index::run(&cli.daemon, command).await,
         Command::Office { command } => office::run(command),
         Command::Skills { command } => skills::run(&cli.daemon, command).await,
+        Command::People { command } => people::run(&cli.daemon, command).await,
         Command::Route { command } => route::run(&cli.daemon, command).await,
         Command::Code(a) => code::run(&cli.daemon, *a).await,
         Command::Search {

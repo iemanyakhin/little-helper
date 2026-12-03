@@ -440,6 +440,7 @@ fn change(args: &Value) -> Result<Change, String> {
             estimate_min: estimate_arg(args),
             due: s(args, "due"),
             waiting_on: s(args, "waiting_on"),
+            waiting_person_id: None,
         },
         s(args, "project"),
     ))

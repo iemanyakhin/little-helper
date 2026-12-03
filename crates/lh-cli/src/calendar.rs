@@ -329,6 +329,7 @@ mod tests {
             status: "confirmed".into(),
             busy: true,
             recurring: false,
+            attendees: Vec::new(),
         };
         let (_, l) = line(&e);
         assert!(!l.contains('\n'), "{l}");

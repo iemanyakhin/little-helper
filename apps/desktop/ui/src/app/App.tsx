@@ -37,6 +37,9 @@ import { MemoryDebugPage } from '@/pages/memory-debug-page'
 import { ModelsPage } from '@/pages/models-page'
 import { PermissionsPage } from '@/pages/permissions-page'
 import { ExtensionsPage } from '@/pages/extensions-page'
+import { PeoplePage } from '@/pages/people-page'
+import { PersonPage } from '@/pages/person-page'
+import { pe } from '@/lib/people'
 import { ex } from '@/lib/extensions'
 import { TodayPage } from '@/pages/today-page'
 import { MemoryPage } from '@/pages/memory-page'
@@ -377,6 +380,8 @@ function Shell({
         return navigate({ page: 'search', query: c.keywords[0] })
       case 'go.memory':
         return navigate({ page: 'memory' })
+      case 'go.people':
+        return navigate({ page: 'people' })
       case 'go.settings':
         return navigate({ page: 'settings' })
       case 'go.components':
@@ -469,7 +474,7 @@ function Shell({
     <SidebarItem
       key={page}
       href={`#/${page}`}
-      current={route.page === page || (page === 'goals' && route.page === 'goal') || (page === 'projects' && route.page === 'project')}
+      current={route.page === page || (page === 'goals' && route.page === 'goal') || (page === 'projects' && route.page === 'project') || (page === 'people' && route.page === 'person')}
       icon={<Icon name={icon} />}
       count={count}
       onClick={
@@ -527,6 +532,7 @@ function Shell({
           </span>
         ) : undefined,
       )}
+      {item('people', pe.nav, 'people')}
       {item('search', sr.nav, 'search')}
       {mode === 'extended' && (
         <SidebarSection title={t.navExtended}>
@@ -572,6 +578,8 @@ function Shell({
         {route.page === 'goal' && route.goalId && gate(g.title, <GoalPage id={route.goalId} />)}
         {route.page === 'projects' && gate(pj.nav, <ProjectsPage />)}
         {route.page === 'project' && route.workspaceId && gate(pj.nav, <ProjectPage id={route.workspaceId} />)}
+        {route.page === 'people' && gate(pe.nav, <PeoplePage />)}
+        {route.page === 'person' && route.personId && gate(pe.nav, <PersonPage id={route.personId} />)}
         {route.page === 'search' && <SearchPage query={route.query ?? ''} />}
         {route.page === 'review' && gate(rv.nav, <ReviewPage />)}
         {route.page === 'activity' && <ActivityPage />}

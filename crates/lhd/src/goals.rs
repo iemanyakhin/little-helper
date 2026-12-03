@@ -2483,6 +2483,7 @@ mod tests {
             due: None,
             defer_until: None,
             waiting_on: None,
+            waiting_person_id: None,
             inbox_id: None,
             created_at: "x".into(),
             updated_at: "x".into(),

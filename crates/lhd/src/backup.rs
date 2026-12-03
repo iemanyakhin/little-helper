@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lh_memory::export::{self, ENTITIES_FILE, Export, FACTS_FILE, Summary};
+use lh_memory::export::{
+    self, ENTITIES_FILE, Export, FACTS_FILE, INTERACTIONS_FILE, NODES_FILE, PeopleExport, Summary,
+};
 use lh_proto::{BackupCommit, BackupDone, BackupStatus, Restored};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -222,6 +224,16 @@ impl Backup {
         Ok((export::export(&facts, self.settings().include_private), ids))
     }
 
+    /// The export of typed entities and interactions (change add-people-v0).
+    async fn export_people(&self) -> Result<PeopleExport> {
+        let (e, i) = self.threads.memory().people_all().await?;
+        Ok(export::export_people(
+            &e,
+            &i,
+            self.settings().include_private,
+        ))
+    }
+
     fn settings_copy(&self) -> Option<String> {
         std::fs::read_to_string(self.config_dir.join(SETTINGS)).ok()
     }
@@ -248,7 +260,7 @@ impl Backup {
     }
 
     /// Write the export files into the repository.
-    fn write_files(&self, e: &Export) -> Result<()> {
+    fn write_files(&self, e: &Export, pe: &PeopleExport) -> Result<()> {
         let dir = self.dir();
         let w = |name: &str, text: &str| {
             let p = dir.join(name);
@@ -256,6 +268,8 @@ impl Backup {
         };
         w(FACTS_FILE, &e.facts)?;
         w(ENTITIES_FILE, &e.entities)?;
+        w(NODES_FILE, &pe.nodes)?;
+        w(INTERACTIONS_FILE, &pe.interactions)?;
         w(README, &export::readme(self.settings().include_private))?;
         match self.settings_copy() {
             Some(s) => w(SETTINGS, &s)?,
@@ -279,15 +293,19 @@ impl Backup {
 
     async fn commit_locked(&self) -> Result<(Export, Option<BackupCommit>)> {
         let (e, ids) = self.export().await?;
+        let pe = self.export_people().await?;
         self.ensure_repo().await?;
-        let old = match self.head().await {
+        let at_head = async |name: &str| match self.head().await {
             Some(_) => self
-                .git(&["show", &format!("HEAD:{FACTS_FILE}")])
+                .git(&["show", &format!("HEAD:{name}")])
                 .await
                 .unwrap_or_default(),
             None => String::new(),
         };
-        self.write_files(&e)?;
+        let old = at_head(FACTS_FILE).await;
+        let people_changed = at_head(NODES_FILE).await != pe.nodes
+            || at_head(INTERACTIONS_FILE).await != pe.interactions;
+        self.write_files(&e, &pe)?;
         self.git(&["add", "-A"]).await?;
         if self
             .git(&["status", "--porcelain"])
@@ -299,7 +317,9 @@ impl Backup {
         }
         let ids: std::collections::HashSet<String> = ids.into_iter().collect();
         let summary = Summary::between(&old, &e.facts, |id| ids.contains(id));
-        let message = if summary.is_empty() {
+        let message = if summary.is_empty() && people_changed {
+            "memory: people updated".to_string()
+        } else if summary.is_empty() {
             "settings or format updated".to_string()
         } else {
             format!("memory: {}", summary.text())
@@ -458,6 +478,7 @@ impl Backup {
 
     pub async fn status(&self) -> Result<BackupStatus> {
         let (e, _) = self.export().await?;
+        let pe = self.export_people().await?;
         let initialized = self.initialized();
         let pending = if !initialized {
             e.fact_count > 0
@@ -477,6 +498,8 @@ impl Backup {
                 .unwrap_or(false);
             !(same(FACTS_FILE, &e.facts)
                 && same(ENTITIES_FILE, &e.entities)
+                && same(NODES_FILE, &pe.nodes)
+                && same(INTERACTIONS_FILE, &pe.interactions)
                 && settings_same
                 && tree_clean
                 && self.head().await.is_some())
@@ -561,6 +584,15 @@ impl Backup {
                 return Err(BackupError::Invalid(e));
             }
         };
+        let read = |name: &str| std::fs::read_to_string(tmp.join(name)).unwrap_or_default();
+        let people = match export::parse_people(&read(NODES_FILE), &read(INTERACTIONS_FILE)) {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return Err(BackupError::Invalid(e.to_string()));
+            }
+        };
+        let (old_entities, old_interactions) = memory.people_all().await?;
         // keep what is replaced
         let dir = self.dir();
         let previous = if !existing.is_empty() || dir.exists() {
@@ -568,7 +600,13 @@ impl Backup {
             std::fs::create_dir_all(&prev).map_err(io("create", &prev))?;
             if !existing.is_empty() {
                 let full = export::export(&existing, true);
-                for (name, text) in [(FACTS_FILE, &full.facts), (ENTITIES_FILE, &full.entities)] {
+                let pe = export::export_people(&old_entities, &old_interactions, true);
+                for (name, text) in [
+                    (FACTS_FILE, &full.facts),
+                    (ENTITIES_FILE, &full.entities),
+                    (NODES_FILE, &pe.nodes),
+                    (INTERACTIONS_FILE, &pe.interactions),
+                ] {
                     let p = prev.join(name);
                     lh_platform::fs::write_private(&p, text.as_bytes()).map_err(io("write", &p))?;
                 }
@@ -583,6 +621,7 @@ impl Backup {
         let current = facts.iter().filter(|f| f.is_current()).count();
         let n = facts.len();
         memory.replace_all(facts).await?;
+        memory.replace_people(people.0, people.1).await?;
         std::fs::rename(&tmp, &dir).map_err(io("move", &tmp))?;
         let mut settings_restored = false;
         let cfg = self.config_dir.join(SETTINGS);

@@ -3,6 +3,9 @@
 
 use std::path::Path;
 
+use crate::people::{
+    Directory, Entity, EntityKind, Interaction, InteractionKind, InteractionSource, Resolution,
+};
 use crate::{Error, Filter, Kind, MemoryGraph, NewFact, Source};
 
 /// Opens an engine whose files live in `dir` (the same `dir` reopens the same store).
@@ -31,6 +34,13 @@ pub fn run_all(open: Open<'_>) {
         ("survives_reopen", survives_reopen),
         ("second_open_is_locked", second_open_is_locked),
         ("import_keeps_everything", import_keeps_everything),
+        ("people_entities_round_trip", people_entities_round_trip),
+        ("people_aliases_resolve", people_aliases_resolve),
+        (
+            "people_merge_split_survive_reopen",
+            people_merge_split_survive_reopen,
+        ),
+        ("people_interactions", people_interactions),
     ];
     for (name, t) in tests {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -434,4 +444,110 @@ fn import_keeps_everything(open: Open<'_>, dir: &Path) {
     orphan.supersedes = Some("missing".into());
     assert!(matches!(dst.import(&[orphan]), Err(Error::Invalid(_))));
     assert!(dst.get("orphan").unwrap().is_none());
+}
+
+fn person(name: &str, aliases: &[&str]) -> Entity {
+    let mut e = Entity::new(EntityKind::Person, name, T1);
+    e.aliases = aliases.iter().map(|s| s.to_string()).collect();
+    e.validated().expect("valid entity")
+}
+
+fn people_entities_round_trip(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let mut ivan = person("Иван Петров", &["Ваня", "Ivan"]);
+    ivan.emails = vec!["ivan@example.com".into()];
+    let org = Entity::new(EntityKind::Org, "Сбер", T1);
+    g.put_entities(&[ivan.clone(), org.clone()]).unwrap();
+    let mut all = g.entities().unwrap();
+    all.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut want = vec![ivan.clone(), org.clone()];
+    want.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(all, want);
+    assert!(
+        ivan.private && !org.private,
+        "persons are private by default"
+    );
+    // replace by id
+    ivan.aliases.push("Ванечка".into());
+    ivan.updated_at = T2.into();
+    g.put_entities(std::slice::from_ref(&ivan)).unwrap();
+    let got = g.entities().unwrap();
+    assert_eq!(got.len(), 2);
+    assert!(got.contains(&ivan));
+    g.delete_entities(&[org.id.clone(), "nope".into()]).unwrap();
+    assert_eq!(g.entities().unwrap(), vec![ivan]);
+}
+
+fn people_aliases_resolve(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let a = person("Иван Петров", &["Ваня", "Иван"]);
+    let b = person("Иван Сидоров", &["Иван"]);
+    let c = person("José Müller", &[]);
+    g.put_entities(&[a.clone(), b.clone(), c.clone()]).unwrap();
+    let d = Directory::new(g.entities().unwrap());
+    assert_eq!(d.resolve("ВАНЯ", None).one(), Some(a.id.as_str()));
+    assert_eq!(d.resolve("Ивана Петрова", None).one(), Some(a.id.as_str()));
+    assert!(matches!(d.resolve("иван", None), Resolution::Many(v) if v.len() == 2));
+    assert_eq!(d.resolve("jose muller", None).one(), Some(c.id.as_str()));
+    assert_eq!(d.resolve("Ванечка", None), Resolution::None);
+}
+
+fn people_merge_split_survive_reopen(open: Open<'_>, dir: &Path) {
+    let (a, b) = (person("Иван Петров", &[]), person("Ваня", &["Ванечка"]));
+    {
+        let g = open(dir).expect("open");
+        g.put_entities(&[a.clone(), b.clone()]).unwrap();
+        let d = Directory::new(g.entities().unwrap());
+        let m = crate::people::merge(&d, &a.id, &b.id, T2).unwrap();
+        g.put_entities(&[m]).unwrap();
+    }
+    let g = open(dir).expect("open");
+    let d = Directory::new(g.entities().unwrap());
+    assert_eq!(d.resolve("Ванечка", None).one(), Some(a.id.as_str()));
+    assert_eq!(d.roots(Some(EntityKind::Person)).len(), 1);
+    let back = crate::people::split(&d, &b.id, T3).unwrap();
+    g.put_entities(&[back]).unwrap();
+    let d = Directory::new(g.entities().unwrap());
+    assert_eq!(d.resolve("Ванечка", None).one(), Some(b.id.as_str()));
+    assert_eq!(d.get(&b.id).unwrap().aliases, ["Ванечка"]);
+}
+
+fn people_interactions(open: Open<'_>, dir: &Path) {
+    let g = open(dir).expect("open");
+    let a = person("Иван", &[]);
+    g.put_entities(std::slice::from_ref(&a)).unwrap();
+    let i = Interaction {
+        id: crate::new_id(),
+        kind: InteractionKind::Meeting,
+        date: "2026-11-20".into(),
+        people: vec![a.id.clone(), "not-an-entity".into()],
+        note: "ищет дизайнера".into(),
+        source: InteractionSource::Chat {
+            thread_id: "th".into(),
+            seq: 3,
+        },
+        private: true,
+        recorded_at: T1.into(),
+    };
+    let j = Interaction {
+        id: crate::new_id(),
+        kind: InteractionKind::Message,
+        date: "2026-11-25".into(),
+        people: vec![a.id.clone()],
+        note: String::new(),
+        source: InteractionSource::Calendar {
+            event_id: "acc:uid:2026".into(),
+        },
+        private: false,
+        recorded_at: T2.into(),
+    };
+    g.put_interactions(&[i.clone(), j.clone()]).unwrap();
+    assert_eq!(g.interactions().unwrap(), vec![i.clone(), j.clone()]);
+    let mut i2 = i.clone();
+    i2.note = "нашёл дизайнера".into();
+    i2.people = vec![a.id.clone()];
+    g.put_interactions(std::slice::from_ref(&i2)).unwrap();
+    assert_eq!(g.interactions().unwrap(), vec![i2.clone(), j.clone()]);
+    g.delete_interactions(std::slice::from_ref(&j.id)).unwrap();
+    assert_eq!(g.interactions().unwrap(), vec![i2]);
 }

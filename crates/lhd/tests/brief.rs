@@ -84,6 +84,7 @@ fn timed(title: &str, start: &str, end: &str) -> Event {
         status: Status::Confirmed,
         transparency: None,
         recurring: false,
+        attendees: Vec::new(),
     }
 }
 
@@ -711,6 +712,7 @@ async fn unreadable_calendar_is_not_an_empty_day() {
                 status: EkStatus::Confirmed,
                 availability: EkAvailability::Busy,
                 recurring: false,
+                attendees: Vec::new(),
             }),
     );
     // 08:41: connected, a manual brief sees the meeting

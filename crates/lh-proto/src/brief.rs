@@ -50,6 +50,16 @@ pub struct BriefData {
     /// Reminders held back by a quiet day, the daily limit or a missing channel.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<crate::reminders::BriefReminder>,
+    /// People with open waiting items (change add-people-v0), most items first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_people: Vec<WaitingPerson>,
+}
+
+/// A person with open waiting items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingPerson {
+    pub name: String,
+    pub open: usize,
 }
 
 /// Delivery of a brief to one channel.

@@ -1,0 +1,22 @@
+## ADDED Requirements
+
+### Requirement: People list
+The desktop app SHALL have a «Люди» screen in Simple and Extended modes (sidebar and ⌘K): a searchable list with the last contact computed by the daemon, open waiting items, the next meeting and a lock for private people, sortable by «давно не говорил» and by name, and a form to add a person.
+
+#### Scenario: People list
+- **WHEN** the screen opens with several people
+- **THEN** rows show last contact, waiting count, next meeting and the private lock, sorting and search work, and the screen is in both sidebars and ⌘K
+
+### Requirement: Person page
+A person page SHALL show other names and emails (editable), privacy, merge and split, facts with sources, the interactions timeline, waiting items and upcoming meetings, with «Добавить заметку» and «Добавить взаимодействие», updated live from `people_changed`, in both themes without axe violations.
+
+#### Scenario: Person page
+- **WHEN** a person page is opened, a note and an interaction are added, and the person is merged and split
+- **THEN** the page shows the daemon's data, refreshes after each change, and axe finds no violations in light and dark themes
+
+### Requirement: Capture review on the screen
+«Записать встречу» SHALL send a phrase to capture and show the proposal; the review SHALL require a choice for ambiguous names (or a new person), allow edits, and accept or reject.
+
+#### Scenario: Capture review
+- **WHEN** a phrase about «Иван» with two known Ivans is captured
+- **THEN** accept is possible only after choosing one, and a rejected proposal disappears

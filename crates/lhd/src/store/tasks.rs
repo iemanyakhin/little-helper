@@ -9,7 +9,7 @@ use super::{Db, Result, StoreError};
 /// Correction examples kept (oldest removed first).
 pub const MAX_EXAMPLES: usize = 200;
 
-const ITEM_COLS: &str = "id, title, notes, status, contexts, project_id, energy, estimate_min, due, waiting_on, inbox_id, created_at, updated_at, completed_at, defer_until";
+const ITEM_COLS: &str = "id, title, notes, status, contexts, project_id, energy, estimate_min, due, waiting_on, inbox_id, created_at, updated_at, completed_at, defer_until, waiting_person_id";
 const PROJECT_COLS: &str = "id, outcome, status, created_at, updated_at, completed_at";
 
 fn json_err(i: usize, e: serde_json::Error) -> rusqlite::Error {
@@ -43,6 +43,7 @@ fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
         due: date_col(r, 8)?,
         defer_until: date_col(r, 14)?,
         waiting_on: r.get(9)?,
+        waiting_person_id: r.get(15)?,
         inbox_id: r.get(10)?,
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
@@ -115,12 +116,13 @@ fn put_item(c: &rusqlite::Connection, it: &TaskItem) -> Result<()> {
     let defer = it.defer_until.as_ref().map(to_json).transpose()?;
     c.execute(
         &format!(
-            "INSERT INTO task_items ({ITEM_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "INSERT INTO task_items ({ITEM_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes,
              status = excluded.status, contexts = excluded.contexts, project_id = excluded.project_id,
              energy = excluded.energy, estimate_min = excluded.estimate_min, due = excluded.due,
              waiting_on = excluded.waiting_on, updated_at = excluded.updated_at,
-             completed_at = excluded.completed_at, defer_until = excluded.defer_until"
+             completed_at = excluded.completed_at, defer_until = excluded.defer_until,
+             waiting_person_id = excluded.waiting_person_id"
         ),
         params![
             it.id,
@@ -137,7 +139,8 @@ fn put_item(c: &rusqlite::Connection, it: &TaskItem) -> Result<()> {
             it.created_at,
             it.updated_at,
             it.completed_at,
-            defer
+            defer,
+            it.waiting_person_id
         ],
     )?;
     Ok(())
@@ -176,8 +179,30 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Items with `waiting_person_id` filled from `waiting_on` by the person resolver (change
+    /// add-people-v0: exact name or alias of exactly one person; kept when already set,
+    /// cleared when `waiting_on` is empty).
+    pub fn link_waiting(&self, items: &[TaskItem]) -> Vec<TaskItem> {
+        items
+            .iter()
+            .map(|it| {
+                let mut it = it.clone();
+                match it.waiting_on.as_deref() {
+                    None => it.waiting_person_id = None,
+                    Some(w) if it.waiting_person_id.is_none() => {
+                        it.waiting_person_id = self.resolve_person(w);
+                    }
+                    Some(_) => {}
+                }
+                it
+            })
+            .collect()
+    }
+
     /// Write these projects, then these items (insert or replace), in one transaction.
     pub fn save_tasks(&self, projects: &[Project], items: &[TaskItem]) -> Result<()> {
+        let items = self.link_waiting(items);
+        let items = &items[..];
         let mut c = self.w();
         let tx = c.transaction()?;
         for p in projects {
@@ -315,6 +340,7 @@ impl Db {
     /// removal of the suggestion. `false` (nothing written) when the Inbox item is no longer in
     /// the Inbox.
     pub fn apply_accept(&self, p: &AcceptPlan) -> Result<bool> {
+        let linked = self.link_waiting(&p.items);
         let mut c = self.w();
         let tx = c.transaction()?;
         let n = tx.execute(
@@ -327,7 +353,7 @@ impl Db {
         for pr in &p.new_projects {
             put_project(&tx, pr)?;
         }
-        for it in &p.items {
+        for it in &linked {
             put_item(&tx, it)?;
         }
         for ex in &p.examples {
@@ -433,6 +459,7 @@ mod tests {
             due: None,
             defer_until: None,
             waiting_on: None,
+            waiting_person_id: None,
             inbox_id: Some("a".into()),
             created_at: now.clone(),
             updated_at: now.clone(),
