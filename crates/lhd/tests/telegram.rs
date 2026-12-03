@@ -414,13 +414,13 @@ async fn capture_reply_in_time() {
     let env = open(home.path(), &mock, ON).await;
     env.pair(&mock, OWNER).await;
     let t = Instant::now();
-    let id = mock.push_text(OWNER, "купить подарок маме до пятницы");
+    let id = mock.push_text(OWNER, "купить подарок маме до завтра");
     let sent = mock.wait_sent(OWNER, 2, WAIT).await;
     let reply = &sent[1];
     let took = reply.at - t;
     assert!(took < Duration::from_secs(2), "reply after {took:?}");
     assert!(
-        text(&reply.body).starts_with("Во «Входящих»: купить подарок маме до пятницы (срок:"),
+        text(&reply.body).starts_with("Во «Входящих»: купить подарок маме до завтра (срок:"),
         "{:?}",
         reply.body
     );
