@@ -101,3 +101,18 @@ cd ~/Projects/little-helper && export PATH="$HOME/.cargo/bin:$PATH" && alias lh=
 ---
 
 После приёмки я архивирую изменения этапов 4–6 и «Людей» в OpenSpec, а всё, что осталось `[ ]` или с ❌, разберу.
+
+## Открыто после архивации
+
+20 change заархивированы 2026-12-03 по этому чек-листу (`openspec/changes/archive/2026-12-03-<change>/`): add-api-compat-check, add-calendar-live-updates, add-file-index, add-office-read, add-search-ui, add-office-edit-xlsx/-docx/-pptx, add-office-preview, add-projects, add-project-templates, link-task-projects, add-skills-registry, add-mcp-client, add-model-routing, keychain-single-item-vault, reduce-tool-approvals, add-people-v0, fix-known-issues-2026-12, fix-acceptance-2026-12-03. Прошедшие живые проверки отмечены `[x]` со строкой «Result» в `tasks.md`; ниже — то, что не проверено или не сделано (в `tasks.md` — строка «Open after archive: …»).
+
+- **`add-calendar-live-updates`** 5.3: CalDAV и `calendar.refresh_minutes` (нет CalDAV-аккаунта).
+- **`add-mcp-client`** 5.2: GitHub MCP по HTTP с `--bearer-secret`; вызов `mcp__github__list_issues` моделью без подтверждения.
+- **`add-model-routing`** 4.2: определение Kimi Code по `api.kimi.com/coding` не подтверждено; 4.3: `policy.privacy: local-only` → локальная модель (на Pro).
+- **`add-office-preview`** 2.2: превью с LibreOffice — решено не ставить (§9), остаётся непроверенным.
+- **`add-skills-registry`** 5.2: источники `claude`/`codex` (`lh skills add codex`), вызов `skill_read` моделью в чате, `lh skills rm`.
+- **`keychain-single-item-vault`** 5.3: после следующей пересборки и `lh service update` — ровно одно окно; перенос в «сейф» на Pro (§7).
+- **`fix-acceptance-2026-12-03`** 6.1: нет отдельной записи «osascript» в «Конфиденциальность → Календари»; 6.3: экспорт `.lh/memory/` проекта после `privatize-people`; 6.4: старый дубль факта (`lh memory forget 01a23ad4-219f-76db-a184-e59e2a00729e`), карточка подтверждения при дубле → P1.
+- **Только Pro (§7):** Telegram (`?`-вопросы, кнопка «Разрешить», сводка в 09:00), `lh eval temporal` на ChatGPT без «размышления».
+
+Не архивированы (ждут живой проверки): add-codex-executor (Codex на Pro), add-onboarding-wizard, add-in-app-service-update, add-settings-secrets-telegram, humane-error-texts, tool-display-names, unified-command-search.
