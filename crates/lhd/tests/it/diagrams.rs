@@ -1,7 +1,7 @@
 //! chat-diagrams scenarios of the `diagram_data` tool and the system prompt, over HTTP with a
 //! fixed clock and a scripted model.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -10,7 +10,7 @@ use lh_proto::goals::GoalDetail;
 use lh_proto::{ProjectDetail, TaskItem};
 use serde_json::{Value, json};
 
-use common::{Harness, is_end};
+use crate::common::{Harness, is_end};
 
 const M: &str = "fake/m";
 const ON: &str = "memory:\n  engine: sqlite\n  extract: false\ntime:\n  tz: Europe/Moscow\ndefault_model: fake/m\nmodules:\n  productivity:\n    enabled: true\n";

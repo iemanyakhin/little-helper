@@ -23,7 +23,7 @@
 
 ## 5. Tests
 
-- [x] 5.1 Rust: `tests/diagrams.rs` (`gantt_data_for_a_project`, `gantt_data_for_a_goal`, `mind_map_of_a_goal`, `unknown_diagram_subject`, `diagram_guidance_in_the_system_prompt`), `telegram_chat.rs` `diagram_in_a_telegram_answer`, unit tests in `diagrams.rs` and `telegram/chat.rs`, desktop `tests/export.rs` `export_saved_to_downloads`
+- [x] 5.1 Rust: `tests/it/diagrams.rs` (`gantt_data_for_a_project`, `gantt_data_for_a_goal`, `mind_map_of_a_goal`, `unknown_diagram_subject`, `diagram_guidance_in_the_system_prompt`), `telegram_chat.rs` `diagram_in_a_telegram_answer`, unit tests in `diagrams.rs` and `telegram/chat.rs`, desktop `tests/export.rs` `export_saved_to_downloads`
 - [x] 5.2 Vitest `mermaid-diagram.test.tsx`: rendered, invalid, streaming, theme, code/copy, export
 - [x] 5.3 Playwright `e2e/diagrams.spec.ts`: gantt + mind map in both themes with axe; under the app CSP with a frozen main-frame prototype, PNG and SVG export
 
