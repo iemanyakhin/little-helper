@@ -148,6 +148,7 @@
     "allow-secret-delete",
     "allow-telegram-link",
     "allow-telegram-unpair",
-    "allow-calendar-connect-eventkit"
+    "allow-calendar-connect-eventkit",
+    "allow-save-export"
   ]
 }

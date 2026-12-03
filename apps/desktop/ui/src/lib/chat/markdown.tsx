@@ -1,8 +1,12 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, type ReactNode } from 'react'
+
+// The diagram component (and Mermaid behind it) loads only when an answer has a diagram.
+const MermaidDiagram = lazy(() => import('@/components/lh/mermaid-diagram').then((m) => ({ default: m.MermaidDiagram })))
 
 // A small Markdown subset for answers (prototype chat.html shows paragraphs, numbered lists
 // and bold): paragraphs, `-`/`*` and `1.` lists, ``` code blocks, `#` headings as bold lines,
-// **bold** and `code` inline. It builds React elements (never HTML strings), so model text
+// **bold** and `code` inline. A closed ```mermaid block of a finished answer is drawn as a
+// diagram (change add-chat-diagrams). It builds React elements (never HTML strings), so model text
 // cannot inject markup.
 
 /** Inline **bold** and `code`. */
@@ -32,7 +36,7 @@ export function inline(text: string): ReactNode[] {
 type Block =
   | { kind: 'p'; lines: string[] }
   | { kind: 'ol' | 'ul'; items: string[]; start: number }
-  | { kind: 'code'; text: string }
+  | { kind: 'code'; text: string; lang: string; closed: boolean }
   | { kind: 'h'; text: string }
 
 export function blocks(src: string): Block[] {
@@ -42,11 +46,13 @@ export function blocks(src: string): Block[] {
   while (i < lines.length) {
     const line = lines[i]
     if (/^```/.test(line)) {
+      const lang = line.slice(3).trim().split(/\s+/)[0]?.toLowerCase() ?? ''
       const body: string[] = []
       i++
       while (i < lines.length && !/^```/.test(lines[i])) body.push(lines[i++])
+      const closed = i < lines.length
       i++
-      out.push({ kind: 'code', text: body.join('\n') })
+      out.push({ kind: 'code', text: body.join('\n'), lang, closed })
       continue
     }
     if (!line.trim()) {
@@ -83,7 +89,7 @@ export function blocks(src: string): Block[] {
   return out
 }
 
-export function Markdown({ text, tail }: { text: string; tail?: ReactNode }) {
+export function Markdown({ text, tail, streaming }: { text: string; tail?: ReactNode; streaming?: boolean }) {
   const bs = blocks(text)
   if (!bs.length) return <p>{tail}</p>
   return (
@@ -92,6 +98,15 @@ export function Markdown({ text, tail }: { text: string; tail?: ReactNode }) {
         const end = n === bs.length - 1 ? tail : null
         switch (b.kind) {
           case 'code':
+            if (b.lang === 'mermaid' && b.closed && !streaming && b.text.trim())
+              return (
+                <Fragment key={n}>
+                  <Suspense fallback={<pre className="code mb-2">{b.text}</pre>}>
+                    <MermaidDiagram source={b.text} />
+                  </Suspense>
+                  {end}
+                </Fragment>
+              )
             return (
               <pre key={n} className="code mb-2">
                 {b.text}

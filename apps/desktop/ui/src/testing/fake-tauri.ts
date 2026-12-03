@@ -2183,6 +2183,12 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       }
       case 'index_rebuild':
         return indexStatus()
+      case 'save_export': {
+        // add-chat-diagrams: the Rust side writes ~/Downloads/<name>
+        const name = String(a.name)
+        if (!/\.(svg|png)$/i.test(name)) throw err('invalid_request', 'only svg, png can be saved')
+        return `/Users/me/Downloads/${name}`
+      }
       case 'search_open':
         if (!docs.some((f) => f.path === a.path)) throw err('not_found', `${String(a.path)} is not an indexed file`)
         return { path: a.path }

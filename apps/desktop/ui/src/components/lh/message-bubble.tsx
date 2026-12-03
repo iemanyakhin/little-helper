@@ -51,7 +51,7 @@ export const MessageBubble = memo(function MessageBubble({
       <span className="sr-only">{t.agent}: </span>
       {before}
       {typeof children === 'string' ? (
-        <Markdown text={children} tail={caret} />
+        <Markdown text={children} tail={caret} streaming={streaming} />
       ) : (
         <div className="whitespace-pre-wrap">
           {children}
