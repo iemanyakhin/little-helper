@@ -25,6 +25,7 @@ pub mod speech;
 pub mod sse;
 pub mod tasks;
 pub mod telegram;
+pub mod voice;
 pub mod workspaces;
 
 pub use composer::*;

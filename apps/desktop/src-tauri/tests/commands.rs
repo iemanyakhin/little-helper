@@ -1448,3 +1448,46 @@ async fn speech_commands_reach_the_daemon() {
             .is_err()
     );
 }
+
+/// voice-input "Recording before the model is downloaded", through the app commands: the
+/// status says `missing` and a recording gets `stt_model_missing` (the UI offers the download).
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_input_before_the_model_is_downloaded() {
+    let e = Env::running().await;
+    let s = e.core.stt_model_status().await.unwrap();
+    assert_eq!(s.state, "missing");
+    assert_eq!(s.model, "small");
+    let wav = lh_desktop_test_wav();
+    let err = e
+        .core
+        .stt_transcribe(wav, "audio/wav", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "stt_model_missing");
+    let err = e
+        .core
+        .stt_transcribe(vec![], "audio/wav", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "bad_audio");
+}
+
+/// A 0.1 s 16 kHz mono WAV of silence.
+fn lh_desktop_test_wav() -> Vec<u8> {
+    let n: u32 = 1600;
+    let mut v = Vec::new();
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + n * 2).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&16_000u32.to_le_bytes());
+    v.extend_from_slice(&32_000u32.to_le_bytes());
+    v.extend_from_slice(&2u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&(n * 2).to_le_bytes());
+    v.extend(std::iter::repeat_n(0u8, (n * 2) as usize));
+    v
+}

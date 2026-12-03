@@ -1,6 +1,7 @@
 import { Folder, MessageSquare } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '@/components/lh/icons'
+import { VoiceInput } from '@/components/lh/voice-input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { invoke, type ComposerCommands, type ContextRef, type Project } from '@/lib/api'
@@ -10,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { pj, type Workspace } from '@/lib/workspaces'
 import { t } from '@/strings'
 import { toolName } from '@/lib/tools'
+import { insertDictation } from '@/lib/voice'
 
 /** What the composer sends: text plus the chips (composer-context). */
 export interface Outgoing {
@@ -38,8 +40,13 @@ interface Props {
   /** Run a built-in command; resolves when done. */
   onCommand(name: string, args: string, o: Outgoing): Promise<void>
   onEscape?(): void
-  /** The bar under the text (model picker, project chip, send button). */
-  bar: ReactNode
+  /**
+   * The bar under the text (model picker, project chip, send button); a function gets the
+   * microphone button (voice input) to place in it.
+   */
+  bar: ReactNode | ((voice: ReactNode) => ReactNode)
+  /** The project of the thread: its privacy applies to voice recognition. */
+  workspaceId?: string | null
 }
 
 const MENTION_DEBOUNCE_MS = 120
@@ -50,7 +57,7 @@ const MENTION_DEBOUNCE_MS = 120
  * groups, ↑/↓ move, Enter/Tab choose, Esc closes; disabled items (private facts for a cloud
  * model) are skipped and explain themselves with a lock and a tooltip.
  */
-export function Composer({ threadId, model, catalog, disabled, onSend, onCommand, onEscape, bar }: Props) {
+export function Composer({ threadId, model, catalog, disabled, onSend, onCommand, onEscape, bar, workspaceId }: Props) {
   const [text, setText] = useState('')
   const [caret, setCaret] = useState(0)
   const [toolHint, setToolHint] = useState<string | null>(null)
@@ -192,6 +199,18 @@ export function Composer({ threadId, model, catalog, disabled, onSend, onCommand
     }
   }
 
+  // dictated text goes in at the caret; the user sends it (change add-voice-input)
+  const voice = (
+    <VoiceInput
+      field={input}
+      workspaceId={workspaceId}
+      onText={(said) => {
+        const r = insertDictation(text, input.current?.selectionStart ?? caret, said)
+        edit(r.value, r.caret)
+      }}
+    />
+  )
+
   const optionId = (i: number) => `${listId}-o${i}`
   const groups: { title: string; start: number; items: c.MenuItem[] }[] = []
   items.forEach((it, i) => {
@@ -290,7 +309,14 @@ export function Composer({ threadId, model, catalog, disabled, onSend, onCommand
         rows={2}
         autoFocus
       />
-      {bar}
+      {typeof bar === 'function' ? (
+        bar(voice)
+      ) : (
+        <>
+          <div className="composer-voice">{voice}</div>
+          {bar}
+        </>
+      )}
     </form>
   )
 }

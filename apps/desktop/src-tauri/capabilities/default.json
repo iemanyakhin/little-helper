@@ -153,6 +153,9 @@
     "allow-speech-speak",
     "allow-speech-control",
     "allow-speech-voices",
+    "allow-stt-transcribe",
+    "allow-stt-model-status",
+    "allow-stt-model-download",
     "allow-save-export"
   ]
 }

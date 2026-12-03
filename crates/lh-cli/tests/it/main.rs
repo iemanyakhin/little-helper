@@ -18,6 +18,7 @@ mod dev_signing;
 mod eval;
 mod goals;
 mod index;
+mod listen;
 mod mcp;
 mod mcp_servers;
 mod memory;

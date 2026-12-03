@@ -36,6 +36,7 @@ pub const FEATURES: &[&str] = &[
     THREAD_ORGANIZATION,
     UNDO,
     SPEECH,
+    VOICE_INPUT,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -80,6 +81,8 @@ pub const UNDO: &str = "undo";
 pub const SPEECH: &str = "speech";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
 pub const SECRET_VAULT: &str = "secret_vault";
+/// Speech recognition `POST /v1/stt`, `GET|POST /v1/stt/model` (change add-voice-input).
+pub const VOICE_INPUT: &str = "voice_input";
 
 /// Error code clients use when the daemon lacks what they need.
 pub const OUTDATED_CODE: &str = "service_outdated";

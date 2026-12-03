@@ -1,0 +1,24 @@
+/* Voice input (change add-voice-input): mic button, recording panel, level meter, model progress. */
+@layer components {
+  .voice-input { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; justify-content: flex-end; }
+  .voice-mic { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: var(--lh-radius-full); background: transparent; color: var(--lh-text-secondary); cursor: pointer; transition: background var(--lh-duration-fast), color var(--lh-duration-fast); }
+  .voice-mic:hover:not(:disabled) { background: var(--lh-bg-hover); color: var(--lh-text-primary); }
+  .voice-mic:focus-visible { outline: 2px solid var(--lh-accent-solid); outline-offset: 1px; }
+  .voice-mic:disabled { opacity: 0.6; cursor: default; }
+  .voice-mic.is-recording { background: var(--lh-status-danger-solid); color: var(--lh-text-on-accent); }
+  .voice-panel { display: flex; align-items: center; gap: 8px; padding: 0 2px 0 10px; border: 1px solid var(--lh-status-danger-border); border-radius: var(--lh-radius-full); background: var(--lh-status-danger-bg); color: var(--lh-status-danger-fg); font-size: var(--lh-text-small-size); white-space: nowrap; flex: none; }
+  .voice-dot { width: 8px; height: 8px; border-radius: var(--lh-radius-full); background: var(--lh-status-danger-solid); animation: voice-pulse 1.2s ease-in-out infinite; }
+  .voice-meter { position: relative; display: block; width: 56px; height: 6px; overflow: hidden; border-radius: var(--lh-radius-full); background: var(--lh-bg-inset); }
+  .voice-meter > span { position: absolute; inset: 0; transform-origin: left center; background: var(--lh-status-danger-solid); transition: transform 80ms linear; }
+  .voice-time { font-variant-numeric: tabular-nums; min-width: 2.5em; }
+  .voice-status { font-size: var(--lh-text-small-size); color: var(--lh-text-secondary); white-space: nowrap; }
+  .voice-error { flex: 1 1 auto; min-width: 0; font-size: var(--lh-text-small-size); line-height: var(--lh-text-small-line); color: var(--lh-status-danger-fg); max-width: 36em; }
+  .voice-progress { position: relative; height: 6px; overflow: hidden; border-radius: var(--lh-radius-full); background: var(--lh-bg-inset); }
+  .voice-progress > span { position: absolute; inset: 0 auto 0 0; background: var(--lh-accent-solid); transition: width var(--lh-duration-base); }
+  .composer-voice { display: flex; justify-content: flex-end; padding: 0 8px; }
+  @keyframes voice-pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) {
+    .voice-dot { animation: none; }
+    .voice-meter > span, .voice-progress > span { transition: none; }
+  }
+}

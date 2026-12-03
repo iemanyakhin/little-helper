@@ -74,6 +74,7 @@ mod search;
 mod speech;
 pub mod threads;
 mod undo;
+mod voice;
 mod workspaces;
 
 /// `health` result: which screen the app shows.

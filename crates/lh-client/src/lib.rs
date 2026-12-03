@@ -9,6 +9,7 @@ mod secrets;
 pub mod service;
 mod telegram;
 pub mod threads;
+pub mod voice;
 
 use std::fmt;
 use std::path::Path;
