@@ -657,7 +657,10 @@ impl Telegram {
         }
         if let Some(f) = failure {
             self.reply(token, chat, &f, None).await;
-        } else if s.sent.is_empty() {
+        } else if let Some((last, _)) = s.sent.last() {
+            // «Ответить голосом» under the answer's last message (change add-telegram-voice)
+            self.offer_voice(token, chat, *last, &s.text()).await;
+        } else {
             self.reply(
                 token,
                 chat,
@@ -813,6 +816,9 @@ impl Telegram {
         }
         if let Some(id) = data.strip_prefix(CB_UNDO) {
             return self.undo_pressed(token, &q, id).await;
+        }
+        if let Some(n) = data.strip_prefix(super::voice::CB_VOICE) {
+            return self.voice_pressed(token, &q, n).await;
         }
         let parsed = q.data.as_deref().and_then(parse_callback);
         let target = parsed.and_then(|(n, d)| {

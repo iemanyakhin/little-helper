@@ -276,7 +276,13 @@ impl Engine for FakeEngine {
                 voice.map(str::to_string),
                 rate,
             ));
-            std::fs::write(out, b"RIFF fake").map_err(|e| e.to_string())
+            // a short real WAV (a quiet tone), so a voice reply can be encoded from it
+            let rate = 22_050u32;
+            let samples: Vec<f32> = (0..rate as usize / 5)
+                .map(|i| (i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 0.2)
+                .collect();
+            std::fs::write(out, lh_voice::audio::wav_bytes(&samples, rate, 1))
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -330,7 +336,13 @@ pub enum SpeakError {
         "нечего озвучить: в тексте только код, таблицы или ссылки / nothing to read: the text has only code, tables or links"
     )]
     NothingToSay,
+    /// The synthesizer failed while rendering a voice reply.
+    #[error("{0}")]
+    Render(String),
 }
+
+/// Longest voice reply (Telegram plays long voice notes fine, but a 20-minute one is a mistake).
+pub const VOICE_REPLY_MAX_MS: u64 = 15 * 60 * 1000;
 
 /// Commands from the API to the running reading.
 #[derive(Debug, Default)]
@@ -355,6 +367,11 @@ impl Speaker {
             settings,
             shared: Mutex::new(Shared::default()),
         })
+    }
+
+    /// The engine's name, or why nothing can speak.
+    pub fn engine_check(&self) -> Result<String, String> {
+        self.engine.check()
     }
 
     pub fn status(&self) -> SpeechStatus {
@@ -451,6 +468,66 @@ impl Speaker {
             }
         });
         Ok(self.status())
+    }
+
+    /// Render `text` with the reading's voices and rate into 16 kHz mono samples, without
+    /// playing it (Telegram voice replies; change add-telegram-voice). Paragraphs are joined
+    /// with a short pause; the WAV files live in a private temporary folder that is removed
+    /// before this returns. Does not touch the reading in progress.
+    pub async fn render_voice(&self, text: &str) -> Result<lh_voice::Pcm, SpeakError> {
+        self.engine.check().map_err(SpeakError::NoVoice)?;
+        let paragraphs = text::prepare(text);
+        if paragraphs.is_empty() {
+            return Err(SpeakError::NothingToSay);
+        }
+        let s = self.settings.current().speech;
+        let voices = Voices {
+            ru: match s.voice {
+                Some(v) => Some(v),
+                None => self.first_russian_voice().await,
+            },
+            en: s.voice_en,
+            rate: s.rate,
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("lh-voice-reply-")
+            .tempdir()
+            .map_err(|e| SpeakError::Render(format!("cannot create a temporary folder: {e}")))?;
+        let gap = vec![0f32; lh_voice::SAMPLE_RATE as usize * 3 / 10];
+        let mut out: Vec<f32> = Vec::new();
+        for (i, p) in paragraphs.iter().enumerate() {
+            let path = dir.path().join(format!("p{i}.wav"));
+            let voice = match p.lang {
+                Lang::Ru => voices.ru.as_deref(),
+                Lang::En => voices.en.as_deref(),
+            };
+            self.engine
+                .render(&p.text, voice, voices.rate, &path)
+                .await
+                .map_err(SpeakError::Render)?;
+            let bytes = std::fs::read(&path).map_err(|e| SpeakError::Render(e.to_string()))?;
+            let _ = std::fs::remove_file(&path);
+            let pcm = tokio::task::spawn_blocking(move || {
+                lh_voice::audio::decode(&bytes, Some("audio/wav"), VOICE_REPLY_MAX_MS)
+            })
+            .await
+            .map_err(|e| SpeakError::Render(e.to_string()))?
+            .map_err(|e| SpeakError::Render(e.to_string()))?;
+            if !out.is_empty() {
+                out.extend_from_slice(&gap);
+            }
+            out.extend_from_slice(&pcm.samples);
+            if out.len() as u64 * 1000 / lh_voice::SAMPLE_RATE as u64 > VOICE_REPLY_MAX_MS {
+                return Err(SpeakError::Render(
+                    "the text is too long for one voice message".into(),
+                ));
+            }
+        }
+        tracing::info!(
+            paragraphs = paragraphs.len(),
+            "speech: voice reply rendered"
+        );
+        Ok(lh_voice::Pcm { samples: out })
     }
 
     /// A Russian voice when the settings name none: `say`'s default voice is the system

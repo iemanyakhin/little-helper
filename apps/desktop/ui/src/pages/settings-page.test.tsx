@@ -17,6 +17,40 @@ describe('settings page', () => {
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
   })
 
+  it('the section menu marks the open section, not always «Общие»', async () => {
+    renderApp({}, { hash: '#/settings' })
+    const user = userEvent.setup()
+    const sections = await screen.findByRole('navigation', { name: 'Разделы настроек' })
+    const current = () => within(sections).getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'page').map((b) => b.textContent)
+    expect(current()).toEqual(['Общие'])
+    await user.click(within(sections).getByRole('button', { name: 'Голос' }))
+    expect(screen.getByRole('heading', { level: 1, name: /^Настройки:\s*Голос$/ })).toBeInTheDocument()
+    expect(current()).toEqual(['Голос'])
+    await user.click(within(sections).getByRole('button', { name: 'Модели' }))
+    expect(current()).toEqual(['Модели'])
+  })
+
+  it('a section opened by address is marked in the menu', async () => {
+    renderApp({}, { hash: '#/settings/keys' })
+    const sections = await screen.findByRole('navigation', { name: 'Разделы настроек' })
+    await waitFor(() => expect(within(sections).getByRole('button', { name: 'Ключи и Telegram' })).toHaveAttribute('aria-current', 'page'))
+    expect(within(sections).getByRole('button', { name: 'Общие' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('the section follows the address: a section click, the same deep link again, Back', async () => {
+    renderApp({}, { hash: '#/settings/keys' })
+    const user = userEvent.setup()
+    const sections = await screen.findByRole('navigation', { name: 'Разделы настроек' })
+    const current = () => within(sections).getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'page').map((b) => b.textContent)
+    await user.click(within(sections).getByRole('button', { name: 'Голос' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/settings/voice'))
+    expect(current()).toEqual(['Голос'])
+    // ⌘K «Ключи и Telegram» while another section is open opens it again
+    window.location.hash = '#/settings/keys'
+    await waitFor(() => expect(current()).toEqual(['Ключи и Telegram']))
+    expect(screen.getByRole('heading', { level: 1, name: /^Настройки:\s*Ключи и Telegram$/ })).toBeInTheDocument()
+  })
+
   it('toggle the productivity module', async () => {
     const { fake } = renderApp({}, { hash: '#/settings' })
     const user = userEvent.setup()

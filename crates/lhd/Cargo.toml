@@ -7,10 +7,12 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["relate", "whisper"]
+default = ["relate", "whisper", "opus"]
 # On-device speech recognition with whisper.cpp (C++ build with CMake; ADR 0009). Without it
 # `/v1/stt` answers that no recognizer is available.
 whisper = ["lh-voice/whisper"]
+# Ogg/Opus encoding of Telegram voice replies (libopus, CMake). Without it the reply stays text.
+opus = ["lh-voice/opus"]
 # The Relate memory engine (heavy build, ADR 0002); without it only `memory.engine: sqlite` works.
 relate = ["dep:lh-memory-relate"]
 # In-process daemon with a scripted offline model for client tests (lh-client, lh-desktop).
@@ -52,7 +54,7 @@ serde_json.workspace = true
 serde_norway.workspace = true
 similar.workspace = true
 tempfile.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
 url.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true

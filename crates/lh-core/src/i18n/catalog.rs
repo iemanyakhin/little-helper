@@ -311,8 +311,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     // ---- Telegram bot replies
     (
         "telegram.help",
-        "Я Little Helper. Отправьте мне мысль или дело — сохраню во «Входящие».\n\nСпросить ассистента: начните сообщение с «?», например «? что у меня завтра».\n\nКоманды:\n/inbox — что лежит во «Входящих»\n/brief — сводка на сегодня\n/chat on — все сообщения идут ассистенту (/chat off — снова во «Входящие»)\n/capture <текст> — во «Входящие» и в режиме чата\n/stop — остановить ответ\n/help — эта подсказка",
-        "I'm Little Helper. Send me a thought or a to-do and I'll put it in the Inbox.\n\nTo ask the assistant, start a message with «?», e.g. «? what do I have tomorrow».\n\nCommands:\n/inbox — what is in the Inbox\n/brief — today's brief\n/chat on — every message goes to the assistant (/chat off — back to the Inbox)\n/capture <text> — to the Inbox, also in chat mode\n/stop — stop the answer\n/help — this help",
+        "Я Little Helper. Отправьте мне мысль или дело — сохраню во «Входящие».\n\nСпросить ассистента: начните сообщение с «?», например «? что у меня завтра».\n\nГолосовые тоже можно: распознаю на этом компьютере и сохраню во «Входящие»; начните со слова «вопрос» — отвечу. Под ответом есть кнопка «Ответить голосом».\n\nКоманды:\n/inbox — что лежит во «Входящих»\n/brief — сводка на сегодня\n/chat on — все сообщения идут ассистенту (/chat off — снова во «Входящие»)\n/capture <текст> — во «Входящие» и в режиме чата\n/stop — остановить ответ\n/help — эта подсказка",
+        "I'm Little Helper. Send me a thought or a to-do and I'll put it in the Inbox.\n\nTo ask the assistant, start a message with «?», e.g. «? what do I have tomorrow».\n\nVoice messages work too: I recognize them on this computer and put them in the Inbox; start with «question» and I'll answer. Answers have a «Reply by voice» button.\n\nCommands:\n/inbox — what is in the Inbox\n/brief — today's brief\n/chat on — every message goes to the assistant (/chat off — back to the Inbox)\n/capture <text> — to the Inbox, also in chat mode\n/stop — stop the answer\n/help — this help",
     ),
     // ---- Telegram chat with the assistant (add-telegram-chat)
     (
@@ -416,8 +416,70 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "telegram.text_only",
-        "Пока я принимаю только текст.",
-        "For now I accept text only.",
+        "Пока я принимаю текст и голосовые сообщения.",
+        "For now I accept text and voice messages.",
+    ),
+    // ---- Telegram voice (change add-telegram-voice)
+    ("telegram.voice_mark", " (голос)", " (voice)"),
+    (
+        "telegram.voice_reply",
+        "🔊 Ответить голосом",
+        "🔊 Reply by voice",
+    ),
+    (
+        "telegram.voice_preparing",
+        "Записываю голосовое…",
+        "Recording a voice message…",
+    ),
+    (
+        "telegram.voice_gone",
+        "Этот текст уже не озвучить — попросите ещё раз.",
+        "This text can no longer be read aloud — ask again.",
+    ),
+    (
+        "telegram.voice_reply_failed",
+        "Голосом не получилось ({reason}). Ответ — текстом выше.",
+        "Could not reply by voice ({reason}). The answer is in the text above.",
+    ),
+    (
+        "telegram.voice_unavailable",
+        "Голосовые пока не распознать: служба ещё запускается. Повторите через минуту.",
+        "Cannot recognize voice messages yet: the service is still starting. Try again in a minute.",
+    ),
+    (
+        "telegram.voice_too_long",
+        "Голосовое слишком длинное: распознаю до {seconds} с. Разбейте на части.",
+        "The voice message is too long: I recognize up to {seconds} s. Split it into parts.",
+    ),
+    (
+        "telegram.voice_download_failed",
+        "Не получилось скачать голосовое из Телеграма. Отправьте ещё раз.",
+        "Could not download the voice message from Telegram. Send it again.",
+    ),
+    (
+        "telegram.voice_model_missing",
+        "Чтобы понимать голосовые, скачайте модель распознавания: приложение → Настройки → Голос (или `lh listen --download`). Распознавание идёт на этом компьютере.",
+        "To understand voice messages, download the speech model: app → Settings → Voice (or `lh listen --download`). Recognition runs on this computer.",
+    ),
+    (
+        "telegram.voice_no_engine",
+        "Голосовое не распознать: {reason}",
+        "Cannot recognize the voice message: {reason}",
+    ),
+    (
+        "telegram.voice_bad_audio",
+        "Не разобрал запись: файл повреждён или в неизвестном формате.",
+        "Could not read the recording: the file is damaged or in an unknown format.",
+    ),
+    (
+        "telegram.voice_failed",
+        "Не получилось распознать голосовое. Повторите; если повторяется — откройте приложение.",
+        "Could not recognize the voice message. Try again; if it keeps happening, open the app.",
+    ),
+    (
+        "telegram.voice_empty",
+        "Не расслышал слов — запишите ещё раз, пожалуйста.",
+        "I heard no words — please record it again.",
     ),
     ("telegram.due", " (срок: {date})", " (due: {date})"),
     (

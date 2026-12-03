@@ -43,6 +43,7 @@ mod secrets;
 mod settings;
 mod skills;
 mod speech;
+mod telegram_voice;
 mod temporal;
 mod thread_organization;
 mod threads;
