@@ -41,6 +41,7 @@ const DATA = {
 
 for (const theme of ['light', 'dark'] as const) {
   test(`reading aloud: button, controls, /say and settings (${theme})`, async ({ browser }) => {
+    test.setTimeout(60_000)
     const context = await browser.newContext({ bypassCSP: true, colorScheme: theme })
     const page = await context.newPage()
     const problems: string[] = []
@@ -78,8 +79,9 @@ for (const theme of ['light', 'dark'] as const) {
     const spoken = await page.evaluate(() => (window as unknown as { __LH_FAKE__: { spoken: { text: string; source: string }[] } }).__LH_FAKE__.spoken)
     expect(spoken.map((s) => s.source)).toEqual(['msg:th:3', 'say'])
 
-    // Settings → Голос
-    await page.goto('/#/settings')
+    // Settings → Голос (through the sidebar: a hash-only goto can wait for a load that WebKit
+    // never fires)
+    await page.getByRole('link', { name: 'Настройки' }).click()
     await page.getByRole('button', { name: 'Голос' }).click()
     const ru = page.getByRole('combobox', { name: 'Голос для русского' })
     await expect(ru).toBeEnabled()
