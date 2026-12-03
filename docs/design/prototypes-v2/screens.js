@@ -42,6 +42,7 @@
     plus: '<path d="M8 3v10M3 8h10"/>',
     close: '<path d="M4 4l8 8M12 4l-8 8"/>',
     send: '<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>',
+    pin: '<path d="M9.5 2 14 6.5l-2.5.8-2.5 2.5.3 3L8 14 2 8l1.2-1.3 3 .3 2.5-2.5z"/>',
     stop: '<rect x="4" y="4" width="8" height="8" rx="1.5"/>',
     sidebar: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/>',
     back: '<path d="M10 3 5 8l5 5"/>',
@@ -66,8 +67,9 @@
     { id: "wizard", title: "Первый запуск", icon: "wizard", nav: null, group: "proto", p: "P0-1", check: "Дойти до первого ответа за 2 минуты без Терминала. Понятен ли текст про окно связки ключей до системного окна?" },
     { id: "today", title: "Сегодня", icon: "today", nav: "main", key: "1", prod: true, check: "Каркас v2: 6 пунктов в Простом, «Система» в Расширенном. Здесь же карточка «Итоги недели» и «Подготовиться» у встречи. Переключите «Служба: устарела» — баннер вместо экрана-заглушки." },
     { id: "inbox", title: "Входящие", icon: "inbox", nav: "main", key: "2", prod: true, check: "Поле «Записать мысль…» сверху. После «Принять» — строка «2 дела добавлены · Открыть · Отменить» вместо молчаливого исчезновения." },
-    { id: "chat", title: "Чат", icon: "chat", nav: "main", key: "3", check: "Модель одобрений: обратимое — строка «Сделано · Отменить» (0 карточек вместо 4), остальное — одна карточка на ход «Разрешить все (3)». Список разговоров виден слева." },
-    { id: "projects", title: "Проекты", icon: "projects", nav: "main", key: "4", check: "Одно понятие «Проект»; git-детали только в Расширенном." },
+    { id: "chat", title: "Чат", icon: "chat", nav: "main", key: "3", check: "Одобрения: «Сделано · Отменить» во «Встрече с Иваном» (0 карточек вместо 4), одна карточка на ход «Разрешить все (3)» в «Отчёт Q4 — бюджет». Организация: «Новый чат» (⌘N), разговоры по проектам, поиск, «…» — переименовать, переместить, закрепить, в архив, удалить с отменой; чип проекта в шапке." },
+    { id: "projects", title: "Проекты", icon: "projects", nav: "main", key: "4", check: "Одно понятие «Проект»; git-детали только в Расширенном. У каждого проекта — «Новый чат» и число разговоров." },
+    { id: "project", title: "Проект: Сайт студии", icon: "projects", nav: null, parent: "projects", check: "Вкладка «Разговоры»: название, время последнего сообщения, модель. «Новый чат» в шапке — разговор сразу в этом проекте." },
     { id: "goals", title: "Цели", icon: "goals", nav: "main", key: "5", prod: true, goals: true, check: "Без изменений по сути — только место в навигации." },
     { id: "memory", title: "Память", icon: "memory", nav: "main", key: "6", check: "Вкладки «Факты · Люди · Предложено запомнить». У факта одна кнопка «Исправить» и меню «…»; «Удалить навсегда» — только в меню и с подтверждением." },
     { id: "person", title: "Человек: Иван Петров", icon: "person", nav: null, parent: "memory", check: "Сначала чтение, ввод по кнопке. «Подготовиться к встрече» собирает: что известно, чего ждём, последние разговоры. «Упоминается в» — обратные ссылки." },
@@ -101,11 +103,15 @@
       { id: "i3", raw: "номер страховки квартиры 7731-0042", src: "Чат · вчера", parts: [["Справка", "Номер страховки квартиры: 7731-0042", "в проект «Квартира»"]] },
     ],
     threads: [
-      { id: "t1", title: "Встреча с Иваном", sub: "Сделано: встреча, факт, напоминание…", when: "13:12" },
-      { id: "t2", title: "Отчёт Q4 — бюджет", sub: "Разрешить 3 действия?", when: "12:40" },
-      { id: "t3", title: "Подарок маме", sub: "Три идеи до 5 000 ₽", when: "вчера" },
-      { id: "t4", title: "План на неделю", sub: "Итоги недели: 14 дел закрыто", when: "пн" },
-      { id: "t5", title: "Полумарафон к маю", sub: "План на 12 недель", when: "28 ноя" },
+      { id: "t1", title: "Встреча с Иваном", sub: "Сделано: встреча, факт, напоминание, дело", when: "13:12", project: "p1", model: "gpt-6-luna", text: "дизайнер портфолио напомни" },
+      { id: "t2", title: "Отчёт Q4 — бюджет", sub: "Нужно решение: 3 действия", when: "12:40", project: "p2", model: "gpt-6-luna", text: "budget.xlsx итог письмо Анне выгрузка" },
+      { id: "t4", title: "План на неделю", sub: "Итоги недели: 14 дел закрыто", when: "пн", project: null, model: "gpt-6-luna", pinned: true, text: "итоги неделя дела" },
+      { id: "t6", title: "Бриф для дизайнера", sub: "Черновик брифа на 2 страницы", when: "вчера", project: "p1", model: "kimi-k3", text: "бриф сайт главная страница бюджет" },
+      { id: "t3", title: "Подарок маме", sub: "Три идеи до 5 000 ₽", when: "вчера", project: null, model: "gpt-6-luna", text: "подарок мама идеи" },
+      { id: "t7", title: "Смета кухни от Олега", sub: "Сравнил с прошлой сметой: +12%", when: "1 дек.", project: "p3", model: "gpt-6-luna", text: "смета кухня Олег ремонт" },
+      { id: "t8", title: "Письмо Анне о сроках", sub: "Вариант письма с переносом на 12 дек.", when: "30 ноя", project: "p2", model: "qwen3.5:4b", text: "письмо Анна сроки отчёт" },
+      { id: "t5", title: "Полумарафон к маю", sub: "План на 12 недель", when: "28 ноя", project: null, model: "gpt-6-luna", text: "бег полумарафон тренировки" },
+      { id: "t9", title: "Старый план ремонта", sub: "Архив: смета 2025 года", when: "12 окт.", project: "p3", model: "gpt-6-luna", archived: true, text: "ремонт смета" },
     ],
     facts: [
       { id: 1, text: "Пью чай без сахара, кофе не пью", src: "из чата, 12 ноя.", pinned: true },
@@ -143,7 +149,7 @@
     ...D.people.map((p) => ({ type: "people", title: p.name, sub: p.role + (p.meet ? " · " + p.meet : ""), go: p.id === "ivan" ? "person" : "memory", icon: "person" })),
     ...D.facts.map((f) => ({ type: "facts", title: f.text, sub: f.src, go: "memory", icon: "fact" })),
     { type: "facts", title: "У Ивана Петрова двое детей, сын учится в 5 классе", sub: "из чата, 10 окт.", go: "person", icon: "fact" },
-    ...D.threads.map((t) => ({ type: "threads", title: t.title, sub: t.sub + " · " + t.when, go: "chat", icon: "chat" })),
+    ...D.threads.filter((t) => !t.archived).map((t) => ({ type: "threads", title: t.title, sub: (t.project ? D.projects.find((p) => p.id === t.project).title : "Без проекта") + " · " + t.when, go: "chat", thread: t.id, text: t.text, icon: "chat" })),
     { type: "threads", title: "Как ответить Ивану про сроки", sub: "28 ноя.", go: "chat", icon: "chat" },
     ...D.tasks.map((t) => ({ type: "tasks", title: t.title, sub: [t.ctx, t.due].filter(Boolean).join(" · "), go: "today", icon: "next" })),
     { type: "tasks", title: "Написать Ивану про дизайнера", sub: "напоминание · пн, 7 дек., 10:00", go: "today", icon: "bell" },
@@ -199,7 +205,7 @@
         ${card("wizard", "P0-1", "Мастер из 5 шагов: служба с объяснением окна Keychain, вход через ChatGPT или ключ, модель, модули и календарь, три пробных запроса.")}
         ${card("today", "P1-1", "Каркас и навигация v2. Баннер «Обновить службу» (P0-2) — переключите «Служба: устарела» сверху.", ["карточка «Итоги недели»", "«Подготовиться» у встречи"])}
         ${card("search", "P0-4", "Единый поиск ⌘K: люди по имени, факты, разговоры, дела, цели, документы, команды; «Записать: …» и «Спросить».")}
-        ${card("chat", "P1-2", "Новая модель одобрений: «Сделано · Отменить» для обратимого и одна карточка на ход для остального.", ["человеческие заголовки вместо имён инструментов", "«Разрешать в этом проекте» вместо «в ветке»"])}
+        ${card("chat", "P1-2", "Новая модель одобрений: «Сделано · Отменить» для обратимого и одна карточка на ход для остального.", ["человеческие заголовки вместо имён инструментов", "«Разрешать в этом проекте» вместо «в ветке»", "разговоры по проектам, «Новый чат» (⌘N), поиск, архив, «…»: переименовать, переместить, закрепить, удалить с отменой"])}
         ${card("person", "P1-6", "Карточка человека: сначала чтение, «Подготовиться к встрече», «Упоминается в».")}
         ${card("settings", "P0-6", "Настройки → Ключи и Telegram (QR) и Служба и обновления (P0-2).")}
         ${card("states", "P0-3", "Ошибки и пустые состояния: каждое с одним действием; «было» под каждым.")}
@@ -288,35 +294,110 @@
       <div class="why">«Разрешать в этом проекте» не касается команд: они спрашивают всегда.</div>
     </div></div>`;
   }
+  const projTitle = (id) => (id ? (D.projects.find((p) => p.id === id) || {}).title : "Без проекта");
+  LH.projTitle = projTitle;
+  const sm = (n, sz = 12) => icon(n).replace("<svg", `<svg width="${sz}" height="${sz}" style="stroke:currentColor;fill:none;stroke-width:1.5"`);
+  const modelName = (m) => (m.startsWith("qwen") ? "На этом Mac" : m.startsWith("kimi") ? "Kimi · облако" : "ChatGPT · облако");
+  const modelDot = (m) => (m.startsWith("qwen") ? "local" : "cloud");
+  // «…» menu of a conversation: rename · move · pin · archive · delete. The only place for these actions (Simple stays minimal).
+  function threadMenu(t) {
+    const s = S();
+    if (s.tMenu !== t.id) return "";
+    if (s.tMove === t.id) return `<div class="menu" role="menu"><div class="caption muted" style="padding:4px 12px">Переместить в проект</div>${[...D.projects.map((p) => p.id), null].map((pid) => `<button role="menuitemradio" aria-checked="${t.project === pid}" data-act="t-move" data-id="${t.id}" data-p="${pid || ""}">${esc(projTitle(pid))}${t.project === pid ? "<small>сейчас</small>" : ""}</button>`).join("")}</div>`;
+    if (t.archived) return `<div class="menu" role="menu"><button role="menuitem" data-act="t-unarchive" data-id="${t.id}">Вернуть из архива</button><hr><button role="menuitem" class="danger" data-act="t-delete" data-id="${t.id}">Удалить<small>можно отменить</small></button></div>`;
+    return `<div class="menu" role="menu"><button role="menuitem" data-act="t-rename" data-id="${t.id}">Переименовать</button><button role="menuitem" data-act="t-move-open" data-id="${t.id}">Переместить в проект…<small>${esc(projTitle(t.project))}</small></button><button role="menuitem" data-act="t-pin" data-id="${t.id}">${t.pinned ? "Открепить" : "Закрепить"}</button><button role="menuitem" data-act="t-archive" data-id="${t.id}">В архив</button><hr><button role="menuitem" class="danger" data-act="t-delete" data-id="${t.id}">Удалить<small>можно отменить</small></button></div>`;
+  }
+  function threadItem(t, showProj) {
+    const s = S();
+    if (s.tRename === t.id) return `<div class="thread-row"><form data-form="rename" data-id="${t.id}" style="padding:2px"><input class="input" id="rename-input" value="${esc(t.title)}" aria-label="Новое название разговора" style="width:100%"></form></div>`;
+    return `<div class="thread-row ${s.tMenu === t.id && !s.tMenuHead ? "menu-open" : ""}"><button class="thread-item" aria-current="${t.id === s.thread}" data-act="thread" data-id="${t.id}"><span class="tt">${t.pinned ? sm("pin", 11) + " " : ""}${esc(t.title)}</span><small>${showProj ? esc(projTitle(t.project)) + " · " : ""}${t.when}<span class="x-only"> · ${t.model}</span></small></button><button class="icon-btn tmore" data-act="t-menu" data-id="${t.id}" aria-label="Действия с разговором «${esc(t.title)}»" aria-expanded="${s.tMenu === t.id && !s.tMenuHead}">${icon("more")}</button>${s.tMenuHead ? "" : threadMenu(t)}</div>`;
+  }
+  function threadList() {
+    const s = S();
+    const q = s.chatQ.trim();
+    let list = s.threads.filter((t) => !!t.archived === s.showArchive);
+    if (s.chatFilter !== "all") list = list.filter((t) => (t.project || "none") === s.chatFilter);
+    if (q) list = list.filter((t) => LH.matchWords(q, `${t.title} ${t.sub} ${t.text || ""} ${projTitle(t.project)}`));
+    const archN = s.threads.filter((t) => t.archived).length;
+    let body;
+    if (!list.length) body = `<p class="muted small" style="padding:8px">${q ? `По «${esc(q)}» разговоров нет. Ищу в названиях и тексте.` : s.showArchive ? "Архив пуст." : "Здесь пока нет разговоров."}</p>`;
+    else if (s.showArchive || q) body = list.map((t) => threadItem(t, true)).join("");
+    else {
+      const pinned = list.filter((t) => t.pinned);
+      const groups = [...D.projects.map((p) => p.id), null].map((pid) => [pid, list.filter((t) => !t.pinned && t.project === pid)]).filter(([, l]) => l.length);
+      body = (pinned.length ? `<div class="tgroup"><div class="tg-head"><span>Закреплённые</span></div>${pinned.map((t) => threadItem(t, true)).join("")}</div>` : "") +
+        groups.map(([pid, l]) => `<div class="tgroup"><div class="tg-head"><span>${esc(projTitle(pid))}</span><button class="icon-btn tg-add" data-act="new-chat" data-p="${pid || ""}" aria-label="Новый чат: ${esc(projTitle(pid))}" title="Новый чат: ${esc(projTitle(pid))}">${sm("plus", 12)}</button></div>${l.map((t) => threadItem(t, false)).join("")}</div>`).join("");
+    }
+    const filter = `<select class="input x-only" style="width:100%;margin-bottom:8px" data-change="chat-filter" aria-label="Фильтр по проекту"><option value="all" ${s.chatFilter === "all" ? "selected" : ""}>Все проекты</option>${D.projects.map((p) => `<option value="${p.id}" ${s.chatFilter === p.id ? "selected" : ""}>${esc(p.title)}</option>`).join("")}<option value="none" ${s.chatFilter === "none" ? "selected" : ""}>Без проекта</option></select>`;
+    return `<aside class="threads" aria-label="Разговоры">
+      <button class="btn primary sm" style="width:100%;margin-bottom:8px" data-act="new-chat">${sm("plus")}Новый чат ${kbd("⌘N")}</button>
+      <form data-form="chat-q"><input class="input" id="chat-q" value="${esc(s.chatQ)}" placeholder="Найти в разговорах…" aria-label="Найти в разговорах" autocomplete="off"></form>
+      ${filter}
+      ${s.showArchive ? `<div class="tg-head"><button class="link-btn small" data-act="archive-view">${sm("back", 11)} Все разговоры</button><span>Архив</span></div>` : ""}
+      ${body}
+      ${s.showArchive ? "" : `<button class="link-btn small" style="margin:12px 8px 0" data-act="archive-view">Архив (${archN})</button>`}
+    </aside>`;
+  }
   function chat() {
     const s = S();
-    const tl = D.threads.map((t) => `<button class="thread-item" aria-current="${t.id === s.thread}" data-act="thread" data-id="${t.id}">${esc(t.title)}<small>${esc(t.sub)} · ${t.when}</small></button>`).join("");
+    const t = s.threads.find((x) => x.id === s.thread) || s.threads[0];
     const extra = s.chat.map((m) => m.role === "user" ? `<div class="msg user">${esc(m.text)}</div>` : `<div class="msg">${m.memo ? `<div class="memo-line">${icon("check").replace("<svg", '<svg width="12" height="12" style="stroke:currentColor;fill:none;stroke-width:2"')}<b>${m.memoOff ? "Отменено" : "Запомнил"}:</b> «${esc(m.memo)}» ${m.memoOff ? "" : `· <button class="link-btn small" data-go="memory">Открыть в Памяти</button> · <button class="link-btn small" data-act="memo-undo" data-i="${s.chat.indexOf(m)}">Отменить</button>`}</div>` : ""}${m.thinking ? '<div class="thinking"><span class="dot active"></span>Думаю…</div>' : `<p ${m.streaming ? 'id="stream-p"' : ""}>${esc(m.text)}${m.streaming ? '<span aria-hidden="true">▍</span>' : ""}</p>`}</div>`).join("");
-    const conv = s.thread === "t1" || s.thread === "t2" ? `
+    let conv;
+    if (t.id === "t1") conv = `
       <div class="msg user">Встретил Ивана Петрова, он ищет дизайнера для сайта. Напомни в понедельник ему написать и добавь задачу «найти портфолио».</div>
       <div class="activity"><button data-act="toggle-steps" aria-expanded="${s.stepsOpen}"><span class="chev">›</span> Нашёл Ивана Петрова в памяти, записал 4 вещи</button>${s.stepsOpen ? `<div class="steps"><div class="step"><b>Искал в людях</b> «Иван» → Иван Петров ${X('<span class="mono">people_search</span>')}</div>${ITEMS.map((it) => `<div class="step"><b>${it.k}</b> ${esc(it.v)} ${X(`<span class="mono">${it.tool}</span>`)}</div>`).join("")}</div>` : ""}</div>
       ${doneLine()}
       <div class="msg"><p>Записал. В понедельник в 10:00 напомню написать Ивану. Дело «Найти портфолио» — в проекте «Сайт студии», без срока. Поставить на эту неделю?</p><div class="msg-meta"><span>Использованы факты (2)</span>${X("<span>chatgpt/gpt-6-luna · 1,9 с · 0,004 $</span>")}</div></div>
-      <div class="msg user">Теперь отчёт: в budget.xlsx поставь итог 1 240 000, в письме Анне сдвинь срок на 12 декабря и запусти выгрузку.</div>
+      <p class="muted small">Одна карточка на ход для правок файлов и команды — в разговоре <button class="link-btn" data-act="thread" data-id="t2">«Отчёт Q4 — бюджет»</button>.</p>${extra}`;
+    else if (t.id === "t2") conv = `
+      <div class="msg user">В budget.xlsx поставь итог 1 240 000, в письме Анне сдвинь срок на 12 декабря и запусти выгрузку.</div>
       <div class="activity"><button aria-expanded="false"><span class="chev">›</span> Прочитал budget.xlsx и «Письмо Анне.docx» — без вопросов, это чтение</button></div>
       ${batchCard()}
-      ${s.batch === "done" ? '<div class="msg"><p>Готово: итог 1 240 000, срок в письме — 12 декабря. Выгрузка лежит в «Отчёт Q4/out/report-q4.pdf».</p></div>' : ""}
-      ${extra}` : s.thread === "new" ? extra : `<div class="msg"><p class="muted">Прототип показывает разговоры «Встреча с Иваном» и «Отчёт Q4 — бюджет». Остальные — для вида.</p></div>${extra}`;
-    return `<div class="chat2"><aside class="threads" aria-label="Разговоры"><input class="input" placeholder="Найти разговор…" aria-label="Найти разговор"><button class="btn sm" style="width:100%;margin-bottom:8px" data-act="new-thread">${icon("plus").replace("<svg", '<svg width="12" height="12" style="stroke:currentColor;fill:none;stroke-width:1.5"')}Новый разговор ${kbd("⌘N")}</button>${tl}</aside>
-      <div class="chat"><div class="thread" id="thread"><div class="thread-in">${conv}</div></div>
+      ${s.batch === "done" ? '<div class="msg"><p>Готово: итог 1 240 000, срок в письме — 12 декабря. Выгрузка лежит в «Отчёт Q4/out/report-q4.pdf».</p></div>' : ""}${extra}`;
+    else if (t.fresh) conv = extra || `<div class="empty-chat"><h2 class="t-title">Новый разговор${t.project ? ` в проекте «${esc(projTitle(t.project))}»` : ""}</h2><p class="muted">${t.project ? "Помощник видит файлы, дела и прошлые разговоры этого проекта." : "Без проекта: помощник видит вашу память, но не файлы проектов. Проект можно выбрать в шапке."}</p></div>`;
+    else conv = `<div class="msg user">${esc(t.title)}</div><div class="msg"><p>${esc(t.sub)}.</p><p class="muted small">Прототип: подробно нарисованы «Встреча с Иваном» и «Отчёт Q4 — бюджет».</p></div>${extra}`;
+    const projs = [...D.projects.map((p) => p.id), null];
+    const header = `<div class="chat-head"><b class="ch-title">${esc(t.title)}</b>${t.archived ? '<span class="badge outline">в архиве</span>' : ""}
+      <div class="ch-proj"><button class="proj-chip" data-act="proj-pick" aria-expanded="${s.projPick}" aria-haspopup="menu" title="Проект разговора: от него зависят файлы и разрешения">${sm(t.project ? "projects" : "chat")}${esc(projTitle(t.project))}<span aria-hidden="true">▾</span></button>
+      ${s.projPick ? `<div class="menu" role="menu" style="left:0;right:auto"><div class="caption muted" style="padding:4px 12px">Проект разговора</div>${projs.map((pid) => `<button role="menuitemradio" aria-checked="${t.project === pid}" data-act="t-move" data-id="${t.id}" data-p="${pid || ""}">${esc(projTitle(pid))}${t.project === pid ? "<small>сейчас</small>" : ""}</button>`).join("")}</div>` : ""}</div>
+      <span class="x-only mono muted small">${t.model}</span><span class="push"></span>
+      <button class="btn sm" data-act="new-chat" data-p="${t.project || ""}" title="Новый чат в том же проекте">${sm("plus")}Новый чат</button>
+      <div class="thread-row head-more"><button class="icon-btn" data-act="t-menu" data-id="${t.id}" data-where="head" aria-label="Действия с разговором" aria-expanded="${s.tMenu === t.id && s.tMenuHead}">${icon("more")}</button>${s.tMenuHead ? threadMenu(t) : ""}</div></div>`;
+    return `<div class="chat2">${threadList()}
+      <div class="chat chat-v2">${header}<div class="thread" id="thread"><div class="thread-in">${conv}</div></div>
       <div class="composer-wrap">
-        ${s.chat.length ? "" : `<div class="suggests"><button class="btn sm" data-act="suggest" data-q="Запомни: по пятницам я работаю из дома">Запомни: по пятницам я работаю из дома</button><button class="btn sm" data-act="suggest" data-q="Что мне обсудить с Иваном?">Что мне обсудить с Иваном?</button></div>`}
+        ${s.chat.length || !(t.id === "t1" || t.fresh) ? "" : `<div class="suggests"><button class="btn sm" data-act="suggest" data-q="Запомни: по пятницам я работаю из дома">Запомни: по пятницам я работаю из дома</button><button class="btn sm" data-act="suggest" data-q="Что мне обсудить с Иваном?">Что мне обсудить с Иваном?</button></div>`}
         <div class="composer"><textarea id="composer" rows="2" placeholder="Спросите или поручите…  / — команды, @ — человек, проект или файл" aria-label="Сообщение">${esc(s.draft)}</textarea>
-        <div class="composer-bar"><button class="model-chip" data-act="toast" data-msg="Выбор модели: ChatGPT (облако) · на этом Mac"><span class="dot cloud"></span><span class="s-only">ChatGPT · облако</span><span class="x-only mono">chatgpt/gpt-6-luna</span></button><button class="model-chip" data-act="toast" data-msg="Проект разговора: от него зависят файлы и разрешения">Проект: Отчёт Q4</button><span class="push"></span>${s.streaming ? `<button class="icon-btn" data-act="stop" aria-label="Остановить">${icon("stop")}</button>` : `<button class="btn primary sm" data-act="send">Отправить ${kbd("⏎")}</button>`}</div></div></div></div></div>`;
+        <div class="composer-bar"><button class="model-chip" data-act="toast" data-msg="Выбор модели: ChatGPT (облако) · на этом Mac"><span class="dot ${modelDot(t.model)}"></span><span class="s-only">${modelName(t.model)}</span><span class="x-only mono">${t.model}</span></button><span class="push"></span>${s.streaming ? `<button class="icon-btn" data-act="stop" aria-label="Остановить">${icon("stop")}</button>` : `<button class="btn primary sm" data-act="send">Отправить ${kbd("⏎")}</button>`}</div></div></div></div></div>`;
   }
 
-  // ---------- projects / goals ----------
+  // ---------- projects / project page / goals ----------
+  const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
   function projects() {
-    const cards = D.projects.map((p) => `<div class="card goal-card"><div class="between"><h3>${esc(p.title)}</h3>${p.files ? `<button class="btn ghost sm" data-act="toast" data-msg="Откроется папка в Finder — положите туда файлы, я их прочитаю">Открыть в Finder</button>` : '<span class="badge outline">без папки</span>'}</div><p class="muted" style="margin:0">${esc(p.desc)}</p>
-      <div class="row-flex small muted"><span>${p.files} файлов</span><span>· ${p.tasks} дела</span><span class="s-only">· ${p.files ? (p.saved ? '<span style="color:var(--status-success-fg)">изменения сохранены</span>' : '<span style="color:var(--status-warning-fg)">есть несохранённые изменения</span>') + " · резервная копия: GitHub" : "многошаговое дело"}</span></div>
+    const s = S();
+    const cards = D.projects.map((p) => {
+      const n = s.threads.filter((t) => t.project === p.id && !t.archived).length;
+      return `<div class="card goal-card"><div class="between"><h3><a href="#" data-act="open-project" data-id="${p.id}" style="color:inherit">${esc(p.title)}</a></h3>${p.files ? `<button class="btn ghost sm" data-act="toast" data-msg="Откроется папка в Finder — положите туда файлы, я их прочитаю">Открыть в Finder</button>` : '<span class="badge outline">без папки</span>'}</div><p class="muted" style="margin:0">${esc(p.desc)}</p>
+      <div class="row-flex small muted"><span>${p.files} файлов</span><span>· ${p.tasks} дела</span><span>· ${n} ${plural(n, "разговор", "разговора", "разговоров")}</span><span class="s-only">· ${p.files ? (p.saved ? '<span style="color:var(--status-success-fg)">изменения сохранены</span>' : '<span style="color:var(--status-warning-fg)">есть несохранённые изменения</span>') : "многошаговое дело"}</span></div>
       ${X(`<div class="mono muted">git: ${esc(p.git)}</div>`)}
-      <div class="btn-row"><button class="btn sm" data-go="chat">Спросить о проекте</button><button class="btn ghost sm" data-act="toast" data-msg="Вкладка «О проекте» (было «Обзор»)">О проекте</button></div></div>`).join("");
-    return `<div class="screen wide">${head("Проекты", "Одно понятие: у проекта может быть папка, а может и не быть. «Желаемый результат» — поле проекта, а не отдельный список.", `<button class="btn primary" data-act="toast" data-msg="Новый проект: шаблон «Документы», «Код», «Пустой»">Новый проект</button>`)}<div class="grid2">${cards}</div></div>`;
+      <div class="btn-row"><button class="btn sm" data-act="open-project" data-id="${p.id}">Открыть</button><button class="btn ghost sm" data-act="new-chat" data-p="${p.id}">${sm("plus")}Новый чат</button></div></div>`;
+    }).join("");
+    return `<div class="screen wide">${head("Проекты", "Одно понятие: у проекта может быть папка, а может и не быть. Разговоры живут в проектах.", `<button class="btn primary" data-act="toast" data-msg="Новый проект: шаблон «Документы», «Код», «Пустой»">Новый проект</button>`)}<div class="grid2">${cards}</div></div>`;
+  }
+  function project() {
+    const s = S();
+    const p = D.projects.find((x) => x.id === s.projId) || D.projects[0];
+    const tab = s.projTab;
+    const threads = s.threads.filter((t) => t.project === p.id && !t.archived).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+    const tabs = [["chats", `Разговоры <span class="muted num">${threads.length}</span>`], ["about", "О проекте"], ["tasks", `Дела <span class="muted num">${p.tasks}</span>`], ["files", `Файлы <span class="muted num">${p.files}</span>`]];
+    let body;
+    if (tab === "chats") body = threads.length ? `<div class="table-wrap" style="overflow:visible"><table class="data"><thead><tr><th>Разговор</th><th>Последнее сообщение</th><th>Модель</th><th class="r"><span class="sr-only">Действия</span></th></tr></thead><tbody>${threads.map((t) => `<tr class="click" data-act="thread" data-id="${t.id}"><td class="wrap"><b style="font-weight:500">${t.pinned ? sm("pin", 11) + " " : ""}${esc(t.title)}</b><div class="muted small">${esc(t.sub)}</div></td><td>${t.when}</td><td><span class="privacy"><span class="dot ${modelDot(t.model)}"></span><span class="s-only">${modelName(t.model)}</span><span class="x-only mono">${t.model}</span></span></td><td class="r"><div class="thread-row" style="display:inline-block"><button class="icon-btn" data-act="t-menu" data-id="${t.id}" aria-label="Действия с разговором «${esc(t.title)}»" aria-expanded="${s.tMenu === t.id}">${icon("more")}</button>${s.tMenuHead ? "" : threadMenu(t)}</div></td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="state"><h3>В проекте пока нет разговоров</h3><p>Новый чат отсюда сразу попадёт в «${esc(p.title)}»: помощник будет видеть его файлы и дела.</p><div class="btn-row"><button class="btn primary" data-act="new-chat" data-p="${p.id}">Новый чат</button></div></div>`;
+    else if (tab === "about") body = `<p style="margin-top:0">${esc(p.desc)}</p><dl class="kv"><dt>Желаемый результат</dt><dd>${p.id === "p1" ? "Сайт студии запущен до 1 февраля" : p.id === "p2" ? "Отчёт Q4 сдан Анне до 15 декабря" : "Кухня готова, счета закрыты"}</dd><dt>Сохранение</dt><dd>${p.files ? (p.saved ? "изменения сохранены · резервная копия: GitHub" : "есть несохранённые изменения") : "папки нет"}</dd></dl>${X(`<p class="mono muted">git: ${esc(p.git)}</p>`)}`;
+    else body = `<p class="muted">В прототипе эта вкладка не нарисована.</p>`;
+    return `<div class="screen wide"><button class="btn ghost sm" data-go="projects" style="margin-bottom:12px">${sm("back")}Проекты</button>
+      ${head(esc(p.title), esc(p.desc), `<button class="btn primary" data-act="new-chat" data-p="${p.id}">${sm("plus")}Новый чат ${kbd("⌘N")}</button>${p.files ? '<button class="btn" data-act="toast" data-msg="Откроется папка в Finder">Открыть в Finder</button>' : ""}`)}
+      <div class="tabs" role="tablist">${tabs.map(([id, n]) => `<button role="tab" aria-selected="${tab === id}" data-act="proj-tab" data-tab="${id}">${n}</button>`).join("")}</div>${body}</div>`;
   }
   function goals() {
     const cards = D.goals.map((g) => `<div class="card goal-card"><div class="between"><h3>${esc(g.title)}</h3><span class="badge ${g.status === "Отстаёт" ? "warning" : "success"}">${g.status}</span></div><div class="progress ${g.status === "Отстаёт" ? "warn" : ""}"><i style="width:${g.pct}%"></i></div><div class="between small muted"><span>${g.pct}% · план ${g.plan}%</span><span>${esc(g.next)}</span></div></div>`).join("");
@@ -568,5 +649,5 @@
     return `<div class="wiz"><aside class="wiz-side"><div class="brand"><span class="logo">${icon("sparkle")}</span>Little Helper</div>${side}<div class="grow"></div><p class="muted small">Каждый шаг можно пройти заново: ⌘K → «Настроить заново».</p></aside><div class="wiz-main"><div class="wiz-in"><div class="caption muted" style="margin-bottom:8px">Шаг ${w.step + 1} из 5</div>${body}</div></div></div>`;
   }
 
-  LH.render = { overview, wizard, today, inbox, chat, projects, goals, memory, person, search, system, settings, states };
+  LH.render = { overview, wizard, today, inbox, chat, projects, project, goals, memory, person, search, system, settings, states };
 })();

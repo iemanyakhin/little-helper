@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(join(here, f), "utf8");
-const screens = ["wizard", "today", "inbox", "chat", "projects", "goals", "memory", "person", "search", "system", "settings", "states"];
+const screens = ["wizard", "today", "inbox", "chat", "projects", "project", "goals", "memory", "person", "search", "system", "settings", "states"];
 const css = ["../prototypes/tokens.css", "../prototypes/app.css", "v2.css"];
 const js = ["screens.js", "app.js"];
 

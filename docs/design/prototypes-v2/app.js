@@ -25,6 +25,18 @@
     captures: [],
     review: false,
     thread: "t1",
+    threads: LH.data.threads.map((t) => ({ ...t })),
+    newN: 0,
+    chatQ: "",
+    chatFilter: "all",
+    showArchive: false,
+    tMenu: null,
+    tMenuHead: false,
+    tMove: null,
+    tRename: null,
+    projPick: false,
+    projId: "p1",
+    projTab: "chats",
     stepsOpen: false,
     t1off: new Set(),
     batch: "pending",
@@ -157,7 +169,7 @@
     const scr = LH.screen(S.screen);
     $("#win").classList.toggle("bare", S.screen === "wizard");
     $("#sidebar").innerHTML = sidebarHTML();
-    $("#tb-right").innerHTML = `${S.batch === "pending" ? '<button class="badge warning" data-go="chat" style="border:0">Нужно решение · 1</button>' : ""}<span class="privacy" title="Вопросы уходят в ChatGPT. Сменить: Настройки → Основное"><span class="dot cloud"></span>Облачные модели: можно</span>`;
+    $("#tb-right").innerHTML = `${S.batch === "pending" ? '<button class="badge warning" data-act="thread" data-id="t2" style="border:0">Нужно решение · 1</button>' : ""}<span class="privacy" title="Вопросы уходят в ChatGPT. Сменить: Настройки → Основное"><span class="dot cloud"></span>Облачные модели: можно</span>`;
     $("#banner").innerHTML = bannerHTML();
     const content = $("#content");
     const prev = content.scrollTop;
@@ -177,6 +189,7 @@
   }
 
   function go(id) {
+    S.tMenu = null; S.tMove = null; S.projPick = false; S.tRename = null;
     if (!LH.screen(id)) return;
     if (id === "system" && S.mode !== "extended") { toast("«Система» видна в Расширенном режиме — переключите сверху"); return; }
     const changed = S.screen !== id;
@@ -196,7 +209,7 @@
     const ms = opts.undo ? 8000 : 3000;
     const el = document.createElement("div");
     el.className = "toast2";
-    el.innerHTML = `${opts.undo ? '<span class="ok">✓</span>' : ""}<span class="msg">${esc(msg)}</span>${opts.open ? `<button data-t="open">${esc(opts.open[0])}</button>` : ""}${opts.undo ? '<button data-t="undo">Отменить</button>' : ""}${opts.undo ? `<i class="timer" style="animation-duration:${ms}ms"></i>` : ""}`;
+    el.innerHTML = `${opts.undo ? '<span class="ok">✓</span>' : ""}<span class="tmsg">${esc(msg)}</span>${opts.open ? `<button data-t="open">${esc(opts.open[0])}</button>` : ""}${opts.undo ? '<button data-t="undo">Отменить</button>' : ""}${opts.undo ? `<i class="timer" style="animation-duration:${ms}ms"></i>` : ""}`;
     el.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
@@ -215,6 +228,8 @@
   function send(text) {
     text = (text || "").trim();
     if (!text || S.streaming) return;
+    const cur = S.threads.find((x) => x.id === S.thread);
+    if (cur && cur.fresh && cur.title === "Новый разговор") { cur.title = text.length > 34 ? text.slice(0, 32) + "…" : text; cur.sub = text; }
     S.chat.push({ role: "user", text });
     const memo = /^запомни[:,]?\s*/i.test(text) ? text.replace(/^запомни[:,]?\s*/i, "") : null;
     const m = { role: "agent", text: "", thinking: true, streaming: true, memo: null };
@@ -252,6 +267,19 @@
     setTimeout(tick, 900);
   }
 
+  // ---------- conversations ----------
+  const th = (id) => S.threads.find((x) => x.id === id);
+  // pid undefined = "from here": the open project page, else the project filter in Chat, else none
+  function newChat(pid) {
+    if (pid === undefined) pid = S.screen === "project" ? S.projId : S.screen === "chat" && S.chatFilter !== "all" && S.chatFilter !== "none" ? S.chatFilter : null;
+    const id = "n" + ++S.newN;
+    S.threads.unshift({ id, title: "Новый разговор", sub: "пока пусто", when: "сейчас", project: pid, model: "gpt-6-luna", fresh: true });
+    S.thread = id; S.chat = []; S.draft = ""; S.showArchive = false; S.chatQ = "";
+    go("chat");
+    const c = $("#composer"); if (c) c.focus();
+  }
+  LH.newChat = newChat;
+
   // ---------- actions ----------
   const A = {
     "set-mode": (el) => { S.mode = el.dataset.v === "Расширенный" ? "extended" : "simple"; if (S.mode === "simple" && S.screen === "system") S.screen = "today"; persist(); render(); },
@@ -276,10 +304,28 @@
     unresolve: (el) => { delete S.resolved[el.dataset.id]; render(); },
     "accept-all": () => { const ids = []; LH.data.inbox.forEach((i) => { if (!S.resolved[i.id]) { ids.push(i.id); S.resolved[i.id] = i.parts[0][0] === "Дело" ? `${i.parts.length} дела добавлены` : i.parts[0][0] === "Справка" ? "Сохранено в проект «Квартира»" : "Отложено в «Когда-нибудь»"; } }); render(); if (ids.length) toast(`Разобрано: ${ids.length}`, { undo: () => { ids.forEach((id) => delete S.resolved[id]); render(); } }); },
     "capture-q": () => { S.captures.unshift(S.searchQ); go("inbox"); toast(`Записал во «Входящие»: «${S.searchQ}»`, { undo: () => { S.captures.shift(); render(); } }); },
-    "ask-q": () => { go("chat"); send(S.searchQ); },
+    "ask-q": () => { newChat(null); send(S.searchQ); },
     // chat
-    thread: (el) => { S.thread = el.dataset.id; S.chatAtBottom = el.dataset.id === "t2"; render(); },
-    "new-thread": () => { S.thread = "new"; S.chat = []; render(); },
+    thread: (el) => { if (S.thread !== el.dataset.id) S.chat = []; S.thread = el.dataset.id; S.chatAtBottom = false; if (S.screen !== "chat") go("chat"); else render(); },
+    "new-chat": (el) => newChat(el && el.dataset && el.dataset.p !== undefined ? el.dataset.p || null : undefined),
+    "t-menu": (el) => { const id = el.dataset.id; const head = el.dataset.where === "head"; const same = S.tMenu === id && S.tMenuHead === head; S.tMenu = same ? null : id; S.tMenuHead = head; S.tMove = null; render(); },
+    "t-move-open": (el) => { S.tMove = el.dataset.id; render(); },
+    "t-move": (el) => { const t = th(el.dataset.id); const prev = t.project; const pid = el.dataset.p || null; if (prev === pid) { render(); return; } t.project = pid; render(); toast(pid ? `Перемещён в «${LH.projTitle(pid)}»` : "Теперь без проекта", { undo: () => { t.project = prev; render(); } }); },
+    "t-pin": (el) => { const t = th(el.dataset.id); t.pinned = !t.pinned; render(); toast(t.pinned ? `Закреплён: «${t.title}»` : "Откреплён"); },
+    "t-archive": (el) => { const t = th(el.dataset.id); t.archived = true; t.pinned = false; render(); toast(`В архиве: «${t.title}»`, { undo: () => { t.archived = false; render(); }, open: ["Архив", () => { S.showArchive = true; go("chat"); }] }); },
+    "t-unarchive": (el) => { const t = th(el.dataset.id); t.archived = false; render(); toast(`Вернул из архива: «${t.title}»`); },
+    "t-delete": (el) => {
+      const i = S.threads.findIndex((x) => x.id === el.dataset.id); const t = S.threads[i]; const wasCur = S.thread === t.id;
+      S.threads.splice(i, 1);
+      if (wasCur) { const n = S.threads.find((x) => !x.archived); S.thread = n ? n.id : null; S.chat = []; }
+      render();
+      toast(`Удалён: «${t.title}»`, { undo: () => { S.threads.splice(i, 0, t); if (wasCur) S.thread = t.id; render(); } });
+    },
+    "t-rename": (el) => { S.tRename = el.dataset.id; S.tMenu = null; if (S.screen !== "chat") go("chat"); S.tRename = el.dataset.id; render(); const i = $("#rename-input"); if (i) { i.focus(); i.select(); } },
+    "archive-view": () => { S.showArchive = !S.showArchive; S.chatQ = ""; render(); },
+    "proj-pick": () => { S.projPick = !S.projPick; render(); },
+    "open-project": (el) => { S.projId = el.dataset.id; S.projTab = "chats"; go("project"); },
+    "proj-tab": (el) => { S.projTab = el.dataset.tab; render(); },
     "toggle-steps": () => { S.stepsOpen = !S.stepsOpen; render(); },
     "undo-item": (el) => { const i = +el.dataset.i; S.t1off.add(i); render(); toast(`Отменено: ${LH.ITEMS[i].k.toLowerCase()}`, { undo: () => { S.t1off.delete(i); render(); } }); },
     "undo-all": () => { const before = new Set(S.t1off); LH.ITEMS.forEach((_, i) => S.t1off.add(i)); render(); toast("Отменено всё: встреча, факт, напоминание, дело", { undo: () => { S.t1off = before; render(); } }); },
@@ -340,7 +386,7 @@
     "wiz-mod": (el) => { S.wiz.mods[el.dataset.id] = el.checked; },
     "wiz-cal": () => { S.wiz.calAsk = true; render(); },
     "wiz-cal-ok": () => { S.wiz.calAsk = false; S.wiz.cal = true; render(); },
-    "wiz-try": (el) => { const q = el.dataset.q; S.thread = "new"; S.chat = []; go("chat"); send(q); },
+    "wiz-try": (el) => { newChat(null); send(el.dataset.q); },
     "wiz-finish": () => go("today"),
   };
 
@@ -348,18 +394,22 @@
     const g = e.target.closest("[data-go]");
     const a = e.target.closest("[data-act]");
     if (a && (!g || g.contains(a))) {
+      if (!["t-menu", "t-move-open", "proj-pick"].includes(a.dataset.act) && (S.tMenu || S.projPick)) { S.tMenu = null; S.tMove = null; S.projPick = false; }
       const fn = A[a.dataset.act];
       if (fn) { if (a.tagName === "A") e.preventDefault(); fn(a, e); }
       return;
     }
     if (g) { e.preventDefault(); go(g.dataset.go); return; }
     if (S.factMenu && !e.target.closest(".menu")) { S.factMenu = null; render(); }
+    if ((S.tMenu || S.projPick) && !e.target.closest(".menu")) { S.tMenu = null; S.tMove = null; S.projPick = false; render(); }
   });
-  document.addEventListener("change", (e) => { if (e.target.id === "proto-screen") go(e.target.value); });
+  document.addEventListener("change", (e) => { if (e.target.id === "proto-screen") go(e.target.value); if (e.target.dataset.change === "chat-filter") { S.chatFilter = e.target.value; render(); } });
+  document.addEventListener("input", (e) => { if (e.target.id === "chat-q") { S.chatQ = e.target.value; render(); const i = $("#chat-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } });
   document.addEventListener("submit", (e) => {
     const f = e.target.dataset.form;
     e.preventDefault();
     if (f === "capture") { const i = $("#capture"); const v = i.value.trim(); if (!v) return; S.captures.unshift(v); render(); toast(`Записал во «Входящие»: «${v}»`, { undo: () => { S.captures = S.captures.filter((x) => x !== v); render(); } }); $("#capture").focus(); }
+    if (f === "rename") { const t = th(e.target.dataset.id); const v = $("#rename-input").value.trim(); const prev = t.title; if (v) t.title = v; S.tRename = null; render(); if (v && v !== prev) toast("Переименован", { undo: () => { t.title = prev; render(); } }); }
     if (f === "search") { S.searchQ = $("#search-q").value.trim(); S.searchType = "all"; render(); const i = $("#search-q"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
   });
 
@@ -372,6 +422,10 @@
     const add = (title, run, kw = "", key = "", ic = "cmd") => c.push({ type: "cmds", title, sub: kw, run, key, icon: ic });
     LH.screens.filter((s) => s.nav).forEach((s) => { if (s.nav === "sys" && S.mode !== "extended") return; add(`Открыть: ${s.title}`, () => go(s.id), "", s.key ? "⌘" + s.key : "", s.icon); });
     add("Обновить службу", () => A["upd-start"](), "служба версия");
+    add("Новый чат", () => newChat(null), "разговор создать", "⌘N", "chat");
+    const here = S.screen === "project" ? S.projId : S.screen === "chat" ? (th(S.thread) || {}).project : null;
+    if (here) add(`Новый чат в проекте «${LH.projTitle(here)}»`, () => newChat(here), "разговор создать", "", "chat");
+    add("Архив разговоров", () => { S.showArchive = true; go("chat"); }, "чаты архивные", "", "chat");
     add("Настроить заново", () => go("wizard"), "мастер первый запуск");
     add("Ключи и Telegram", () => A["go-keys"](), "секрет токен бот");
     add(S.mode === "extended" ? "Простой режим" : "Расширенный режим", () => { S.mode = S.mode === "extended" ? "simple" : "extended"; persist(); render(); }, "режим");
@@ -391,12 +445,12 @@
     } else {
       LH.types.forEach(([t, n]) => {
         const src = t === "cmds" ? commands() : LH.index.filter((r) => r.type === t);
-        const hits = src.filter((r) => LH.matchWords(q, r.title + " " + (r.sub || "")));
+        const hits = src.filter((r) => LH.matchWords(q, r.title + " " + (r.sub || "") + " " + (r.text || "")));
         if (hits.length) groups.push([n, hits.slice(0, t === "people" ? 4 : 3), hits.length]);
       });
       groups.push(["Действия", [
         { title: `Записать: «${q}»`, sub: "во «Входящие»", icon: "inbox", key: "", run: () => { S.captures.unshift(q); go("inbox"); toast(`Записал во «Входящие»: «${q}»`, { undo: () => { S.captures.shift(); render(); } }); } },
-        { title: `Спросить помощника: «${q}»`, sub: "", icon: "chat", key: "⌘⏎", ask: true, run: () => { S.thread = "new"; S.chat = []; go("chat"); send(q); } },
+        { title: `Спросить помощника: «${q}»`, sub: "", icon: "chat", key: "⌘⏎", ask: true, run: () => { newChat(null); send(q); } },
         { title: "Показать все результаты", sub: "", icon: "search", key: "", run: () => { S.searchQ = q; S.searchType = "all"; go("search"); } },
       ]]);
     }
@@ -440,7 +494,7 @@
     if (!r) return;
     closePalette();
     if (r.run) r.run();
-    else { if (r.go === "memory" && r.type === "people") S.memTab = "people"; if (r.go === "chat") S.thread = "t1"; go(r.go); }
+    else { if (r.go === "memory" && r.type === "people") S.memTab = "people"; if (r.thread) { S.thread = r.thread; S.chat = []; } go(r.go); }
   }
 
   // ---------- keyboard ----------
@@ -458,6 +512,8 @@
     if (S.modal && e.key === "Escape") { S.modal = null; render(); return; }
     if (mod && /^[1-7]$/.test(e.key)) { const s = LH.screens.find((x) => x.key === e.key); if (s) { e.preventDefault(); go(s.id); } return; }
     if (mod && e.key === ",") { e.preventDefault(); go("settings"); return; }
+    if (mod && (e.key.toLowerCase() === "n" || e.key.toLowerCase() === "т")) { e.preventDefault(); newChat(); return; }
+    if (e.key === "Escape" && (S.tMenu || S.projPick || S.tRename)) { S.tMenu = null; S.tMove = null; S.projPick = false; S.tRename = null; render(); return; }
     if (mod && e.key === "\\") { e.preventDefault(); A["toggle-sidebar"](); return; }
     if (S.screen === "chat") {
       if (mod && e.key === "Enter" && S.batch === "pending") { e.preventDefault(); A["b-allow"]({ dataset: {} }); return; }
