@@ -7,8 +7,9 @@ use lh_core::tr;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use lh_memory::people::Directory;
 use lh_memory::search::SearchOptions;
-use lh_memory::{NewFact, Source};
+use lh_memory::{Filter, Kind, NewFact, Source, extract};
 use lh_proto::Risk;
 use serde_json::{Value, json};
 
@@ -63,6 +64,50 @@ fn entities_arg(args: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Where a remembered fact goes (spec: memory-facts, "Facts about other people are person
+/// facts"): a fact about the user keeps its kind, entities and scope; a fact about other
+/// people is a private `person` fact in the user scope (never in project memory, whose files
+/// go to the project's git), linked to the person when exactly one is named.
+struct Plan {
+    kind: Kind,
+    entities: Vec<String>,
+    scope: String,
+    /// `Some` for a fact about other people (the persons named, maybe none).
+    persons: Option<Vec<String>>,
+    /// The one person the fact is linked to.
+    person: Option<String>,
+}
+
+fn plan(dir: &Directory, kind: Kind, text: &str, entities: &[String], scope: String) -> Plan {
+    match extract::third_person(dir, kind, text, entities) {
+        None => Plan {
+            kind,
+            entities: entities.to_vec(),
+            scope,
+            persons: None,
+            person: None,
+        },
+        Some(persons) => {
+            let person = match persons.as_slice() {
+                [p] => Some(p.clone()),
+                _ => None,
+            };
+            let mut e = person
+                .as_deref()
+                .map(|p| extract::person_entities(dir, p))
+                .unwrap_or_default();
+            e.extend(entities.iter().cloned());
+            Plan {
+                kind: Kind::Person,
+                entities: lh_memory::normalize_entities(&e),
+                scope: lh_memory::USER_SCOPE.into(),
+                persons: Some(persons),
+                person,
+            }
+        }
+    }
+}
+
 /// `memory_remember {text, kind?, entities?}`.
 pub struct Remember {
     memory: Arc<Memory>,
@@ -112,11 +157,21 @@ impl Tool for Remember {
             parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
         let ents = lh_memory::normalize_entities(&entities_arg(args));
         let scope = scope_arg(args, ctx)?;
+        let dir = Directory::new(self.memory.graph().entities().map_err(|e| e.to_string())?);
+        let planned = plan(&dir, kind, &text, &ents, scope);
         let mut d = format!(
             "{}\n{}",
             tr!(lang, "approval.remember", text = text),
-            tr!(lang, "approval.remember_kind", kind = kind.as_str())
+            tr!(lang, "approval.remember_kind", kind = planned.kind.as_str())
         );
+        let scope = planned.scope.clone();
+        match planned.person.as_deref().and_then(|p| dir.get(p)) {
+            Some(p) => d.push_str(&tr!(lang, "approval.remember_person", name = p.name)),
+            None if planned.persons.is_some() => {
+                d.push_str(&tr!(lang, "approval.remember_people"));
+            }
+            None => {}
+        }
         if scope != lh_memory::USER_SCOPE {
             d.push_str(&tr!(
                 lang,
@@ -139,23 +194,60 @@ impl Tool for Remember {
             let text = text_arg(&args)?;
             let kind =
                 parse_kind(args.get("kind").and_then(Value::as_str)).map_err(|e| e.to_string())?;
-            let scope = scope_arg(&args, ctx)?;
+            let asked_scope = scope_arg(&args, ctx)?;
+            let dir = self.memory.directory().await.map_err(|e| e.to_string())?;
+            let p = plan(&dir, kind, &text, &entities_arg(&args), asked_scope.clone());
+            // the same fact again: nothing new is stored (fix-acceptance-2026-12-03)
+            let current = self
+                .memory
+                .list(Filter::default())
+                .await
+                .map_err(|e| e.to_string())?;
+            let scopes = [asked_scope.as_str(), lh_memory::USER_SCOPE];
+            let persons = p.persons.clone().unwrap_or_default();
+            if let Some(f) = extract::duplicate_of(&dir, &current, &scopes, &persons, &text) {
+                // a private fact's text never goes to a cloud model; the user's words do
+                let shown = if f.private && !ctx.model_local {
+                    text.clone()
+                } else {
+                    f.text.clone()
+                };
+                return Ok(json!({
+                    "already_remembered": true,
+                    "fact_id": f.id,
+                    "text": shown,
+                    "message": format!(
+                        "Already remembered as fact {}; nothing new was stored. Tell the user so, e.g. «уже помню: {shown}».",
+                        f.id
+                    ),
+                })
+                .to_string());
+            }
+            let private = p.persons.is_some() || extract::sensitive(&text);
+            let person = p.person.clone();
             let f = NewFact {
                 text,
-                kind,
-                entities: entities_arg(&args),
+                kind: p.kind,
+                entities: p.entities,
                 source: Source::Thread {
                     thread_id: ctx.thread_id.clone(),
                     seq: ctx.event_seq,
                 },
                 // The user approved this exact text.
                 confidence: 1.0,
-                private: lh_memory::extract::sensitive(args["text"].as_str().unwrap_or("")),
+                private,
                 pinned: false,
-                scope,
+                scope: p.scope,
             };
             let fact = self.memory.add(f).await.map_err(|e| e.to_string())?;
-            Ok(json!({"fact_id": fact.id, "text": fact.text}).to_string())
+            let mut out = json!({"fact_id": fact.id, "text": fact.text});
+            if let Some(e) = person.as_deref().and_then(|id| dir.get(id)) {
+                out["person"] = json!({"id": e.id, "name": e.name});
+                out["private"] = json!(true);
+            } else if fact.private {
+                out["private"] = json!(true);
+            }
+            Ok(out.to_string())
         })
     }
 }

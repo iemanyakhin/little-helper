@@ -262,7 +262,7 @@ export const pe = {
   sortStale: 'давно не говорил',
   sortName: 'по алфавиту',
   kindFilter: 'Кто',
-  kinds: { all: 'Все', person: 'Люди', org: 'Организации', topic: 'Темы' } as Record<string, string>,
+  kinds: { person: 'Люди', org: 'Организации', topic: 'Темы', all: 'Все' } as Record<string, string>,
   kind: { person: 'человек', org: 'организация', topic: 'тема' } as Record<string, string>,
   empty: 'Здесь пока никого. Добавьте человека или запишите встречу — ассистент предложит, кого добавить.',
   nothingFound: 'Никого не нашлось.',
@@ -347,5 +347,13 @@ export const pe = {
   waitingTitle: 'Ждёте ответа',
   upcoming: 'Ближайшие встречи',
   noUpcoming: 'Встреч в ближайшие 30 дней нет.',
+  duplicate: 'Это дубль',
+  duplicateLabel: (t: string) => `Это дубль, забыть: ${t}`,
+  duplicateDone: 'Дубль забыт (в истории памяти он остаётся)',
+  /** How calendar meetings are matched (fix-acceptance-2026-12-03). */
+  matchNoEmail: (names: string[]) =>
+    `Почты нет — встречи из календаря засчитываются, только если участник записан именем ${names.map((n) => `«${n}»`).join(' или ')}. У многих событий участники видны только по почте: добавьте её выше.`,
+  matchByEmail: (emails: string[], names: string[]) =>
+    `Встречи из календаря засчитываются, если среди участников есть ${emails.join(', ')} или участник с именем ${names.map((n) => `«${n}»`).join(' или ')}.`,
   delete: 'Удалить',
 }

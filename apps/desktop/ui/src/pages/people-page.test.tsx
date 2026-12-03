@@ -17,19 +17,25 @@ describe('People screen', () => {
     const { fake } = list()
     const user = userEvent.setup()
     expect(await screen.findByRole('heading', { name: 'Люди', level: 1 })).toBeInTheDocument()
-    // «давно не говорил»: never contacted first, then the longest gap
-    expect(await names()).toEqual(['Иван Сидоров', 'Студия «Север»', 'Иван Петров', 'Иван П.', 'Анна Смирнова'])
-    const [sid, north, ivan, ivanp, anna] = await rows()
+    // persons only by default (fix-acceptance-2026-12-03); «давно не говорил»: never contacted first
+    expect(await names()).toEqual(['Иван Сидоров', 'Иван Петров', 'Иван П.', 'Анна Смирнова'])
+    const [sid, ivan, ivanp, anna] = await rows()
     expect(sid).toHaveTextContent('контактов не было')
     expect(within(sid).getByRole('img', { name: 'Личное: только локальные модели' })).toBeInTheDocument()
     expect(within(anna).queryByRole('img')).toBeNull()
-    expect(north).toHaveTextContent('организация')
     expect(ivan).toHaveTextContent('Ваня')
     expect(ivan).toHaveTextContent('последний контакт 14 дней назад')
     expect(ivan).toHaveTextContent('ждёте: 1')
     expect(ivan).toHaveTextContent('встреча сб, 5 дек., 10:00')
     expect(ivanp).toHaveTextContent('последний контакт 3 дня назад')
     expect(anna).toHaveTextContent('последний контакт вчера')
+    expect(called(fake, 'people_list')[0]).toEqual({ kind: 'person' })
+    // organizations and topics are behind the filter, without «контактов не было»
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Кто' }), 'all')
+    await waitFor(async () => expect(await names()).toEqual(['Иван Сидоров', 'Студия «Север»', 'Иван Петров', 'Иван П.', 'Анна Смирнова']))
+    const north = (await rows())[1]
+    expect(north).toHaveTextContent('организация')
+    expect(north).not.toHaveTextContent('контактов не было')
     // «по алфавиту»
     await user.selectOptions(screen.getByRole('combobox', { name: 'Сортировка' }), 'name')
     expect(await names()).toEqual(['Анна Смирнова', 'Иван П.', 'Иван Петров', 'Иван Сидоров', 'Студия «Север»'])
@@ -109,6 +115,8 @@ describe('People screen', () => {
     expect(meeting).toHaveTextContent('Обсудили сайт')
     expect(screen.getByTestId('person-waiting')).toHaveTextContent('Макет от Ивана')
     expect(screen.getByTestId('person-meeting')).toHaveTextContent('Созвон с Иваном')
+    // how meetings are matched (fix-acceptance-2026-12-03)
+    expect(screen.getByTestId('meeting-match-hint')).toHaveTextContent('ivan@example.com')
     // private toggle
     const sw = screen.getByRole('switch', { name: 'Личное: только локальные модели' })
     expect(sw).toBeChecked()
@@ -127,6 +135,7 @@ describe('People screen', () => {
     expect(await screen.findByText(/invalid email/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Удалить почту: ivan@example.com' }))
     expect(await screen.findByText('Почты нет.')).toBeInTheDocument()
+    expect(screen.getByTestId('meeting-match-hint')).toHaveTextContent('Почты нет — встречи из календаря засчитываются, только если участник записан именем «Иван Петров»')
   })
 
   it('a person page opens by name; a name that matches several people says so', async () => {
@@ -231,6 +240,13 @@ describe('People screen', () => {
     expect(await screen.findByTestId('person-fact')).toHaveTextContent('Любит горы')
     expect(screen.getByTestId('person-fact')).toHaveTextContent('вручную')
     expect(called(fake, 'person_note')[0]).toEqual({ id: 'p-anna', note: { text: 'Любит горы' } })
+    // «Это дубль» forgets the fact (fix-acceptance-2026-12-03)
+    await user.type(screen.getByRole('textbox', { name: 'Заметка о человеке' }), 'Любит горы!')
+    await user.click(screen.getByRole('button', { name: 'Добавить заметку' }))
+    await waitFor(() => expect(screen.getAllByTestId('person-fact')).toHaveLength(2))
+    await user.click(screen.getByRole('button', { name: 'Это дубль, забыть: Любит горы!' }))
+    await waitFor(() => expect(screen.getAllByTestId('person-fact')).toHaveLength(1))
+    expect(called(fake, 'memory_forget')[0]).toEqual({ id: expect.any(String) })
     // the chat source of an interaction links to the thread
     expect(within(screen.getByTestId('interaction')).getByRole('link', { name: 'из разговора' })).toHaveAttribute('href', '#/chat/th-2/7')
     // a phrase date

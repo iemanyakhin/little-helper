@@ -10,8 +10,8 @@ use lh_client::{Daemon, encode};
 use lh_proto::MemoryFact;
 use lh_proto::people::{
     AcceptProposal, AliasChange, CaptureRequest, InteractionView, MergeRequest, NewInteraction,
-    NewPerson, PeopleList, PeopleProposal, PersonChoice, PersonDetail, PersonNote, PersonSummary,
-    ProposalAccepted, ProposalList,
+    NewPerson, PeopleList, PeopleProposal, PersonChoice, PersonDetail, PersonNote, PersonRef,
+    PersonSummary, ProposalAccepted, ProposalList, Resolved,
 };
 
 use crate::chat::report;
@@ -238,6 +238,39 @@ pub fn print_detail(d: &PersonDetail) {
             println!("- {} {}", m.start, m.title);
         }
     }
+    if p.kind == "person" {
+        println!("\n{}", meetings_hint(d));
+    }
+}
+
+/// How calendar meetings are matched to the person (fix-acceptance-2026-12-03).
+pub fn meetings_hint(d: &PersonDetail) -> String {
+    let p = &d.person;
+    let mut names = vec![format!("«{}»", p.name)];
+    names.extend(p.aliases.iter().map(|a| format!("«{a}»")));
+    if d.emails.is_empty() {
+        format!(
+            "Встречи из календаря: нет email — засчитываются только встречи, где участник записан именем {}; у многих событий участники видны только по email. Добавьте: lh people alias \"{}\" --email адрес@пример.ru",
+            names.join(" или "),
+            p.name
+        )
+    } else {
+        format!(
+            "Встречи из календаря: засчитываются события, где среди участников есть {} или участник с именем {}.",
+            d.emails.join(", "),
+            names.join(" или ")
+        )
+    }
+}
+
+/// «Иван» — several persons: who they are and how to pick one.
+pub fn ambiguous_text(name: &str, candidates: &[PersonRef]) -> String {
+    let mut s = format!("«{}» — это несколько человек:\n", name.trim());
+    for c in candidates {
+        s.push_str(&format!("- {} ({})\n", c.name, c.id));
+    }
+    s.push_str("Уточните: lh people show <id> или полное имя.\n");
+    s
 }
 
 fn print_proposal(p: &PeopleProposal) {
@@ -305,7 +338,24 @@ pub async fn run(base: &str, cmd: PeopleCommand) -> ExitCode {
                 }
             }
             PeopleCommand::Show { name, json } => {
-                let p: PersonDetail = d.get(&format!("/v1/people/{}", encode(&name))).await?;
+                let p: PersonDetail = match d.get(&format!("/v1/people/{}", encode(&name))).await {
+                    Err(lh_client::Error::Api(e)) if e.error.code == "ambiguous" => {
+                        // list who it could be (fix-acceptance-2026-12-03)
+                        let r: Resolved = d
+                            .get(&format!("/v1/people/resolve?name={}", encode(&name)))
+                            .await?;
+                        if json {
+                            json_out(&r);
+                        } else {
+                            print!("{}", ambiguous_text(&name, &r.candidates));
+                        }
+                        return Err(lh_client::Error::Other(format!(
+                            "«{}» is ambiguous; pick one by id",
+                            name.trim()
+                        )));
+                    }
+                    r => r?,
+                };
                 if json {
                     json_out(&p);
                 } else {
@@ -503,6 +553,46 @@ pub async fn run(base: &str, cmd: PeopleCommand) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn detail(emails: &[&str]) -> PersonDetail {
+        serde_json::from_value(serde_json::json!({
+            "person": {"id": "p1", "kind": "person", "name": "Иван Петров", "aliases": ["Ваня"],
+                "private": true, "contact_count": 0, "open_waiting": 0},
+            "emails": emails,
+            "today": "2026-12-03"
+        }))
+        .unwrap()
+    }
+
+    /// Scenario: Person page explains how meetings are matched (fix-acceptance-2026-12-03).
+    #[test]
+    fn person_page_explains_how_meetings_are_matched() {
+        let h = meetings_hint(&detail(&[]));
+        assert!(h.contains("нет email"), "{h}");
+        assert!(h.contains("lh people alias \"Иван Петров\" --email"), "{h}");
+        assert!(h.contains("«Ваня»"), "{h}");
+        let h = meetings_hint(&detail(&["ivan@example.com"]));
+        assert!(
+            h.contains("ivan@example.com") && !h.contains("нет email"),
+            "{h}"
+        );
+    }
+
+    /// Scenario: Ambiguous name lists the candidates.
+    #[test]
+    fn ambiguous_name_lists_the_candidates() {
+        let c: Vec<PersonRef> = serde_json::from_value(serde_json::json!([
+            {"id": "a", "kind": "person", "name": "Иван Петров"},
+            {"id": "b", "kind": "person", "name": "Иван Сидоров"}
+        ]))
+        .unwrap();
+        let t = ambiguous_text(" Иван ", &c);
+        assert!(t.contains("«Иван» — это несколько человек"), "{t}");
+        assert!(
+            t.contains("- Иван Петров (a)") && t.contains("- Иван Сидоров (b)"),
+            "{t}"
+        );
+    }
 
     #[test]
     fn russian_day_forms() {

@@ -1,0 +1,21 @@
+## Context
+
+Acceptance on the Air, 2026-12-03 (diagnosis read-only). The fixes reuse what exists: `similarity::is_duplicate` (extraction review), `Directory` name folding and case forms (people v0), the osascript/JXA pattern of OCR (fix-known-issues-2026-12).
+
+## Decisions
+
+1. **Remember dedupe.** Before storing, `memory_remember` compares the text with current facts in the asked scope and the user scope (`is_duplicate`, threshold 0.8). On a hit nothing is stored; the result is `{already_remembered: true, fact_id, text, message}` so the model tells the user «уже помню». A private fact's stored text is not returned to a cloud model (the user's own words are). Deviation from the brief: "bump last_confirmed/confidence" is not done — facts have no confirmation field on either engine, and remembered facts already have confidence 1.0; adding a field to both engines, exports and backups is out of scope.
+2. **Negation.** `is_duplicate` now also requires the same negation parity («не», «нет», «ни», «никогда», not/no/never/don/doesn): «Пишу отчёты по ГОСТ» and «Не пишу отчёты по ГОСТ» scored ≥ 0.8 by trigrams.
+3. **First-name lookup.** Third tier in `Directory::resolve`, after exact and case forms: every query word matches a different word of a name or alias (equal, case form, or prefix ≥ 3 letters). Tiers stop at the first that finds something, so an exact alias «Иван» still wins over partial matches. `resolve_exact` (no confirmation: waiting items, fact links, attendees) is unchanged.
+4. **Facts about other people.** `Directory::persons_named(text)`: person roots all of whose name words occur in the text as words or case forms («встретил Ивана Петрова» → «Иван Петров»; «Иван» alone does not name «Иван Петров»). `extract::third_person` = persons named in the text or entities, or kind `person`. Such a fact is a private `person` fact in the user scope, with the person's id and folded name as entities when exactly one person is named (as person notes are). Routing happens in `memory_remember` and in extraction review; `Memory::add`/`supersede` additionally mark private any fact about other people outside the user scope, whatever wrote it (API, template seeds, tools) — project export already leaves private facts out. Person-fact dedupe compares texts with the person's names removed.
+   Why the Air fact was in a project scope is not fully known: accepted candidates go to the user scope, so it was most likely `memory_remember` with `scope: project` in the project thread. Both paths are covered.
+5. **Cleanup.** `POST /v1/memory/privatize-people` / `lh memory privatize-people [--apply]` lists (dry run) or marks private every non-private version (current and past, since project export includes history) of facts about other people outside the user scope, using the current people directory. Not run on real data by agents; user steps in tasks 6. Older git commits of a project keep the text; rewriting a project's history is the user's call.
+6. **Meeting matching UX.** No daemon change: attendee emails match group emails, attendee names match names/aliases exactly (`resolve_exact`). CLI and the person page explain this, and with no email show how to add one.
+7. **EventKit without `unsafe`** (ADR 0008): `eventkit_jxa` runs `osascript -l JavaScript -e <program> <command>`; JSON out, parsed in Rust. `watch` keeps one helper alive (restart after 30 s), which serves its own run loop and exits when re-parented to launchd. `run_with_main_run_loop` now just runs the daemon (the requirement «Main run loop on macOS» of fix-known-issues-2026-12 is replaced by «EventKit through a helper process»). TCC attribution to `lhd` as the responsible process is expected, not verified live.
+8. **People list.** Default filter `person`; option order Люди, Организации, Темы, Все. Non-person rows without a contact show no contact text. «Это дубль» = `memory_forget` (history kept).
+
+## Risks
+
+- Prefix matching can map a short query to a longer name the user did not mean; the lookup is used where the user sees the result, and ambiguity is reported.
+- A one-word person name that is also a common word marks unrelated facts as about a person (private): the safe direction.
+- JXA field reads of real events with attendees are checked only on an in-memory event; live check in tasks 6.

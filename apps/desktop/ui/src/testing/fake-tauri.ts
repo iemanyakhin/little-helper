@@ -745,6 +745,9 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   const ent = (pid: string) => people.get(pid) as Ent | undefined
   for (const x of opts.people ?? []) {
     people.set(x.id, { kind: 'person', aliases: [], emails: [], private: (x.kind ?? 'person') === 'person', facts: [], interactions: [], waiting: [], upcoming: [], ...x })
+    // own copies: tests change them, the fixtures are shared between tests
+    const own = people.get(x.id) as Ent
+    own.facts = [...own.facts]
   }
   const proposals: Record<string, unknown>[] = (opts.peopleProposals ?? []).map((p) => ({ note: '', facts: [], source: { type: 'manual' }, model: 'fake/echo', created_at: '2026-12-03T09:00:00Z', ...p }))
   const dayNum = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86_400_000
@@ -1053,6 +1056,11 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         return f
       }
       case 'memory_forget': {
+        // a fact on a person page is no longer current there either
+        for (const e of [...people.values()].map((x) => x as Ent)) {
+          const i = e.facts.findIndex((x) => x.id === a.id)
+          if (i >= 0) return { ...e.facts.splice(i, 1)[0], valid_to: now() }
+        }
         const f = facts.get(a.id as string)
         if (!f) throw err('not_found', 'no such fact')
         f.valid_to = now()

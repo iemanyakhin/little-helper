@@ -164,8 +164,33 @@ pub fn mentions(text: &str, entity: &str) -> bool {
     !e.is_empty() && e.iter().all(|x| t.iter().any(|y| same_token(x, y)))
 }
 
+/// Negation words; a fact and its negation are never the same fact.
+const NEGATIONS: &[&str] = &[
+    "не",
+    "нет",
+    "ни",
+    "никогда",
+    "not",
+    "no",
+    "never",
+    "don",
+    "doesn",
+];
+
+/// Whether the text says "not" (an odd number of negation words).
+fn negated(s: &str) -> bool {
+    normalize(s)
+        .split_whitespace()
+        .filter(|w| NEGATIONS.contains(w))
+        .count()
+        % 2
+        == 1
+}
+
+/// The same fact: similar enough ([`DUPLICATE`]) and both or neither negated («Пишу отчёты
+/// по ГОСТ» and «Не пишу отчёты по ГОСТ» are not; change fix-acceptance-2026-12-03).
 pub fn is_duplicate(a: &str, b: &str) -> bool {
-    similarity(a, b) >= DUPLICATE
+    negated(a) == negated(b) && similarity(a, b) >= DUPLICATE
 }
 
 #[cfg(test)]
@@ -184,6 +209,12 @@ mod tests {
     fn negation_is_not_a_duplicate() {
         let s = similarity("Не пьёт кофе", "Пьёт кофе");
         assert!(s < DUPLICATE, "{s}");
+        assert!(!is_duplicate(
+            "Пишу отчёты по ГОСТ",
+            "Не пишу отчёты по ГОСТ"
+        ));
+        assert!(!is_duplicate("Doesn't drink coffee", "Drinks coffee"));
+        assert!(is_duplicate("Пишу отчёты по ГОСТ", "Пишет отчёты по ГОСТ"));
     }
 
     #[test]
