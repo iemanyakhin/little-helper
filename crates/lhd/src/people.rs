@@ -341,7 +341,7 @@ pub struct People {
     /// Weak: threads hold people (tools, composer), so a strong link would be a cycle.
     threads: OnceLock<std::sync::Weak<Threads>>,
     /// Bumped on every change (SSE `people_changed`).
-    version: watch::Sender<u64>,
+    version: Arc<watch::Sender<u64>>,
     write: tokio::sync::Mutex<()>,
 }
 
@@ -416,7 +416,7 @@ impl People {
             time,
             calendar,
             threads: OnceLock::new(),
-            version: watch::Sender::new(0),
+            version: Arc::new(watch::Sender::new(0)),
             write: tokio::sync::Mutex::new(()),
         });
         // waiting items resolve `waiting_on` to a person by exact name (no confirmation)
@@ -444,12 +444,13 @@ impl People {
 
     /// Follow memory writes (facts change person pages) into `people_changed`.
     pub fn spawn(self: &Arc<Self>) {
-        let me = Arc::downgrade(self);
+        // holds only the counter, never the memory (its store lock must go with the daemon)
+        let version = Arc::downgrade(&self.version);
         let mut rx = self.memory.versions();
         tokio::spawn(async move {
             while rx.changed().await.is_ok() {
-                let Some(p) = me.upgrade() else { return };
-                p.bump();
+                let Some(v) = version.upgrade() else { return };
+                v.send_modify(|n| *n += 1);
             }
         });
     }
@@ -478,32 +479,23 @@ impl People {
     }
 
     /// Typed entities whose names fact entities use but no entity covers yet (spec: people,
-    /// "Migration of entity names"); returns how many were created.
-    pub async fn migrate(&self) -> Result<usize> {
-        let _w = self.write.lock().await;
-        let now = self.now_ts();
-        let n = self
-            .memory
-            .people_write(move |g| {
-                let facts = g.list(&Filter {
-                    include_history: true,
-                    ..Filter::default()
-                })?;
-                let made = core::migrate_names(&Directory::new(g.entities()?), &facts, &now);
-                if !made.is_empty() {
-                    g.put_entities(&made)?;
-                }
-                Ok(made.len())
-            })
-            .await?;
-        if n > 0 {
+    /// "Migration of entity names"); returns how many were created. Runs once, synchronously,
+    /// while the daemon opens (before anything else writes).
+    pub fn migrate_now(&self) -> Result<usize> {
+        let g = self.memory.graph();
+        let facts = g.list(&Filter {
+            include_history: true,
+            ..Filter::default()
+        })?;
+        let made = core::migrate_names(&Directory::new(g.entities()?), &facts, &self.now_ts());
+        if !made.is_empty() {
+            g.put_entities(&made)?;
             tracing::info!(
-                entities = n,
+                entities = made.len(),
                 "people: entity names migrated to typed entities"
             );
-            self.bump();
         }
-        Ok(n)
+        Ok(made.len())
     }
 
     pub async fn directory(&self) -> Result<Directory> {

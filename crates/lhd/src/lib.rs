@@ -489,15 +489,11 @@ impl Daemon {
         people.set_threads(&threads);
         briefs.set_people(&people);
         reviews.set_people(&people);
+        if let Err(e) = people.migrate_now() {
+            tracing::warn!("people: entity name migration failed: {e}");
+        }
         if tokio::runtime::Handle::try_current().is_ok() {
             people.spawn();
-            let p = Arc::downgrade(&people);
-            tokio::spawn(async move {
-                let Some(p) = p.upgrade() else { return };
-                if let Err(e) = p.migrate().await {
-                    tracing::warn!("people: entity name migration failed: {e}");
-                }
-            });
         }
         telegram.set_threads(&threads);
         threads.set_skills(skills.clone());
