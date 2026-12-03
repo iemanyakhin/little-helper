@@ -2,7 +2,9 @@
 //! The UI reads that file; this test fails when it differs from the Rust catalogs. Regenerate
 //! with `LH_UPDATE_UI_CATALOG=1 cargo test -p lh-core ui_catalog`.
 
-use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+use serde::Serialize;
 
 use crate::{errors, tool_names};
 
@@ -11,30 +13,62 @@ const PATH: &str = concat!(
     "/../../apps/desktop/ui/src/lib/catalog.gen.json"
 );
 
+// Structs and BTreeMaps, not `serde_json::Map`: its key order depends on whether another crate
+// of the build turns on `preserve_order` (cargo feature unification).
+#[derive(Serialize)]
+struct Tool {
+    about: &'static str,
+    name: &'static str,
+}
+
+#[derive(Serialize)]
+struct Error {
+    hint: &'static str,
+    title: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Catalog {
+    #[serde(rename = "_comment")]
+    comment: &'static str,
+    error_aliases: BTreeMap<&'static str, &'static str>,
+    errors: BTreeMap<&'static str, Error>,
+    tools: BTreeMap<&'static str, Tool>,
+    unknown_error: &'static str,
+}
+
 fn generate() -> String {
-    let mut tools = Map::new();
-    for t in tool_names::TOOLS {
-        tools.insert(t.id.into(), json!({"name": t.ru, "about": t.about_ru}));
-    }
-    let mut errs = Map::new();
-    for e in errors::ERRORS {
-        errs.insert(
-            e.code.into(),
-            json!({"title": e.title_ru, "hint": e.hint_ru}),
-        );
-    }
-    let aliases: Map<String, Value> = errors::ALIASES
-        .iter()
-        .map(|(a, c)| (a.to_string(), Value::from(*c)))
-        .collect();
-    let v = json!({
-        "_comment": "Generated from crates/lh-core (tool_names.rs, errors.rs); do not edit. LH_UPDATE_UI_CATALOG=1 cargo test -p lh-core ui_catalog",
-        "tools": tools,
-        "errors": errs,
-        "errorAliases": aliases,
-        "unknownError": errors::UNKNOWN,
-    });
-    serde_json::to_string_pretty(&v).expect("json") + "\n"
+    let c = Catalog {
+        comment: "Generated from crates/lh-core (tool_names.rs, errors.rs); do not edit. LH_UPDATE_UI_CATALOG=1 cargo test -p lh-core ui_catalog",
+        error_aliases: errors::ALIASES.iter().copied().collect(),
+        errors: errors::ERRORS
+            .iter()
+            .map(|e| {
+                (
+                    e.code,
+                    Error {
+                        hint: e.hint_ru,
+                        title: e.title_ru,
+                    },
+                )
+            })
+            .collect(),
+        tools: tool_names::TOOLS
+            .iter()
+            .map(|t| {
+                (
+                    t.id,
+                    Tool {
+                        about: t.about_ru,
+                        name: t.ru,
+                    },
+                )
+            })
+            .collect(),
+        unknown_error: errors::UNKNOWN,
+    };
+    serde_json::to_string_pretty(&c).expect("json") + "\n"
 }
 
 #[test]
