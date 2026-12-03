@@ -5,7 +5,11 @@ import { cn } from '@/lib/utils'
 
 // Menus such as a thread's «…» (Radix DropdownMenu: arrow keys, typeahead, Esc, focus return).
 
-export const DropdownMenu = M.Root
+/** Non-modal: the rest of the window stays in the accessibility tree (no aria-hidden over
+ *  focusable content, axe `aria-hidden-focus`); Esc and outside clicks still close it. */
+export function DropdownMenu({ modal = false, ...props }: ComponentProps<typeof M.Root>) {
+  return <M.Root modal={modal} {...props} />
+}
 export const DropdownMenuTrigger = M.Trigger
 export const DropdownMenuSub = M.Sub
 export const DropdownMenuRadioGroup = M.RadioGroup

@@ -44,7 +44,7 @@ With `q`, the list SHALL contain only threads where every word of `q` appears, i
 - **THEN** after the delete the thread is 404, missing from the list, listed with `deleted=true` and `purge_at` is 30 days after `deleted_at`; after the restore it is listed again
 
 ### Requirement: Soft delete and purge
-The setting `threads.keep_deleted_days` (1–365, default 30) SHALL bound how long a deleted thread can be restored. The daemon SHALL purge threads deleted longer ago, with their journal and turns, at start and every 6 hours. Events of a thread that is not deleted SHALL stay undeletable.
+The setting `threads.keep_deleted_days` (1–365, default 30) SHALL bound how long a deleted thread can be restored. The daemon SHALL purge threads deleted longer ago, with their journal and turns, a minute after start and every 6 hours. Events of a thread that is not deleted SHALL stay undeletable.
 
 #### Scenario: Purge after the keep period
 - **WHEN** a thread was deleted 31 days ago and another thread is live

@@ -749,10 +749,15 @@ impl Threads {
 /// How often deleted threads past `threads.keep_deleted_days` are purged.
 pub const PURGE_EVERY: Duration = Duration::from_secs(6 * 3600);
 
-/// Purge now and every [`PURGE_EVERY`] while the daemon runs.
+/// Delay of the first purge after start (the daemon is busy starting; a short-lived daemon in
+/// tests never holds its stores for a purge while another opens them).
+pub const PURGE_FIRST_AFTER: Duration = Duration::from_secs(60);
+
+/// Purge [`PURGE_FIRST_AFTER`] after start and every [`PURGE_EVERY`] while the daemon runs.
 pub fn spawn_purge(threads: &Arc<Threads>) {
     let weak = Arc::downgrade(threads);
     tokio::spawn(async move {
+        tokio::time::sleep(PURGE_FIRST_AFTER).await;
         loop {
             let Some(t) = weak.upgrade() else { return };
             if let Err(e) = t.purge_deleted().await {
