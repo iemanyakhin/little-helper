@@ -79,16 +79,19 @@ The service SHALL run a pinned copy of `lhd` at `<data>/bin/lhd` (macOS: `~/Libr
 - **THEN** the definition runs `<data>/bin/lhd` with mode `0755` and the same bytes as the build at install time, and the rebuild does not change the pinned copy
 
 ### Requirement: Refuse unstable builds on macOS
-On macOS installing or updating the pinned copy from a source that is ad-hoc signed, unsigned or whose signature cannot be read SHALL sign a temporary copy with the «Little Helper Dev» identity (identifier `dev.littlehelper.lhd`, hardened runtime, `lhd` entitlements; as `scripts/dev-sign.sh`) and pin that copy, leaving the source unchanged. When the identity does not exist or signing fails it SHALL fail with a message naming `scripts/build-dev.sh`, `scripts/dev-cert.sh` and `--allow-unsigned`, and nothing SHALL be written; `--allow-unsigned` SHALL accept the source as it is. Linux SHALL NOT check signatures.
-
-#### Scenario: Ad-hoc build refused on macOS
-- **WHEN** on macOS `lh service install` runs with an ad-hoc signed `lhd` and without `--allow-unsigned`, and no signer is available
-- **THEN** it fails naming `scripts/build-dev.sh` and `--allow-unsigned`, no copy and no definition are written and the service manager is not called; with `--allow-unsigned` the install succeeds; on Linux the same binary installs without the flag
+On macOS installing or updating the pinned copy from a source that is ad-hoc signed, unsigned or whose signature cannot be read SHALL sign a temporary copy with the «Little Helper Dev» identity (identifier `dev.littlehelper.lhd`, hardened runtime, `lhd` entitlements; as `scripts/dev-sign.sh`) and pin that copy, leaving the source unchanged. Linux SHALL NOT check signatures.
 
 #### Scenario: Sign ad-hoc builds on update
 - **GIVEN** the service is installed and the identity exists
 - **WHEN** `lh service update` runs with an ad-hoc build, then again with the same build, then with another ad-hoc build while the identity is missing
 - **THEN** the first run pins a signed copy (codesign gets the identity hash, identifier, runtime and entitlements), leaves the build unchanged and restarts the service; the second replaces and restarts nothing; the third fails naming `scripts/dev-cert.sh` and `--allow-unsigned` and leaves the copy unchanged
+
+### Requirement: Unsigned builds without a signer
+On macOS, when the «Little Helper Dev» identity does not exist or signing fails, installing or updating the pinned copy from an ad-hoc signed, unsigned or unreadable source SHALL fail with a message naming `scripts/build-dev.sh`, `scripts/dev-cert.sh` and `--allow-unsigned`, and nothing SHALL be written; `--allow-unsigned` SHALL accept the source as it is.
+
+#### Scenario: Ad-hoc build refused on macOS
+- **WHEN** on macOS `lh service install` runs with an ad-hoc signed `lhd` and without `--allow-unsigned`, and no signer is available
+- **THEN** it fails naming `scripts/build-dev.sh` and `--allow-unsigned`, no copy and no definition are written and the service manager is not called; with `--allow-unsigned` the install succeeds; on Linux the same binary installs without the flag
 
 ### Requirement: Update the service binary
 `lh service update [--lhd <path>] [--allow-unsigned]` SHALL replace the pinned copy with the given build (default: the `lhd` next to `lh`) and restart the service only when the bytes differ; with the same bytes it SHALL say so and neither replace nor restart. It SHALL print the old and new version and code hash (`cdhash:<hex>` on macOS, `content:<hex>` elsewhere) and, on macOS when the copy changed, warn that macOS asks once per Keychain item for the new build.

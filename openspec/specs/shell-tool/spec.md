@@ -6,7 +6,7 @@ Lets the agent run commands when needed, always inside an OS sandbox and only wi
 ## Requirements
 
 ### Requirement: Sandboxed command execution
-`shell_run` (risk `external`) SHALL run a command line with `/bin/sh -c` in a working folder that must be inside `tools.fs.roots`, inside the platform sandbox: file writes allowed only in the working folder and a per-call temp directory, reads of deny-listed secret paths and secret file names refused, network denied unless `tools.shell.network: true` and the project policy does not turn it off. The approval request SHALL show the exact command, working folder and network setting. Its description SHALL direct inspection of files to `shell_read`.
+`shell_run` (risk `external`) SHALL run a command line with `/bin/sh -c` in a working folder that must be inside `tools.fs.roots`, inside the platform sandbox: file writes allowed only in the working folder and a per-call temp directory, reads of deny-listed secret paths and secret file names refused, network denied unless `tools.shell.network: true` and the project policy does not turn it off.
 
 #### Scenario: Write outside the working folder
 - **WHEN** an approved command runs `touch ~/outside.txt` with working folder `~/Projects/app`
@@ -19,6 +19,13 @@ Lets the agent run commands when needed, always inside an OS sandbox and only wi
 #### Scenario: Secret not readable
 - **WHEN** an approved command runs `cat ~/.ssh/id_ed25519`
 - **THEN** the read is denied by the sandbox
+
+### Requirement: Shell run approval and description
+The `shell_run` approval request SHALL show the exact command, working folder and network setting. The tool description SHALL direct inspection of files to `shell_read`.
+
+#### Scenario: Approval shows the command
+- **WHEN** the model calls `shell_run` with `curl https://example.com` in `~/Projects/app`
+- **THEN** the approval request details contain the exact command, the working folder and whether network is allowed
 
 ### Requirement: Limits and result
 The command SHALL be killed (with its process group) after 120 s by default (`timeout_s` argument up to 600). The result SHALL contain the exit code, whether it timed out, and stdout and stderr each limited to 16 KiB (keeping the beginning and the end).

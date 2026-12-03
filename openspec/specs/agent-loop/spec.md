@@ -42,7 +42,14 @@ When one model answer contains several tool calls that are all `read` risk, they
 - **THEN** both results are available after about 300 ms, not 600 ms, and appear in call order
 
 ### Requirement: Approvals for risky tools
-Before executing a `write` or `external` tool call, or a `read` call that a policy makes ask (e.g. a project's `policy.shell_read: ask`), the daemon SHALL append `approval_requested` (call id, tool, arguments, risk, details, and a localized `reason` when the call asks although it otherwise would not) set the thread status to `waiting_approval` and wait. `POST /v1/threads/{id}/approvals/{call_id}` with `allow`, `deny` or `allow_thread` SHALL append `approval_resolved` and resume. `deny` SHALL return an error result "denied by the user" to the model.
+Before executing a `write` or `external` tool call, or a `read` call that a policy makes ask (e.g. a project's `policy.shell_read: ask`), the daemon SHALL append `approval_requested` (call id, tool, arguments, risk, details, and a localized `reason` when the call asks although it otherwise would not) set the thread status to `waiting_approval` and wait.
+
+#### Scenario: Write call waits for approval
+- **WHEN** the model calls a `write` tool
+- **THEN** `approval_requested` with the call id, tool, arguments, risk and details is appended, the thread status is `waiting_approval`, and the tool does not run until the approval is resolved
+
+### Requirement: Resolving approvals
+`POST /v1/threads/{id}/approvals/{call_id}` with `allow`, `deny` or `allow_thread` SHALL append `approval_resolved` and resume the waiting turn. `deny` SHALL return an error result "denied by the user" to the model.
 
 #### Scenario: Denied write
 - **WHEN** the model calls a `write` tool and the user answers `deny`
