@@ -633,6 +633,7 @@ pub fn run() {
             workspaces_cmd::set_thread_workspace,
             workspaces_cmd::workspace_open,
             search_cmd::search_query,
+            search_cmd::search_all,
             search_cmd::index_status,
             search_cmd::index_add_root,
             search_cmd::index_remove_root,

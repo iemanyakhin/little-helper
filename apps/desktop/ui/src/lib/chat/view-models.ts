@@ -7,6 +7,7 @@ import type { Approval, ApprovalStatus, Decision, ToolCall, ToolStatus } from '@
 import { t } from '@/strings'
 import { compactArgs, parseDiff, parseOfficeDiff, truncate } from './format'
 import type { ApprovalEntry, ApprovalState, ToolEntry, ToolState } from './stream'
+import { toolName } from '@/lib/tools'
 
 const TOOL_STATUS: Record<ToolState, ToolStatus> = {
   running: 'running',
@@ -38,7 +39,7 @@ const oneLine = (cmd: string) => truncate(cmd.replace(/\s*\n\s*/g, ' ').trim(), 
 export function toolCall(e: ToolEntry): ToolCall {
   const parts = [t.toolStatus[e.status] ?? e.status]
   if (typeof e.durationMs === 'number') parts.push(`${e.durationMs} мс`)
-  const doing = t.toolDoing[e.tool] ?? e.tool
+  const doing = toolName(e.tool)
   const sh = shellCommand(e.tool, e.args)
   const result = e.content ? truncate(e.content, 4000) : undefined
   const head = sh ? `$ ${sh.command}\n${t.shellWorkdir}: ${sh.workdir ?? t.shellDefaultWorkdir}` : undefined
@@ -77,22 +78,22 @@ export function approval(e: ApprovalEntry): Approval {
   const office = e.tool === 'office_edit' ? parseOfficeDiff(e.details) : null
   if (office) {
     const name = office.path.split('/').pop() ?? office.path
-    return { ...base, reason: e.reason ?? undefined, title: `${t.toolDoing.office_edit} ${name}`, office, path: office.path, reversible: true }
+    return { ...base, reason: e.reason ?? undefined, title: `${toolName('office_edit')} ${name}`, office, path: office.path, reversible: true }
   }
   const diff = parseDiff(e.details) ?? undefined
   const path = (e.args as { path?: unknown } | null)?.path
-  const doing = t.toolDoing[e.tool]
+  const doing = toolName(e.tool)
   const sh = shellCommand(e.tool, e.args)
   const reason = e.reason ?? undefined
   if (sh) {
     // the daemon's details hold the full command, working folder and network setting
     const fallback = `$ ${sh.command}\n${t.shellWorkdir}: ${sh.workdir ?? t.shellDefaultWorkdir}`
-    return { ...base, title: `${doing ?? e.tool}: ${oneLine(sh.command)}`, details: e.details ?? fallback, reason }
+    return { ...base, title: `${doing}: ${oneLine(sh.command)}`, details: e.details ?? fallback, reason }
   }
   return {
     ...base,
     reason,
-    title: doing && typeof path === 'string' ? `${doing} ${path}` : (doing ?? e.tool),
+    title: typeof path === 'string' && doing !== e.tool ? `${doing} ${path}` : doing,
     diff,
     path: diff && typeof path === 'string' ? path : undefined,
     // without details the arguments are what the call will do (shown in both modes)

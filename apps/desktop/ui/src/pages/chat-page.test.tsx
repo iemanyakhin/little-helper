@@ -77,11 +77,23 @@ describe('main window chat', () => {
     expect(screen.queryByRole('button', { name: 'Стоп' })).not.toBeInTheDocument()
   })
 
-  it('errors are shown as a banner with the error class', async () => {
+  it('errors are shown in human words; the class only in Extended details', async () => {
     renderApp()
     await ask('Покажи ошибку')
-    expect(await screen.findByRole('alert')).toHaveTextContent('[auth] no key for fake')
-    expect(screen.getByTestId('turn-error')).toHaveTextContent('Ошибка: [auth] no key for fake')
+    const human = 'Модель не пустила: ключ не подошёл или вход устарел. Войдите заново или замените ключ в Настройках.'
+    expect((await screen.findAllByRole('alert'))[0]).toHaveTextContent(human)
+    const turn = screen.getByTestId('turn-error')
+    expect(turn).toHaveTextContent(human)
+    expect(turn).not.toHaveTextContent('[auth]')
+    expect(within(turn).getByRole('button', { name: 'Открыть настройки' })).toBeInTheDocument()
+    expect(screen.queryByTestId('error-details')).toBeNull()
+  })
+
+  it('Extended mode shows the error class under details', async () => {
+    renderApp({}, { mode: 'extended' })
+    await ask('Покажи ошибку')
+    const details = await screen.findByTestId('error-details')
+    expect(details).toHaveTextContent('[auth] no key for fake')
   })
 
   it('reopening a thread shows its full journal', async () => {
@@ -316,7 +328,7 @@ describe('composer context (composer-context)', () => {
     await user.type(box, '/note')
     expect(within(await menu()).getByRole('option', { name: /note_write/ })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{Enter}')
-    expect(screen.getByRole('list', { name: 'Приложено к сообщению' })).toHaveTextContent('Инструмент: note_write')
+    expect(screen.getByRole('list', { name: 'Приложено к сообщению' })).toHaveTextContent('Инструмент: Записать заметку')
     await user.type(box, 'запиши молоко{Enter}')
     await waitFor(() => expect(called(fake, 'send_message')).toHaveLength(1))
     expect(called(fake, 'send_message')[0]).toMatchObject({ text: 'запиши молоко', toolHint: 'note_write' })

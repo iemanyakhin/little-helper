@@ -155,7 +155,8 @@ fn daemon_not_running() {
             .args(&args)
             .assert()
             .code(2)
-            .stderr(contains("Start it with: lhd"));
+            .stderr(contains("Помощник не запущен"))
+            .stderr(contains("Запустите службу: lhd"));
     }
 }
 
@@ -194,7 +195,8 @@ fn failed_turn_exits_1() {
         .args(["chat", "-m", "mock/gpt-test", "hi"])
         .assert()
         .code(1)
-        .stderr(contains("error [auth]"));
+        .stderr(contains("Модель не пустила"))
+        .stderr(contains("Подробности: [auth]"));
 }
 
 #[test]

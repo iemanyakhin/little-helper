@@ -22,6 +22,24 @@ fn enc(s: &str) -> String {
 }
 
 impl Core {
+    /// Unified search (change unified-command-search): people, facts, conversations, tasks,
+    /// outcomes, goals, projects and documents at once.
+    pub async fn search_all(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+    ) -> Result<lh_proto::search::SearchAll> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Err(CmdError::new("invalid_request", "empty query"));
+        }
+        let mut url = format!("/v1/search/all?q={}", enc(q));
+        if let Some(n) = limit {
+            url.push_str(&format!("&limit={n}"));
+        }
+        Ok(self.daemon().get(&url).await?)
+    }
+
     /// Search indexed documents; `project` is a workspace id or name, `kinds` filter types.
     pub async fn search_query(
         &self,

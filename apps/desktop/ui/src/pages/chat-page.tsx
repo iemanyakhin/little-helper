@@ -12,6 +12,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { follow, invoke, unfollow, type ComposerCommands, type StreamItem } from '@/lib/api'
 import { useBox } from '@/lib/box'
 import { errorText, modelOptions, shortTime } from '@/lib/chat/format'
+import { humanError } from '@/lib/errors'
+import { toolName } from '@/lib/tools'
+import { ErrorNotice } from '@/components/lh/error-notice'
 import { startThread } from '@/lib/chat/quickask'
 import * as stream from '@/lib/chat/stream'
 import { approval, toolCall, wireDecision } from '@/lib/chat/view-models'
@@ -440,9 +443,9 @@ export function ChatPage({ active, threadId, focusSeq }: Props) {
                 )
               case 'error':
                 return (
-                  <p key={e.key} className="msg text-body text-danger-fg" data-testid="turn-error">
-                    {t.errorTitle}: {errorText(e.errorClass, e.message)}
-                  </p>
+                  <div key={e.key} className="msg text-danger-fg" data-testid="turn-error">
+                    <ErrorNotice error={humanError(e.errorClass, e.message)} />
+                  </div>
                 )
               case 'stopped':
                 return (
@@ -519,7 +522,7 @@ function ActivityGroup({ tools }: { tools: stream.ToolEntry[] }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const busy = tools.find((x) => x.status === 'running' || x.status === 'awaiting_approval')
-  const labels = [...new Set(tools.map((x) => t.toolDoing[x.tool] ?? x.tool))]
+  const labels = [...new Set(tools.map((x) => toolName(x.tool)))]
   const ms = tools.reduce((n, x) => n + (x.durationMs ?? 0), 0)
   const summary = `${labels.slice(0, 3).join(' · ')}${labels.length > 3 ? ' …' : ''} — ${t.steps(tools.length)}${ms ? `, ${t.seconds(ms)}` : ''}`
   return (

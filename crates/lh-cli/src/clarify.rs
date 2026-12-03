@@ -167,7 +167,9 @@ fn hard_stop(f: &Failure) -> bool {
 
 fn soft(f: &Failure) -> String {
     match f {
-        Failure::Api(e) => format!("error [{}]: {}", e.error.code, e.error.message),
+        Failure::Api(e) => {
+            crate::lang::error_line(crate::lang::cached(), &e.error.code, &e.error.message)
+        }
         Failure::Other(m) => format!("error: {m}"),
         Failure::NotRunning => "lhd is not running".into(),
     }

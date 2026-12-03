@@ -2,8 +2,7 @@
 
 import type { DiffLine, OfficeChange, OfficeDiff } from '@/lib/types'
 import type { ModelList } from '@/lib/api'
-import { isOutdated } from '@/lib/compat'
-import { t } from '@/strings'
+import { describeError, humanError } from '@/lib/errors'
 
 /** Cut `s` to `n` characters with an ellipsis. */
 export function truncate(s: unknown, n: number): string {
@@ -18,21 +17,15 @@ export function compactArgs(args: unknown): string {
   return truncate(s, 120)
 }
 
-/** Error text with the error class, e.g. `[auth] no key`. */
+/** Human text of an error class or code with its message (change humane-error-texts):
+ * what happened and what to do; the raw `[class] message` is for Extended details only. */
 export function errorText(errorClass: string | null | undefined, message: unknown): string {
-  return errorClass ? `[${errorClass}] ${message}` : String(message)
+  return humanError(errorClass, message).text
 }
 
-/** Error from a rejected command (`{code, message}`) or anything else. */
+/** Human text of anything a command rejected with (`{code, message}`, an Error, a string). */
 export function commandError(e: unknown): string {
-  // the service is older than the app: the update hint instead of a raw 404
-  if (isOutdated(e)) return t.serviceOutdated
-  if (e && typeof e === 'object' && 'code' in e) {
-    const c = e as { code: string; message?: unknown }
-    return errorText(c.code, c.message)
-  }
-  if (e instanceof Error) return e.message
-  return String(e)
+  return describeError(e).text
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')

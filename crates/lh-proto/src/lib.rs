@@ -17,6 +17,7 @@ pub mod people;
 pub mod reminders;
 pub mod review;
 pub mod routing;
+pub mod search;
 pub mod secrets;
 pub mod skills;
 pub mod sse;

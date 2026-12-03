@@ -454,14 +454,14 @@ async fn module_off_keeps_a_note() {
     let sent = mock.wait_sent(OWNER, 2, WAIT).await;
     let r = text(&sent[1].body);
     assert!(
-        r.contains("заметка") && r.contains("lh module enable productivity"),
+        r.contains("заметка") && r.contains("Настройки → Модули") && !r.contains("lh "),
         "{r}"
     );
     assert_eq!(env.inbox().await.len(), 1);
     // the brief is part of the module
     mock.push_text(OWNER, "/brief");
     let sent = mock.wait_sent(OWNER, 3, WAIT).await;
-    assert!(text(&sent[2].body).contains("lh module enable productivity"));
+    assert!(text(&sent[2].body).contains("Настройки → Модули"));
     env.daemon.shutdown().await;
 }
 

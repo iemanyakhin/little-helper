@@ -26,9 +26,10 @@ test("tool line is one collapsed line with status", () => {
 });
 
 test("error text carries the class", () => {
-  assert.equal(errorText("rate_limit", "slow down"), "[rate_limit] slow down");
-  assert.equal(commandError({ code: "not_running", message: "m" }), "[not_running] m");
-  assert.equal(commandError("boom"), "boom");
+  assert.equal(errorText("rate_limit", "slow down"), "Слишком много запросов: сервис модели просит подождать. Повторите через пару минут или выберите другую модель.");
+  assert.equal(commandError({ code: "not_running", message: "m" }), "Помощник не запущен. Запустите его — без него нет ответов, сводки и напоминаний.");
+  assert.equal(commandError({ code: "invalid_request", message: "invalid email" }), "В запросе чего-то не хватает или значение не подходит. Проверьте, что введено, и повторите. (invalid email)");
+  assert.match(commandError("boom"), /^Что-то пошло не так/);
 });
 
 test("short time", () => {

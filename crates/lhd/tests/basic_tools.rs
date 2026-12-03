@@ -727,3 +727,42 @@ async fn redirect_to_private_network() {
         "no connection attempt"
     );
 }
+
+// --- tool-display-names ------------------------------------------------------------------------
+
+/// tool-display-names "Every registered tool has a display name": the production registry
+/// (standard tools plus every tool the daemon adds) has a catalog entry for each tool.
+#[tokio::test]
+async fn every_registered_tool_has_a_display_name() {
+    let home = Home::new();
+    let env = home.env();
+    let h = common::start_with(tempfile::tempdir().unwrap(), |_| Registry::standard(env)).await;
+    let view: lh_proto::PermissionsView = h
+        .get("/v1/permissions")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<&str> = view.tools.iter().map(|t| t.name.as_str()).collect();
+    for must in [
+        "fs_write",
+        "shell_run",
+        "web_fetch",
+        "reminder_add",
+        "goal_checkin",
+    ] {
+        assert!(names.contains(&must), "{must} not registered: {names:?}");
+    }
+    let missing: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|n| lh_core::tool_names::get(n).is_none())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "tools without a display name in lh_core::tool_names::TOOLS: {missing:?}"
+    );
+    drop(home.dir);
+}

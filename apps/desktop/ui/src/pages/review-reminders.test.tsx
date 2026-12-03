@@ -78,7 +78,7 @@ describe('weekly review screen', () => {
     renderApp({ productivity: false }, { hash: '#/review' })
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Начать обзор' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('the weekly review is off')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Эта часть помощника выключена. Включите её в Настройках → Модули.')
   })
 })
 

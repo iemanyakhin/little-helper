@@ -41,6 +41,7 @@ pub mod review_api;
 pub mod routing;
 pub mod routing_api;
 pub mod scheduler;
+pub mod search_all;
 pub mod secrets_api;
 pub mod settings;
 pub mod settings_api;
@@ -727,6 +728,13 @@ impl Daemon {
                 &[f::SECRETS, f::SECRET_VAULT],
                 secrets_api::routes()
                     .with_state(secrets_api::SecretsState::new(self.telegram.clone())),
+            )
+            .add(
+                &[f::SEARCH_ALL],
+                search_all::routes().with_state(search_all::SearchAllState {
+                    threads: self.threads.clone(),
+                    files: self.files.clone(),
+                }),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

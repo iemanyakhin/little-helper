@@ -31,6 +31,7 @@ pub const FEATURES: &[&str] = &[
     COMPOSER,
     SECRETS,
     SECRET_VAULT,
+    SEARCH_ALL,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -60,6 +61,8 @@ pub const CODE: &str = "code";
 /// People: typed entities, interactions, capture (`/v1/people`; change add-people-v0).
 pub const PEOPLE: &str = "people";
 pub const COMPOSER: &str = "composer";
+/// `GET /v1/search/all` (change unified-command-search).
+pub const SEARCH_ALL: &str = "search_all";
 pub const SECRETS: &str = "secrets";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
 pub const SECRET_VAULT: &str = "secret_vault";

@@ -249,6 +249,43 @@ pub fn name_contains(name: &str, q: &str) -> bool {
     })
 }
 
+/// How well every word of the query `q` matches a word of `text` (change
+/// unified-command-search): `None` when some query word matches no word; else 3 when the text
+/// starts with the query, 2 when every query word is a whole word or a case form of one, 1 when
+/// some are only prefixes. A word matches when equal, a case form ([`same_name_forms`] bases) or
+/// a prefix of the word — never a subsequence, so «Иван» does not match «Скрыть или показать
+/// боковую панель». One-letter query words must be whole words.
+pub fn text_match(text: &str, q: &str) -> Option<u8> {
+    let qw = text_words(q);
+    if qw.is_empty() {
+        return None;
+    }
+    let tw = text_words(text);
+    let mut all_whole = true;
+    for x in &qw {
+        let xb = word_bases(x);
+        let mut best: Option<bool> = None; // Some(true): whole word or case form
+        for w in &tw {
+            if w == x || !xb.is_disjoint(&word_bases(w)) {
+                best = Some(true);
+                break;
+            }
+            if x.chars().count() >= 2 && w.starts_with(x.as_str()) {
+                best = Some(false);
+            }
+        }
+        all_whole &= best?;
+    }
+    let joined = qw.join(" ");
+    Some(if tw.join(" ").starts_with(&joined) {
+        3
+    } else if all_whole {
+        2
+    } else {
+        1
+    })
+}
+
 /// What a meeting record is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -796,6 +833,26 @@ mod tests {
     }
 
     /// Scenario: First name resolves to the only person with it (fix-acceptance-2026-12-03).
+    /// unified-command-search "No misleading fuzzy matches" (word starts only, Cyrillic).
+    #[test]
+    fn text_match_by_word_starts_only() {
+        assert_eq!(text_match("Иван Петров", "Иван"), Some(3));
+        assert_eq!(text_match("Иван Петров", "петров"), Some(2));
+        assert_eq!(text_match("Встреча с Иваном", "иван"), Some(2));
+        assert_eq!(text_match("Иван Петров", "Пет"), Some(1));
+        assert_eq!(text_match("Ёлка на площади", "елка"), Some(3));
+        assert_eq!(
+            text_match("Скрыть или показать боковую панель", "Иван"),
+            None
+        );
+        assert_eq!(text_match("Иван Петров", "Ивн"), None);
+        assert_eq!(text_match("Иван Петров", "ван"), None);
+        assert_eq!(text_match("Иван Петров", "и"), None);
+        assert_eq!(text_match("Отчёт «Q4» для Ивана", "отчет q4"), Some(3));
+        assert_eq!(text_match("Отчёт «Q4»", "отчет иван"), None);
+        assert_eq!(text_match("anything", "  "), None);
+    }
+
     #[test]
     fn first_name_resolves_to_the_only_person_with_it() {
         let ivan = person("Иван Петров", &[]);

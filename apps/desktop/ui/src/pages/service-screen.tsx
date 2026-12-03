@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { invoke, type DaemonStatus } from '@/lib/api'
-import { commandError } from '@/lib/chat/format'
+import { describeError, type HumanError } from '@/lib/errors'
+import { ErrorDetails } from '@/components/lh/error-notice'
 import { t } from '@/strings'
 
 /** The daemon is not reachable (desktop-app "Startup and service"): start it, or retry. */
@@ -15,14 +16,14 @@ export function ServiceScreen({
   onStarted: (s: DaemonStatus) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useState<HumanError | null>(null)
   const start = async () => {
     setBusy(true)
     setFailure(null)
     try {
       onStarted(await invoke('install_service'))
     } catch (e) {
-      setFailure(commandError(e))
+      setFailure(describeError(e))
     } finally {
       setBusy(false)
     }
@@ -37,10 +38,16 @@ export function ServiceScreen({
           {t.serviceTitle}
         </h1>
         <p className="m-0">{t.serviceText}</p>
-        {(failure ?? error) && (
-          <p className="m-0 font-mono text-small break-words text-fg-2" data-testid="service-error">
-            {failure ?? error}
+        {failure && (
+          <p className="m-0 text-body" role="alert" data-testid="service-failure">
+            {t.serviceStartFailed} {failure.hint}
           </p>
+        )}
+        {(failure?.raw || error) && (
+          // the raw reason (`connection refused`, the install error) only in Extended mode
+          <div data-testid="service-error">
+            <ErrorDetails raw={[error, failure?.raw].filter(Boolean).join('\n')} />
+          </div>
         )}
         <div className="flex gap-2">
           <Button variant="primary" onClick={start} disabled={busy}>

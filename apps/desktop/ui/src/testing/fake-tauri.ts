@@ -910,6 +910,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   // command prefix → feature group (lh_proto::compat)
   const FEATURE_OF: [RegExp, string][] = [
     [/^(workspace|template)/, 'workspaces'],
+    [/^search_all$/, 'search_all'],
     [/^(search_|index_)/, 'files'],
     [/^(goal_nudges|set_goal_nudges|reminder)/, 'reminders'],
     [/^goal/, 'goals'],
@@ -1880,6 +1881,45 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         const spend = routing.spend as Record<string, unknown>
         routing = { ...routing, configured: true, policy: p, spend: { ...spend, daily_limit_usd: p.budget?.daily_usd, monthly_limit_usd: p.budget?.monthly_usd } }
         return { ...routing }
+      }
+      case 'search_all': {
+        // lhd search_all: word starts only (ё = е, case forms by a crude ending cut)
+        const q = String(a.query ?? '').trim()
+        if (!q) throw err('invalid_request', 'empty query')
+        const limit = Number(a.limit ?? 5)
+        const words = (x: string) => x.toLowerCase().replaceAll('ё', 'е').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+        const stem = (w: string) => (w.length > 4 ? w.replace(/(ами|ями|ого|его|ому|ему|ом|ем|ой|ей|а|я|у|ю|е|и|ы)$/, '') : w)
+        const hit = (text: string) =>
+          words(q).every((x) => words(text).some((w) => w === x || stem(w) === stem(x) || (x.length >= 2 && w.startsWith(x))))
+        const groups: Record<string, unknown>[] = []
+        const add = (gid: string, title: string, items: Record<string, unknown>[]) => {
+          if (items.length) groups.push({ id: gid, title, items: items.slice(0, limit), total: items.length })
+        }
+        add(
+          'people',
+          'Люди',
+          [...people.values()]
+            .filter((p) => !p.merged_into && [p.name as string, ...((p.aliases as string[]) ?? [])].some(hit))
+            .map((p) => ({ kind: 'person', id: p.id, title: p.name, subtitle: ((p.aliases as string[]) ?? []).join(', ') || null, private: !!p.private })),
+        )
+        add(
+          'facts',
+          'Память',
+          [...facts.values()].filter((f) => !f.valid_to && hit(f.text as string)).map((f) => ({ kind: 'fact', id: f.id, title: f.text, private: !!f.private })),
+        )
+        add(
+          'threads',
+          'Разговоры',
+          [...threads.values()].filter((th) => th.title && hit(th.title)).map((th) => ({ kind: 'thread', id: th.id, title: th.title })),
+        )
+        add(
+          'tasks',
+          'Дела',
+          [...tasks.values()]
+            .filter((x) => ['next', 'waiting', 'someday'].includes(x.status as string) && hit(x.title as string))
+            .map((x) => ({ kind: 'task', id: x.id, title: x.title })),
+        )
+        return { query: q, groups }
       }
       case 'search_query':
         if (!String(a.query ?? '').trim()) throw err('invalid_request', 'empty query')

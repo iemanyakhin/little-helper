@@ -53,7 +53,7 @@ describe('quick ask window', () => {
     const user = userEvent.setup()
     const input = screen.getByRole('textbox', { name: 'Быстрый вопрос' })
     await user.type(input, 'Запиши файл{Enter}')
-    expect(await screen.findByText('Нужно ваше разрешение: fs_write')).toBeInTheDocument()
+    expect(await screen.findByText('Нужно ваше разрешение: Записать файл')).toBeInTheDocument()
     await user.type(input, '{Escape}')
     expect(called(fake, 'hide_quick')).toHaveLength(1)
   })

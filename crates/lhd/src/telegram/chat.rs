@@ -188,7 +188,9 @@ pub fn approval_text(tool: &str, args: &Value, details: Option<&str>, lang: Lang
             s
         }
     };
-    let mut text = tr!(lang, "telegram.approval", tool = tool, details = what);
+    // the tool's display name, never its internal id (change tool-display-names)
+    let title = lh_core::tool_names::title(lang, tool);
+    let mut text = tr!(lang, "telegram.approval", tool = title, details = what);
     if utf16_len(&text) > MESSAGE_LIMIT - 200 {
         text = text.chars().take(3000).collect::<String>() + "…";
     }
@@ -225,11 +227,10 @@ fn decision_note(d: Decision, lang: Lang) -> &'static str {
 }
 
 /// The reply to a failed turn, by error class.
+/// What went wrong and what to do, without codes, paths or commands (change
+/// humane-error-texts); the class goes to the daemon log.
 pub fn failure_text(class: &str, lang: Lang) -> String {
-    match class {
-        "limit" => t(lang, "telegram.chat_limit").to_string(),
-        c => tr!(lang, "telegram.chat_unavailable", class = c),
-    }
+    lh_core::errors::app_text(lang, class)
 }
 
 // ---- state ----
@@ -823,9 +824,12 @@ mod tests {
         assert_eq!(en["inline_keyboard"][0][0]["text"], "Allow");
         let text = approval_text("note_write", &json!({"text": "hi"}), None, Lang::Ru);
         assert!(
-            text.contains("note_write") && text.contains("\"hi\""),
+            text.starts_with("Разрешить «Записать заметку»?") && text.contains("\"hi\""),
             "{text}"
         );
+        assert!(!text.contains("note_write"), "{text}");
+        let text = approval_text("reminder_add", &json!({}), None, Lang::En);
+        assert!(text.starts_with("Allow «Set a reminder»?"), "{text}");
         let text = approval_text(
             "inbox_add",
             &json!({}),

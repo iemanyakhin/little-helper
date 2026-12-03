@@ -21,11 +21,18 @@ use lh_client::{Daemon, Error as Failure, StreamItem};
 pub(crate) fn report(f: Failure, base: &str) -> ExitCode {
     match f {
         Failure::NotRunning => {
-            eprintln!("lhd is not running at {base}. Start it with: lhd");
+            let msg = format!("lhd is not running at {base}");
+            eprintln!(
+                "{}",
+                crate::lang::error_lines(crate::lang::cached(), "not_running", &msg)
+            );
             ExitCode::from(NOT_RUNNING)
         }
         Failure::Api(e) => {
-            eprintln!("error [{}]: {}", e.error.code, e.error.message);
+            eprintln!(
+                "{}",
+                crate::lang::error_lines(crate::lang::cached(), &e.error.code, &e.error.message)
+            );
             ExitCode::from(1)
         }
         Failure::Other(m) => {
@@ -554,7 +561,10 @@ impl Follow {
             }
             EventKind::TurnFailed { class, message, .. } => {
                 self.end_line();
-                eprintln!("error [{class}]: {message}");
+                eprintln!(
+                    "{}",
+                    crate::lang::error_lines(crate::lang::cached(), &class, &message)
+                );
                 Action::Exit(ExitCode::from(1))
             }
             EventKind::TurnStopped { .. } => {

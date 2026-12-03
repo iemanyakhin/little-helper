@@ -61,6 +61,21 @@ async fn search_commands_and_allowlisted_opener() {
             .code,
         "invalid_request"
     );
+    // unified search (change unified-command-search): documents are one of its groups
+    let all = core.search_all("бюджет", Some(3)).await.unwrap();
+    let docs_group = all
+        .groups
+        .iter()
+        .find(|g| g.id == "documents")
+        .expect("documents");
+    assert!(
+        docs_group.items.iter().any(|i| i.title == "Бюджет.xlsx"),
+        "{all:#?}"
+    );
+    assert_eq!(
+        core.search_all(" ", None).await.unwrap_err().code,
+        "invalid_request"
+    );
 
     let seen: Arc<Mutex<Vec<(PathBuf, bool)>>> = Default::default();
     let rec = seen.clone();
