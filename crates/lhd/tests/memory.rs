@@ -294,28 +294,20 @@ async fn remember_with_approval() {
         "memory_remember",
         json!({"text": "Не пьёт кофе", "kind": "preference", "entities": ["кофе"]}),
     )]);
-    let evs = h
-        .wait_event(&t.id, |k| k.type_name() == "approval_requested")
-        .await;
-    let card = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, risk, .. } => Some((details.clone(), *risk)),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(card.1, lh_proto::Risk::Write);
+    // an explicit «запомни»: no card (change undoable-actions)
+    let c2 = h.calls.next().await;
+    let evs = h.events(&t.id).await;
     assert!(
-        card.0.as_deref().unwrap_or("").contains("Не пьёт кофе"),
-        "the card shows the exact text: {card:?}"
+        !evs.iter()
+            .any(|e| e.kind.type_name() == "approval_requested")
     );
+    assert!(evs.iter().any(|e| matches!(&e.kind,
+        EventKind::ActionDone { summary, undo_id: Some(_), .. } if summary == "Запомнил: Не пьёт кофе")));
     let call_seq = evs
         .iter()
         .find(|e| matches!(&e.kind, EventKind::ToolCall { call_id, .. } if call_id == "r1"))
         .unwrap()
         .seq;
-    assert_eq!(h.approve(&t.id, "r1", "allow").await, 200);
-    let c2 = h.calls.next().await;
     let (content, is_error) = c2.result("r1");
     assert!(!is_error, "{content}");
     let v: Value = serde_json::from_str(&content).unwrap();
@@ -342,28 +334,6 @@ async fn remember_with_approval() {
 }
 
 #[tokio::test]
-async fn remember_denied() {
-    let h = common::start().await;
-    let t = h.create().await;
-    h.say(&t.id, "Запомни, что я не пью кофе", Some(M)).await;
-    h.calls
-        .next()
-        .await
-        .call_tools(&[("r1", "memory_remember", json!({"text": "Не пьёт кофе"}))]);
-    h.wait_event(&t.id, |k| k.type_name() == "approval_requested")
-        .await;
-    assert_eq!(h.approve(&t.id, "r1", "deny").await, 200);
-    let c2 = h.calls.next().await;
-    assert!(c2.result("r1").1, "denied result is an error");
-    c2.answer(&["Хорошо, не буду."]);
-    h.wait_until(&t.id, common::is_end).await;
-    assert!(
-        facts(&h, "?history=true").await.is_empty(),
-        "no fact stored"
-    );
-}
-
-#[tokio::test]
 async fn forget_tool_ends_validity() {
     let h = common::start().await;
     let f = add_fact(&h, json!({"text": "Работает в банке"})).await;
@@ -373,18 +343,29 @@ async fn forget_tool_ends_validity() {
         .next()
         .await
         .call_tools(&[("f1", "memory_forget", json!({"fact_id": f.id}))]);
-    let evs = h
-        .wait_event(&t.id, |k| k.type_name() == "approval_requested")
-        .await;
-    assert!(evs.iter().any(|e| matches!(&e.kind,
-        EventKind::ApprovalRequested { details: Some(d), .. } if d.contains("Работает в банке"))));
-    h.approve(&t.id, "f1", "allow").await;
+    // «Забудь» is explicit: no card (change undoable-actions)
     let c2 = h.calls.next().await;
     assert!(!c2.result("f1").1);
     c2.answer(&["Забыл."]);
     h.wait_until(&t.id, common::is_end).await;
     assert!(facts(&h, "").await.is_empty());
     assert_eq!(facts(&h, "?history=true").await.len(), 1, "history kept");
+    // not asked to forget: the card shows the exact text
+    let g = add_fact(&h, json!({"text": "Живёт в Казани"})).await;
+    h.say(&t.id, "я переехал", Some(M)).await;
+    h.calls
+        .next()
+        .await
+        .call_tools(&[("f2", "memory_forget", json!({"fact_id": g.id}))]);
+    let evs = h
+        .wait_event(&t.id, |k| k.type_name() == "approval_requested")
+        .await;
+    assert!(evs.iter().any(|e| matches!(&e.kind,
+        EventKind::ApprovalRequested { details: Some(d), .. } if d.contains("Живёт в Казани"))));
+    h.approve(&t.id, "f2", "deny").await;
+    h.calls.next().await.answer(&["ok"]);
+    h.wait_until(&t.id, common::is_end).await;
+    assert_eq!(facts(&h, "").await.len(), 1);
 }
 
 #[tokio::test]

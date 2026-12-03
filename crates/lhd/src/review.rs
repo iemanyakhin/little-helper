@@ -1348,10 +1348,7 @@ mod tests {
         );
         assert_eq!(g.entries[0].proposals[0].kind, "next_action");
         let intro = render_intro(&now(), &f, &steps, Lang::Ru);
-        assert!(
-            intro.starts_with("Еженедельный обзор, 6 декабря."),
-            "{intro}"
-        );
+        assert!(intro.starts_with("Итоги недели, 6 декабря."), "{intro}");
         assert!(
             intro.contains("Активных целей: 1, отстают: 1, без движения: 1, пора рефлексии: 1."),
             "{intro}"

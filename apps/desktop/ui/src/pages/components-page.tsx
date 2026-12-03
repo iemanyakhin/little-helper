@@ -132,7 +132,7 @@ const APPROVALS: Approval[] = [
   },
 ]
 
-const DECIDED: Record<Decision, Approval['status']> = { allow: 'allowed', deny: 'denied', 'allow-thread': 'allowed' }
+const DECIDED: Record<Decision, Approval['status']> = { allow: 'allowed', deny: 'denied', 'allow-thread': 'allowed', 'allow-project': 'allowed-project' }
 
 function ApprovalDemo() {
   const [items, setItems] = useState(APPROVALS)

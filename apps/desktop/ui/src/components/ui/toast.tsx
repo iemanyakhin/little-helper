@@ -16,6 +16,8 @@ export interface ToastItem {
   variant?: ToastVariant
   /** One action button (e.g. «Открыть»); clicking it also closes the toast. */
   action?: { label: string; onClick: () => void }
+  /** A second action, e.g. «Отменить» next to «Открыть». */
+  action2?: { label: string; onClick: () => void }
   /** Milliseconds on screen (default: the Toaster's). */
   duration?: number
 }
@@ -79,14 +81,22 @@ export function Toaster({ duration = 5000 }: { duration?: number }) {
           {item.description && (
             <ToastPrimitive.Description className="text-small text-fg-2">{item.description}</ToastPrimitive.Description>
           )}
-          {item.action && (
-            <ToastPrimitive.Action
-              altText={item.action.label}
-              onClick={item.action.onClick}
-              className="mt-2 inline-flex h-(--lh-size-control-sm) w-fit items-center rounded-sm border border-control bg-surface px-2 text-small font-medium text-fg hover:bg-hover"
-            >
-              {item.action.label}
-            </ToastPrimitive.Action>
+          {(item.action || item.action2) && (
+            <div className="mt-2 flex gap-2">
+              {[item.action, item.action2].map(
+                (a) =>
+                  a && (
+                    <ToastPrimitive.Action
+                      key={a.label}
+                      altText={a.label}
+                      onClick={a.onClick}
+                      className="inline-flex h-(--lh-size-control-sm) w-fit items-center rounded-sm border border-control bg-surface px-2 text-small font-medium text-fg hover:bg-hover"
+                    >
+                      {a.label}
+                    </ToastPrimitive.Action>
+                  ),
+              )}
+            </div>
           )}
         </ToastPrimitive.Root>
       ))}

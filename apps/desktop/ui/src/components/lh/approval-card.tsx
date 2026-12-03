@@ -13,6 +13,7 @@ const DONE: Record<Exclude<Approval['status'], 'pending'>, string> = {
   denied: t.approvalDenied,
   auto: t.approvalAuto,
   'allowed-thread': t.approvalAllowedThread,
+  'allowed-project': t.approvalAllowedProject,
   cancelled: t.approvalCancelled,
 }
 
@@ -114,9 +115,15 @@ export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecide, 
             >
               {t.approvalAllow} <Kbd aria-hidden className="border-on-accent/40 bg-transparent text-on-accent">⌘⏎</Kbd>
             </Button>
-            <Button disabled={busy} onClick={() => onDecide(a.id, 'allow-thread')}>
-              {t.approvalAllowThread}
-            </Button>
+            {a.project ? (
+              <Button disabled={busy} title={a.project} onClick={() => onDecide(a.id, 'allow-project')}>
+                {t.approvalAllowProject}
+              </Button>
+            ) : (
+              <Button disabled={busy} onClick={() => onDecide(a.id, 'allow-thread')}>
+                {t.approvalAllowThread}
+              </Button>
+            )}
             <Button variant="ghost" aria-keyshortcuts="Escape" disabled={busy} onClick={() => onDecide(a.id, 'deny')}>
               {t.approvalDeny} <Kbd aria-hidden>Esc</Kbd>
             </Button>

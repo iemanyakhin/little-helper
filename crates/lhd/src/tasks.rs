@@ -490,6 +490,35 @@ impl Tasks {
         Ok(())
     }
 
+    /// Put an item back as it was before a change (undo, change undoable-actions), unless it
+    /// changed again since (`expect_updated_at` is its time right after the change).
+    pub async fn restore(&self, before: TaskItem, expect_updated_at: &str) -> Result<TaskItem> {
+        let _w = self.write.lock().await;
+        let now = self.get(&before.id).await?;
+        if now.updated_at != expect_updated_at {
+            return Err(TasksError::Conflict(format!(
+                "task item {} changed after this action",
+                before.id
+            )));
+        }
+        let mut it = before;
+        it.updated_at = self.stamp();
+        self.save(vec![], vec![it.clone()]).await?;
+        self.events.item("updated", &it);
+        Ok(it)
+    }
+
+    /// Delete an item created by an action that is undone, unless it changed since.
+    pub async fn delete_unchanged(&self, id: &str, expect_updated_at: &str) -> Result<()> {
+        let now = self.get(id).await?;
+        if now.updated_at != expect_updated_at {
+            return Err(TasksError::Conflict(format!(
+                "task item {id} changed after it was added"
+            )));
+        }
+        self.delete(id).await
+    }
+
     /// `POST /v1/tasks/{id}/complete`: idempotent for a done item.
     pub async fn complete(&self, id: &str) -> Result<Completed> {
         self.gate()?;

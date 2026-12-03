@@ -97,6 +97,11 @@ pub struct ToolCtx {
     pub workspace_name: Option<String>,
     /// Language of texts for the user, such as approval descriptions (`ui.language`).
     pub lang: lh_core::i18n::Lang,
+    /// The latest user message of the thread (memory tools run without a card only when it
+    /// asks explicitly; change undoable-actions).
+    pub user_text: String,
+    /// What the call did and how to undo it, read by the runner after the call.
+    pub done: crate::undo::DoneSink,
 }
 
 /// One tool. `call` returns the text for the model, or an error message.
@@ -133,6 +138,13 @@ pub trait Tool: Send + Sync {
     /// `policy.shell_read: ask`): the localized reason, shown on the approval card.
     fn asks_in(&self, _args: &Value, _ctx: &ToolCtx) -> Option<String> {
         None
+    }
+
+    /// A `write` call that runs without an approval card and reports «Сделано · Отменить»
+    /// instead (change undoable-actions, groups A and B): it changes only the user's own local
+    /// data and leaves an inverse operation in `ctx.done`.
+    fn without_asking(&self, _args: &Value, _ctx: &ToolCtx) -> bool {
+        false
     }
 
     fn spec(&self) -> ToolSpec {
@@ -297,6 +309,11 @@ impl Registry {
     /// [`Tool::asks_in`]; unknown tools never ask.
     pub fn asks_in(&self, name: &str, args: &Value, ctx: &ToolCtx) -> Option<String> {
         self.get(name).and_then(|t| t.asks_in(args, ctx))
+    }
+
+    /// [`Tool::without_asking`]; never for tools that always ask.
+    pub fn without_asking(&self, name: &str, args: &Value, ctx: &ToolCtx) -> bool {
+        !self.always_ask(name) && self.get(name).is_some_and(|t| t.without_asking(args, ctx))
     }
 
     /// Risk of a tool; unknown tools count as `read` (they only produce an error result).

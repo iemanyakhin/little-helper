@@ -10,10 +10,11 @@ const nav = () => screen.getByRole('navigation', { name: 'Little Helper' })
 const ready = () => screen.findByRole('combobox', { name: 'Сообщение' })
 
 describe('Search screen', () => {
-  it('sidebar entry «Поиск» opens the search screen', async () => {
+  it('the route opens the search screen (nav-v2: no sidebar item, ⌘K leads here)', async () => {
     renderApp({ files: FILES })
     await ready()
-    await userEvent.setup().click(within(nav()).getByRole('link', { name: 'Поиск' }))
+    expect(within(nav()).queryByRole('link', { name: 'Поиск' })).toBeNull()
+    window.location.hash = '#/search'
     expect(await screen.findByRole('heading', { name: 'Поиск по документам', level: 1 })).toBeInTheDocument()
     expect(screen.getByRole('searchbox', { name: 'Что найти' })).toHaveFocus()
     expect(await screen.findByText(/В индексе 4 файла из 2 папок/)).toBeInTheDocument()

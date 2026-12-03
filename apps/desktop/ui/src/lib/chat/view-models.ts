@@ -59,6 +59,7 @@ const APPROVAL_STATUS: Record<ApprovalState, ApprovalStatus> = {
   allow: 'allowed',
   deny: 'denied',
   allow_thread: 'allowed-thread',
+  allow_project: 'allowed-project',
   cancelled: 'cancelled',
 }
 
@@ -70,6 +71,7 @@ export function approval(e: ApprovalEntry): Approval {
     skill: t.risk[e.risk] ?? e.risk,
     args,
     status: APPROVAL_STATUS[e.status],
+    project: e.project ?? undefined,
   }
   if (e.tool === 'memory_remember') {
     const r = rememberCard(e.args)
@@ -101,4 +103,5 @@ export function approval(e: ApprovalEntry): Approval {
   }
 }
 
-export const wireDecision = (d: Decision): WireDecision => (d === 'allow-thread' ? 'allow_thread' : d)
+export const wireDecision = (d: Decision): WireDecision =>
+  d === 'allow-thread' ? 'allow_thread' : d === 'allow-project' ? 'allow_project' : d

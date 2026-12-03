@@ -144,6 +144,16 @@ enum Command {
         call_id: String,
         decision: ApprovalDecision,
     },
+    /// Undo an action the assistant did without asking (within an hour); without an id, list
+    /// recent actions.
+    Undo {
+        id: Option<String>,
+        /// Only actions of this conversation.
+        #[arg(long)]
+        thread: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// List conversation threads, pinned first, then newest; filter by project, archive,
     /// deleted, or find words in titles and messages.
     Threads(threads::ListArgs),
@@ -777,8 +787,10 @@ enum ApprovalDecision {
     Allow,
     /// Do not run it; the model is told the user denied it.
     Deny,
-    /// Run it and later calls of the same tool in this thread without asking.
+    /// Run it and later calls of the same tool in this conversation without asking.
     AllowThread,
+    /// Run it and later calls of the same tool in every conversation of the project.
+    AllowProject,
 }
 
 impl From<ApprovalDecision> for lh_proto::Decision {
@@ -787,6 +799,7 @@ impl From<ApprovalDecision> for lh_proto::Decision {
             ApprovalDecision::Allow => lh_proto::Decision::Allow,
             ApprovalDecision::Deny => lh_proto::Decision::Deny,
             ApprovalDecision::AllowThread => lh_proto::Decision::AllowThread,
+            ApprovalDecision::AllowProject => lh_proto::Decision::AllowProject,
         }
     }
 }
@@ -885,6 +898,9 @@ async fn main() -> ExitCode {
             call_id,
             decision,
         } => chat::approve(&cli.daemon, &thread, &call_id, decision.into()).await,
+        Command::Undo { id, thread, json } => {
+            chat::undo(&cli.daemon, id.as_deref(), thread.as_deref(), json).await
+        }
         Command::Threads(a) => threads::list(&cli.daemon, a).await,
         Command::Thread { command } => {
             use threads::Action;

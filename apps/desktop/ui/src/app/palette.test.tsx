@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { describe, expect, it } from 'vitest'
-import { renderApp } from '@/test-utils'
+import { called, renderApp } from '@/test-utils'
 import { commandScore, wordStartScore } from '@/lib/fuzzy'
 
 const DATA = {
@@ -17,14 +17,14 @@ const DATA = {
 }
 
 async function open(query: string, opts = DATA) {
-  renderApp(opts)
+  const { fake } = renderApp(opts)
   await screen.findByRole('combobox', { name: 'Сообщение' })
   const user = userEvent.setup()
   await user.keyboard('{Meta>}k{/Meta}')
   const dialog = await screen.findByRole('dialog')
   const input = within(dialog).getByRole('combobox', { name: 'Поиск и команды' })
   if (query) await user.type(input, query)
-  return { user, dialog, input }
+  return { user, dialog, input, fake }
 }
 
 const group = (dialog: HTMLElement, name: string) => within(dialog).findByRole('group', { name: new RegExp(`^${name}`) })
@@ -37,16 +37,25 @@ describe('unified ⌘K search', () => {
     expect(within(await group(dialog, 'Дела')).getByRole('option')).toHaveTextContent('Позвонить Ивану про договор')
     expect(within(dialog).queryByText('Скрыть или показать боковую панель')).toBeNull()
     expect(within(dialog).queryByRole('group', { name: 'Команды' })).toBeNull()
-    // people first, the document search last
+    // people first, the document search and «Записать: …» last
     const opts = within(dialog).getAllByRole('option')
     expect(opts[0]).toHaveTextContent('Иван Петров')
-    expect(opts.at(-1)).toHaveTextContent('Искать «Иван» в документах')
+    expect(opts.slice(-2).map((o) => o.textContent)).toEqual(['Искать «Иван» в документах↵', 'Записать: «Иван»'])
   })
 
-  it('scattered letters find nothing but the document search', async () => {
+  it('scattered letters find nothing but the document search and «Записать: …»', async () => {
     const { dialog } = await open('Ивн')
-    await waitFor(() => expect(within(dialog).getAllByRole('option')).toHaveLength(1))
-    expect(within(dialog).getByRole('option')).toHaveTextContent('Искать «Ивн» в документах')
+    await waitFor(() => expect(within(dialog).getAllByRole('option')).toHaveLength(2))
+    expect(within(dialog).getAllByRole('option').map((o) => o.textContent)).toEqual(['Искать «Ивн» в документах↵', 'Записать: «Ивн»'])
+  })
+
+  it('capture_from_palette: «Записать: …» stores the text in the Inbox; the toast undoes it', async () => {
+    const { user, dialog, fake } = await open('купить хлеб')
+    await user.click(await within(dialog).findByRole('option', { name: 'Записать: «купить хлеб»' }))
+    await waitFor(() => expect(called(fake, 'inbox_capture')).toEqual([{ text: 'купить хлеб' }]))
+    expect(await screen.findByText('Записано во «Входящие»')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Отменить' }))
+    await waitFor(() => expect(called(fake, 'inbox_delete')).toHaveLength(1))
   })
 
   it('facts by word starts with ё = е; a query in the wrong layout', async () => {

@@ -23,6 +23,7 @@ pub mod reminders;
 pub mod review;
 pub mod tasks;
 pub mod telegram;
+pub mod undo;
 pub mod workspaces;
 
 /// File name of the database in the data directory.
@@ -46,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0014_workspaces.sql"),
     include_str!("../migrations/0015_people.sql"),
     include_str!("../migrations/0016_thread_organization.sql"),
+    include_str!("../migrations/0017_undo.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

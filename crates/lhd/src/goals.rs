@@ -1914,6 +1914,39 @@ impl Goals {
         })
     }
 
+    /// Undo a check-in (change undoable-actions): the check-in is removed and its key result
+    /// gets back the state it had before, unless the key result changed since.
+    pub async fn revert_checkin(&self, checkin_id: &str, before: KeyResult) -> Result<GoalDetail> {
+        let _w = self.write.lock().await;
+        let goal_id = before.goal_id.clone();
+        let key = goal_id.clone();
+        let (krs, checkins) = self
+            .store
+            .call(move |db| Ok((db.goal_key_results(&key)?, db.goal_checkins(&key)?)))
+            .await?;
+        let ci = checkins
+            .into_iter()
+            .find(|c| c.id == checkin_id)
+            .ok_or_else(|| GoalsError::NotFound(format!("check-in {checkin_id} not found")))?;
+        let now = krs
+            .into_iter()
+            .find(|k| k.id == before.id)
+            .ok_or_else(|| GoalsError::NotFound(format!("key result {} not found", before.id)))?;
+        if now.updated_at != ci.created_at {
+            return Err(GoalsError::Conflict(
+                "the key result changed after this check-in".into(),
+            ));
+        }
+        self.save(GoalWrite {
+            key_results: vec![before],
+            delete_checkin: Some(ci.id),
+            ..GoalWrite::default()
+        })
+        .await?;
+        self.events.send("updated", &goal_id);
+        self.detail(&goal_id).await
+    }
+
     fn model(&self, requested: Option<&str>) -> Result<String> {
         let s = &self.time.settings;
         requested

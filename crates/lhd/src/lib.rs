@@ -58,6 +58,8 @@ pub mod temporal;
 pub mod testing;
 pub mod threads;
 pub mod tools;
+pub mod undo;
+pub mod undo_api;
 pub mod workspaces;
 pub mod workspaces_api;
 
@@ -506,6 +508,15 @@ impl Daemon {
         };
         tools.set_source(mcp.clone());
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
+        threads.set_reverter(undo::Reverter {
+            inbox: Some(inbox.clone()),
+            tasks: Some(tasks.clone()),
+            reminders: Some(reminders.clone()),
+            goals: Some(goals.clone()),
+            people: Some(people.clone()),
+            memory: Some(threads.memory().clone()),
+            office_versions: Some(lh_office::edit::versions_dir(&o.data_dir)),
+        });
         people.set_threads(&threads);
         briefs.set_people(&people);
         reviews.set_people(&people);
@@ -764,6 +775,10 @@ impl Daemon {
             .add(
                 &[f::THREAD_ORGANIZATION],
                 api::organization_routes().with_state(self.threads.clone()),
+            )
+            .add(
+                &[f::UNDO],
+                undo_api::routes().with_state(self.threads.clone()),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

@@ -29,10 +29,14 @@ for (const theme of ['light', 'dark'] as const) {
     await withFake(page, { people: PEOPLE, peopleProposals: PROPOSALS })
     await page.goto('/#/chat')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-    // Simple mode: the sidebar has «Люди»
-    await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Люди' }).click()
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Люди')
+    // nav-v2: «Люди» is a tab of «Память»
+    await page.getByRole('navigation', { name: 'Little Helper' }).getByRole('link', { name: 'Память' }).click()
+    await page.getByRole('tab', { name: 'Люди' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Память')
     await expect(page.getByTestId('person-row')).toHaveCount(4) // persons only by default (fix-acceptance-2026-12-03)
+    // people-ux-p1: proposals behind a banner
+    await expect(page.getByTestId('people-banner')).toBeVisible()
+    await page.getByTestId('people-banner').getByRole('button', { name: 'Разобрать' }).click()
     await expect(page.getByTestId('people-proposal')).toHaveCount(1)
     await page.screenshot({ path: `test-results/people-${theme}.png`, fullPage: true })
     expect(await axe(page)).toEqual([])
@@ -58,8 +62,17 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: `test-results/person-${theme}.png`, fullPage: true })
     expect(await axe(page)).toEqual([])
 
-    // merge and split
-    await page.getByRole('button', { name: 'Объединить с…' }).click()
+    // the meeting brief
+    await page.getByRole('button', { name: 'Подготовиться к встрече' }).click()
+    await expect(page.getByTestId('person-prep')).toContainText('Что известно')
+    expect(await axe(page)).toEqual([])
+    await page.getByRole('button', { name: 'Скрыть сводку' }).click()
+
+    // merge and split (the «…» menu)
+    await page.getByRole('button', { name: 'Ещё' }).click()
+    await expect(page.getByRole('menu')).toBeVisible()
+    expect(await axe(page)).toEqual([])
+    await page.getByRole('menuitem', { name: 'Объединить с…' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     expect(await axe(page)).toEqual([])
     await page.getByRole('dialog').getByRole('button', { name: 'Объединить: Иван П.' }).click()
@@ -68,12 +81,14 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('merged-entity')).toHaveCount(0)
 
     // note and interaction
+    await page.getByRole('button', { name: '+ Факт' }).click()
     await page.getByRole('textbox', { name: 'Заметка о человеке' }).fill('Любит горы')
     await page.getByRole('button', { name: 'Добавить заметку' }).click()
     await expect(page.getByTestId('person-fact').first()).toContainText('Любит горы')
-    const form = page.getByRole('form', { name: 'Добавить взаимодействие' })
+    await page.getByRole('button', { name: 'Записать встречу или разговор' }).click()
+    const form = page.getByRole('form', { name: 'Записать встречу или разговор' })
     await form.getByRole('textbox', { name: 'Когда' }).fill('сегодня')
-    await form.getByRole('button', { name: 'Добавить взаимодействие' }).click()
+    await form.getByRole('button', { name: 'Записать встречу или разговор' }).click()
     await expect(page.getByTestId('interaction')).toHaveCount(3)
     await expect(page.getByTestId('person-stats')).toContainText('последний контакт сегодня')
     expect(await axe(page)).toEqual([])

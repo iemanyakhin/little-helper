@@ -237,21 +237,6 @@ async fn task_defaults_to_the_thread_project() {
         .next()
         .await
         .call_tools(&[("c1", "task_add", json!({"title": "Выбрать хостинг"}))]);
-    let evs = h
-        .wait_event(&t.id, |k| matches!(k, EventKind::ApprovalRequested { .. }))
-        .await;
-    let details = evs
-        .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::ApprovalRequested { details, .. } => details.clone(),
-            _ => None,
-        })
-        .unwrap();
-    assert!(
-        details.contains("проект: Запустить сайт (проект этого чата)"),
-        "{details}"
-    );
-    assert_eq!(h.approve(&t.id, "c1", "allow").await, 200);
     let c2 = h.calls.next().await;
     let (content, is_error) = c2.result("c1");
     assert!(!is_error, "{content}");

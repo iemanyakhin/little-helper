@@ -155,7 +155,7 @@ describe('chat header and new chats', () => {
     const user = userEvent.setup()
     const chip = await screen.findByRole('button', { name: 'Проект разговора: Без проекта' })
     await user.click(chip)
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Отчёт' }))
+    await user.click(await screen.findByRole('button', { name: 'Отчёт' }))
     await waitFor(() => expect(called(fake, 'thread_update')).toEqual([{ threadId: 'th-plan', change: { workspaceId: 'ws-report' } }]))
     expect(await screen.findByRole('button', { name: 'Проект разговора: Отчёт' })).toBeInTheDocument()
   })

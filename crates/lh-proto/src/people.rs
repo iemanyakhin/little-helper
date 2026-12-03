@@ -312,3 +312,35 @@ pub struct PeopleChanged {
     /// Bumped on every change of people, interactions or proposals.
     pub version: u64,
 }
+
+/// `POST /v1/people/{id}/prepare` (change people-ux-p1): a brief before a meeting. Every
+/// list is computed by code from the person page; only `summary` and `topics` are phrased by a
+/// model, and they are absent when no model may see the person (private and the model is not
+/// local) or the model did not answer (`note` says why).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonPrep {
+    pub person: PersonSummary,
+    /// The next calendar meeting with the person (within 30 days), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting: Option<CalendarEvent>,
+    /// Current facts, newest first (at most 10).
+    #[serde(default)]
+    pub facts: Vec<MemoryFact>,
+    /// Open waiting items on the person.
+    #[serde(default)]
+    pub waiting: Vec<TaskItem>,
+    /// The last interactions, newest first (at most 3).
+    #[serde(default)]
+    pub recent: Vec<InteractionView>,
+    /// Two or three sentences by the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// What to discuss, by the model.
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Why there is no model text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
