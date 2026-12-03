@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useData } from '@/app/data'
+import { href } from '@/app/route'
 import { useMode } from '@/app/mode'
 import { THEMES, useTheme, type Theme } from '@/app/theme'
 import { Badge } from '@/components/ui/badge'
@@ -36,12 +37,13 @@ export function SettingsPage({ section: initial, onUpdated }: { section?: string
   const [shortcutText, setShortcutText] = useState('')
   const [shortcutError, setShortcutError] = useState<string | null>(null)
   const [modelError, setModelError] = useState<string | null>(null)
-  const [section, setSection] = useState(initial ?? 'general')
-  // `#/settings/<section>` (⌘K «Ключи и Telegram», «Обновить службу») opens that section
-  const [prevInitial, setPrevInitial] = useState(initial)
-  if (initial !== prevInitial) {
-    setPrevInitial(initial)
-    if (initial) setSection(initial)
+  // The open section lives in the address (`#/settings/<section>`), not in component state:
+  // the menu, the body, ⌘K deep links, reload and Back always agree (a local copy of the
+  // section drifted from the address and the menu kept «Общие» highlighted).
+  const section = initial ?? 'general'
+  const setSection = (id: string) => {
+    const next = href({ page: 'settings', section: id })
+    if (window.location.hash !== next) window.location.assign(next)
   }
 
   useEffect(() => {
