@@ -1,0 +1,20 @@
+## Context
+
+ADR 0009 §4: TTS through the system voices in a helper process, no `unsafe` (ADR 0008). The spike measured `say -o` at ~0.9 s per 3.3 s of speech and listed the preprocessing A1 needs. The service (`lhd`) runs as a LaunchAgent in the user's session, so it can play sound; the webview never talks to `lhd` directly (desktop-app spec).
+
+## Decisions
+
+1. **The daemon plays, every client controls.** One speaker per daemon, used by the app button, `/say`, `lh say` and the `speak` tool. The alternative — rendering in the daemon and playing in the webview's `<audio>` — would give the app native pause and progress but leave the CLI and the tool without a player and make «a new message stops reading» a per-client rule. With the daemon playing, `Threads::post` stops the reading for every channel, and the app only polls `GET /v1/speech` (every 300 ms while a reading runs).
+2. **Render to a file, then play.** `say -o file.wav --file-format=WAVE --data-format=LEI16@22050 -f -`, `espeak-ng -w file --stdin`, `piper --output_file file` take the text on stdin, so it is neither on a command line (visible in `ps`) nor on disk. The WAV header gives the paragraph length for progress (`wav_duration` skips macOS's `FLLR` padding chunk). Pause is SIGSTOP/SIGCONT of the player (`nix`, safe API); playing directly with `say` would not allow a clean pause.
+3. **Paragraph by paragraph.** The first sound comes after one paragraph renders (< 1 s); the next paragraph renders while one plays. Paragraphs over 600 bytes split at sentence ends. Each file is deleted after it played; the folder (`tempfile`, `lh-speech-*`) is removed when the reading ends or is replaced, so «nothing stored after playback» holds even when stopped.
+4. **Text preparation** (`speech/text.rs`) is a pure function: Markdown blocks → paragraphs; fenced and indented code, tables, rules, images and HTML tags dropped; `[text](url)` → text, bare URLs → «ссылка»; emphasis, list markers and emoji removed; list items and headings end with a period so the voice pauses. Russian paragraphs (at least a third Cyrillic letters) also get `15:00` → «15 ноль-ноль», `9:05` → «9 ноль 5», `500 ₽`/`$12` → «500 рублей»/«12 долларов» (plural by number), «т.е.», «см.», «п.» and similar spelled out, and a short pronunciation list (README → «ридми», pull request → «пул реквест»). English paragraphs are left as the voice reads them. Numbers stay digits: `say`'s Russian voice reads them well.
+5. **Voice per language.** `speech.voice` for Russian paragraphs (unset: the first Russian voice the engine lists, because `say`'s default follows the system language and reads Russian badly on an English Mac), `speech.voice_en` for English ones (unset: engine default). A request can name a voice and rate for one reading (`lh say --voice`).
+6. **Only on request.** No reading starts on its own. The `speak` tool is risk `read` (it changes nothing and is cancelled by any message), so it runs without a card — but only when the latest user message contains «вслух», «озвуч», «голосом», "aloud", "speak", "/say"…; otherwise it returns an error telling the model to answer in text. The check reads the user's own text, so a web page cannot make the agent talk.
+7. **Linux:** Piper when `speech.piper_model` points to an existing `.onnx` model and `piper` is installed, else espeak-ng; players `paplay`, `pw-play`, `aplay -q`. None: `no_voice` with «нет голоса: установите espeak-ng …», shown in Settings, as a toast and in the CLI.
+8. **Tests never make a sound:** `lhd::speech::FakeEngine` (records texts, "plays" for a few ms or until stopped) for lhd, lh-cli and the desktop Rust tests (`lhd::testing::spawn` uses it); the app's fake bridge has a fake speaker. One macOS-only test renders with the real `say` into a file without playing it.
+
+## Risks
+
+- Polling every 300 ms while reading: cheap (loopback, tiny JSON), and only while something is read.
+- SIGSTOP on `afplay` keeps the audio device open while paused; acceptable for a pause, stop kills it.
+- The preparation rules are heuristics (e.g. «п.» only before a space); wrong cases read the original text, which is what `say` did before.

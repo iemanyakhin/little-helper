@@ -246,6 +246,8 @@ pub struct Threads {
     sources: OnceLock<composer::Sources>,
     /// Skills listed in the system prompt (change add-skills-registry).
     skills: OnceLock<Arc<crate::skills::Skills>>,
+    /// Stopped when the user sends a new message (change add-tts).
+    speaker: OnceLock<Arc<crate::speech::Speaker>>,
     /// Model routing (change add-model-routing).
     router: OnceLock<Arc<crate::routing::Router>>,
     /// `threads_changed` for list clients (change add-chat-organization).
@@ -276,6 +278,7 @@ impl Threads {
             runners: Mutex::new(HashMap::new()),
             sources: OnceLock::new(),
             skills: OnceLock::new(),
+            speaker: OnceLock::new(),
             router: OnceLock::new(),
             changes: broadcast::channel(LIVE_CAPACITY).0,
             version: std::sync::atomic::AtomicU64::new(0),
@@ -456,6 +459,10 @@ impl Threads {
     /// Set the skills library (once; later calls are ignored).
     pub fn set_skills(&self, s: Arc<crate::skills::Skills>) {
         let _ = self.skills.set(s);
+    }
+
+    pub fn set_speaker(&self, s: Arc<crate::speech::Speaker>) {
+        let _ = self.speaker.set(s);
     }
 
     /// The composer context sources, when the daemon set them.
@@ -742,6 +749,10 @@ impl Threads {
             ));
         }
         let thread = self.get(thread_id).await?;
+        // a new message stops reading aloud (change add-tts)
+        if let Some(s) = self.speaker.get() {
+            s.stop();
+        }
         let explicit = model
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty())
@@ -1449,6 +1460,8 @@ impl Turn<'_> {
         limits: &AgentLimits,
     ) -> std::result::Result<(), Abort> {
         let reg = self.threads.tools.clone();
+        // read tools see it too (`speak` runs only when asked; change add-tts)
+        self.user_text = self.latest_user_text().await?;
         // Read calls run together unless one of them must ask (a project policy).
         let asks: Vec<Option<String>> = calls
             .iter()
@@ -1483,7 +1496,6 @@ impl Turn<'_> {
             }
             return Ok(());
         }
-        self.user_text = self.latest_user_text().await?;
         let untrusted_before = self.untrusted_seen;
         // 1. Check and describe every call; the ones that must ask are asked together, in
         //    one card (change undoable-actions).

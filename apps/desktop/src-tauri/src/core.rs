@@ -71,6 +71,7 @@ pub mod onboarding;
 mod people;
 pub mod productivity;
 mod search;
+mod speech;
 pub mod threads;
 mod undo;
 mod voice;

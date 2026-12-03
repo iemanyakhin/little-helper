@@ -21,6 +21,7 @@ pub mod routing;
 pub mod search;
 pub mod secrets;
 pub mod skills;
+pub mod speech;
 pub mod sse;
 pub mod tasks;
 pub mod telegram;

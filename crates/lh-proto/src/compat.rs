@@ -35,6 +35,7 @@ pub const FEATURES: &[&str] = &[
     CHATGPT_LOGIN,
     THREAD_ORGANIZATION,
     UNDO,
+    SPEECH,
     VOICE_INPUT,
 ];
 
@@ -76,6 +77,8 @@ pub const CHATGPT_LOGIN: &str = "chatgpt_login";
 pub const THREAD_ORGANIZATION: &str = "thread_organization";
 /// `GET /v1/undo`, `POST /v1/undo/{id}`, project grants (change undoable-actions).
 pub const UNDO: &str = "undo";
+/// Reading text aloud on request, `/v1/speech*` (change add-tts).
+pub const SPEECH: &str = "speech";
 /// All secrets in one OS store item, `GET /v1/secret-store` (change keychain-single-item-vault).
 pub const SECRET_VAULT: &str = "secret_vault";
 /// Speech recognition `POST /v1/stt`, `GET|POST /v1/stt/model` (change add-voice-input).

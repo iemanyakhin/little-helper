@@ -35,6 +35,9 @@ pub const SETTING_KEYS: &[&str] = &[
     "backup.enabled",
     "telegram.enabled",
     "mcp.allow_propose",
+    "speech.voice",
+    "speech.voice_en",
+    "speech.rate",
 ];
 
 /// `{"a": {"b": value}}` for `a.b`.

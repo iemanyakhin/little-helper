@@ -9,7 +9,7 @@ describe('settings page', () => {
     renderApp({}, { hash: '#/settings' })
     const user = userEvent.setup()
     const sections = await screen.findByRole('navigation', { name: 'Разделы настроек' })
-    expect(within(sections).getAllByRole('button').map((b) => b.textContent)).toEqual(['Общие', 'Модули', 'Цели и напоминания', 'Модели', 'Ключи и Telegram', 'Служба и обновления', 'Память и бэкап', 'MCP'])
+    expect(within(sections).getAllByRole('button').map((b) => b.textContent)).toEqual(['Общие', 'Модули', 'Цели и напоминания', 'Модели', 'Ключи и Telegram', 'Служба и обновления', 'Голос', 'Память и бэкап', 'MCP'])
     expect(screen.getByRole('heading', { level: 1, name: /^Настройки:\s*Общие$/ })).toBeInTheDocument()
     const theme = screen.getByRole('group', { name: 'Тема' })
     await user.click(within(theme).getByRole('button', { name: 'Тёмная' }))

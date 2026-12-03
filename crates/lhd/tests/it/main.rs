@@ -42,6 +42,7 @@ mod search_all;
 mod secrets;
 mod settings;
 mod skills;
+mod speech;
 mod temporal;
 mod thread_organization;
 mod threads;

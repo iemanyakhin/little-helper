@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/toast'
-import { invoke } from '@/lib/api'
+import { invoke, type VoiceList } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
 import {
   ACTION_REMINDERS,
@@ -21,6 +21,7 @@ import {
   type BackupStatus,
 } from '@/lib/reminders'
 import { reviewOn } from '@/lib/review'
+import { speak } from '@/lib/speech'
 import { t } from '@/strings'
 import { RemindersSection } from './reminders'
 
@@ -330,6 +331,72 @@ export function McpSection() {
           {t.mcpOpenLog}
         </Button>
       </Row>
+    </section>
+  )
+}
+
+/** Voice (change add-tts): voices for Russian and English text, the rate and a sample. */
+export function VoiceSection() {
+  const { settings } = useData()
+  const { set, error } = useSetting()
+  const [voices, setVoices] = useState<VoiceList | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  useEffect(() => {
+    invoke('speech_voices')
+      .then(setVoices)
+      .catch((e) => setLoadError(commandError(e)))
+  }, [])
+  const sp = (settings.values?.speech ?? {}) as { voice?: string | null; voice_en?: string | null; rate?: number }
+  const rate = sp.rate ?? 180
+  const list = voices?.voices ?? []
+  const options = (lang: string, current: string | null | undefined) => {
+    const own = list.filter((v) => v.lang === lang)
+    // a saved voice that is no longer installed stays visible
+    if (current && !list.some((v) => v.id === current)) own.push({ id: current, name: current, lang })
+    return own.map((v) => (
+      <option key={v.id} value={v.id}>
+        {v.name}
+      </option>
+    ))
+  }
+  return (
+    <section aria-label={t.setVoice}>
+      <p className="mt-0 mb-1 text-fg-2">{t.voiceLead}</p>
+      {voices?.unavailable && <ErrorLine text={voices.unavailable} />}
+      {loadError && <ErrorLine text={loadError} />}
+      <Row title={t.voiceRu} hint={t.voiceRuHint}>
+        <NativeSelect
+          aria-label={t.voiceRu}
+          value={sp.voice ?? ''}
+          disabled={!voices || Boolean(voices.unavailable)}
+          onChange={(e) => void set('speech.voice', e.target.value || null)}
+        >
+          <option value="">{t.voiceAuto}</option>
+          {options('ru', sp.voice)}
+        </NativeSelect>
+      </Row>
+      <Row title={t.voiceEn} hint={t.voiceEnHint}>
+        <NativeSelect
+          aria-label={t.voiceEn}
+          value={sp.voice_en ?? ''}
+          disabled={!voices || Boolean(voices.unavailable)}
+          onChange={(e) => void set('speech.voice_en', e.target.value || null)}
+        >
+          <option value="">{t.voiceSystem}</option>
+          {options('en', sp.voice_en)}
+        </NativeSelect>
+      </Row>
+      <Row title={t.voiceRate} hint={t.voiceRateHint}>
+        <NumberField label={t.voiceRate} value={rate} min={80} max={400} onCommit={(n) => void set('speech.rate', n)} />
+        <Button size="sm" disabled={!voices || Boolean(voices.unavailable)} onClick={() => void speak(t.voiceSample, 'settings')}>
+          {t.voiceTry}
+        </Button>
+      </Row>
+      {error && <ErrorLine text={error} />}
+      <p className="m-0 py-1 text-small text-fg-2">
+        {t.voiceMore}
+        {voices?.engine && ` ${t.voiceEngine(voices.engine)}.`}
+      </p>
     </section>
   )
 }

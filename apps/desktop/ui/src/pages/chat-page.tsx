@@ -5,6 +5,7 @@ import { Extended } from '@/app/mode'
 import { ApprovalCard } from '@/components/lh/approval-card'
 import { Icon } from '@/components/lh/icons'
 import { MessageBubble } from '@/components/lh/message-bubble'
+import { SpeakButton, SpeechBar } from '@/components/lh/speak-button'
 import { ToolCallLine } from '@/components/lh/tool-call-line'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -14,6 +15,7 @@ import { UNDO_TOAST_MS } from '@/lib/capture'
 import { commandError } from '@/lib/chat/format'
 import { follow, invoke, unfollow, type ComposerCommands, type StreamItem, type Thread } from '@/lib/api'
 import { useBox } from '@/lib/box'
+import { messageSource, speak, stopForNewMessage } from '@/lib/speech'
 import { errorText, modelOptions } from '@/lib/chat/format'
 import { ch } from '@/lib/chat/threads'
 import { humanError } from '@/lib/errors'
@@ -30,6 +32,11 @@ import { UsedFacts } from './used-facts'
 import { Composer, ProjectPicker, type Outgoing, type ProjectChoice } from './composer'
 import { RenameInput, ThreadList, ThreadMenu, useThreadActions, useWorkspaces } from './chat-threads'
 import { Plus } from 'lucide-react'
+
+/** Speech source of an answer: stable across reloads (thread and journal seq). */
+function answerSource(threadId: string | null, e: stream.AssistantEntry): string {
+  return messageSource(`${threadId ?? 'new'}:${e.seq ?? `k${e.key}`}`)
+}
 
 /** Extraction runs after a turn finishes; look at the review queue again a moment later. */
 const BADGE_AFTER_TURN_MS = [500, 4_000]
@@ -210,6 +217,8 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
 
   const send = async (o: Outgoing): Promise<boolean> => {
     if (sending) return false
+    // a new message stops reading aloud (add-tts)
+    stopForNewMessage()
     const m = model || null
     setSending(true)
     try {
@@ -324,6 +333,19 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
           setModel(args)
           note(t.cmdModel(args))
           await refreshThreads()
+          break
+        }
+        case 'say': {
+          if (args) {
+            await speak(args, 'say')
+            break
+          }
+          const answer = view
+            .get()
+            .entries.filter((x): x is stream.AssistantEntry => x.kind === 'assistant' && !x.streaming && x.text.trim() !== '')
+            .at(-1)
+          if (!answer) note(t.sayNoAnswer)
+          else await speak(answer.text, answerSource(threadId, answer))
           break
         }
         case 'project': {
@@ -530,9 +552,11 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
                 case 'assistant': {
                   const ids = stream.usedFacts(v, e)
                   const meta = stream.turnMeta(v, e)
+                  const speakable = !e.streaming && e.text.trim() !== ''
                   const footer =
-                    ids.length > 0 || meta || e.stopped || e.partial ? (
+                    ids.length > 0 || meta || e.stopped || e.partial || speakable ? (
                       <div className="msg-meta">
+                        {speakable && <SpeakButton text={e.text} source={answerSource(v.threadId, e)} />}
                         {(e.stopped || e.partial) && <span>{e.stopped ? t.stopped : t.partial}</span>}
                         {ids.length > 0 && <UsedFacts ids={ids} onOpen={(factId) => navigate({ page: 'memory', factId })} />}
                         <Extended>
@@ -602,6 +626,7 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
           </div>
         </div>
         <div className="composer-wrap">
+          <SpeechBar owned={(src) => v.entries.some((x) => x.kind === 'assistant' && answerSource(v.threadId, x) === src)} />
           <Composer
             threadId={v.threadId}
             model={chosen || null}

@@ -10,6 +10,7 @@ mod onboarding_cmd;
 mod people_cmd;
 mod productivity_cmd;
 mod search_cmd;
+mod speech_cmd;
 mod undo_cmd;
 mod voice_cmd;
 mod workspaces_cmd;
@@ -679,6 +680,10 @@ pub fn run() {
             extensions_cmd::routing_view,
             extensions_cmd::routing_save,
             people_cmd::people_list,
+            speech_cmd::speech_status,
+            speech_cmd::speech_speak,
+            speech_cmd::speech_control,
+            speech_cmd::speech_voices,
             undo_cmd::undo_action,
             undo_cmd::undo_list,
             undo_cmd::project_grants,

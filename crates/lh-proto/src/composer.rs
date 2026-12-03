@@ -164,6 +164,7 @@ pub const COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
         "Привязать разговор к проекту (- отвязать)",
         Some("productivity"),
     ),
+    ("say", "[текст]", "Озвучить текст или последний ответ", None),
 ];
 
 /// [`COMMANDS`] as wire values.

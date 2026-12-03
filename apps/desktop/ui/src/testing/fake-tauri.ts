@@ -135,6 +135,11 @@ export interface FakeOptions {
   /** A service definition exists (`service_info`; default: as `running`). */
   installed?: boolean
   /**
+   * Reading aloud (add-tts): the fake speaker never makes a sound; each paragraph "plays" for
+   * `paragraphMs` (default 1500). `unavailable` answers like a Linux without espeak-ng.
+   */
+  speech?: { unavailable?: string; voices?: { id: string; name: string; lang: string }[]; paragraphMs?: number }
+  /**
    * Voice input (add-voice-input): the speech model state (default `ready`; a download takes
    * three status polls), the recognized text (default «Позвонить Ивану послезавтра в 10»), or
    * an error code for `stt_transcribe`.
@@ -194,6 +199,9 @@ export interface FakeHandle {
   telegram: Record<string, unknown>
   /** Feature groups the running service lacks (emptied by `update_service`). */
   missing: string[]
+  /** The speaker's status (add-tts) and every reading started, in order. */
+  speech: Record<string, unknown>
+  spoken: { text: string; source: string | null; voice: string | null; rate: number | null }[]
   /** Speech model state and the recordings the fake microphone made (add-voice-input). */
   stt: { state: string; downloaded: number; text: string; error: string | null }
   recorder: { started: number; stopped: number; cancelled: number }
@@ -1094,7 +1102,31 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     [/^telegram_/, 'telegram'],
     [/^backup_/, 'backup'],
     [/^(people_|person_|interaction_)/, 'people'],
+    [/^speech_/, 'speech'],
   ]
+
+  // the daemon's speaker without sound (add-tts)
+  const speech: Rec = { state: 'idle', source: null, paragraph: 0, paragraphs: 0, progress: 0 }
+  const spoken: FakeHandle['spoken'] = []
+  const paraMs = opts.speech?.paragraphMs ?? 1500
+  let speechTimer: ReturnType<typeof setInterval> | null = null
+  const speechStop = () => {
+    if (speechTimer) clearInterval(speechTimer)
+    speechTimer = null
+    speech.state = 'idle'
+  }
+  /** Paragraphs a voice would read: no code fences, tables or images. */
+  const speechParagraphs = (text: string) =>
+    text
+      .replace(/```[\s\S]*?(```|$)/g, '\n\n')
+      .split(/\n\s*\n/)
+      .map((p) =>
+        p
+          .split('\n')
+          .filter((l) => !/^\s*\|/.test(l) && !/^\s*!\[/.test(l))
+          .join(' '),
+      )
+      .filter((p) => /[\p{L}\p{N}]/u.test(p)).length
 
   async function call(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
     const feature = FEATURE_OF.find(([re]) => re.test(cmd))?.[1]
@@ -1201,7 +1233,45 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       case 'create_thread':
         if (!String(a.text ?? '').trim()) throw err('invalid_request', 'empty message')
         return { ...createThread(String(a.text).split('\n')[0].slice(0, 60)) }
+      case 'speech_status':
+        return { ...speech }
+      case 'speech_voices':
+        return opts.speech?.unavailable
+          ? { unavailable: opts.speech.unavailable, voices: [] }
+          : {
+              engine: 'say',
+              voices: opts.speech?.voices ?? [
+                { id: 'Milena', name: 'Milena', lang: 'ru' },
+                { id: 'Yuri (Enhanced)', name: 'Yuri (Enhanced)', lang: 'ru' },
+                { id: 'Daniel', name: 'Daniel', lang: 'en' },
+              ],
+            }
+      case 'speech_speak': {
+        if (opts.speech?.unavailable) throw err('no_voice', opts.speech.unavailable)
+        const text = String(a.text ?? '')
+        const n = speechParagraphs(text)
+        if (!n) throw err('nothing_to_say', 'нечего озвучить: в тексте только код, таблицы или ссылки')
+        speechStop()
+        spoken.push({ text, source: (a.source as string) ?? null, voice: (a.voice as string) ?? null, rate: (a.rate as number) ?? null })
+        Object.assign(speech, { state: 'playing', source: a.source ?? null, paragraph: 0, paragraphs: n, progress: 0, error: null })
+        let played = 0
+        speechTimer = setInterval(() => {
+          if (speech.state !== 'playing') return
+          played += 100
+          speech.progress = Math.min(1, played / (n * paraMs))
+          speech.paragraph = Math.min(n - 1, Math.floor(played / paraMs))
+          if (speech.progress >= 1) speechStop()
+        }, 100)
+        return { ...speech }
+      }
+      case 'speech_control': {
+        if (a.action === 'pause' && speech.state === 'playing') speech.state = 'paused'
+        else if (a.action === 'resume' && speech.state === 'paused') speech.state = 'playing'
+        else if (a.action === 'stop') speechStop()
+        return { ...speech }
+      }
       case 'send_message': {
+        speechStop()
         const text = String(a.text ?? '').trim()
         if (!text) throw err('invalid_request', 'empty message')
         const th = a.threadId ? threads.get(a.threadId as string) : createThread(text.slice(0, 60))
@@ -1547,6 +1617,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
           { name: 'remember', args: '<факт>', description: 'Предложить факт для памяти (на проверку)' },
           { name: 'model', args: '<provider/model>', description: 'Сменить модель этого разговора' },
           { name: 'project', args: '<название | ->', description: 'Привязать разговор к проекту (- отвязать)', module: 'productivity' },
+          { name: 'say', args: '[текст]', description: 'Озвучить текст или последний ответ' },
         ]
         const tools = [
           { name: 'fs_read', description: 'Read a text file under the allowed folders.', risk: 'read' },
@@ -1989,8 +2060,13 @@ export function installFakeTauri(opts: FakeOptions = {}) {
           'nudges.daily_limit',
           'backup.enabled',
           'mcp.allow_propose',
+          'speech.voice',
+          'speech.voice_en',
+          'speech.rate',
         ]
         const key = String(a.key)
+        if (key === 'speech.rate' && !(Number(a.value) >= 80 && Number(a.value) <= 400))
+          throw err('invalid_request', `speech.rate: ${String(a.value)} must be between 80 and 400 words per minute`)
         if (!KEYS.includes(key)) throw err('invalid_request', `the app cannot change \`${key}\``)
         if (key === 'nudges.tone' && !['neutral', 'supportive', 'business', 'coach'].includes(a.value as string))
           throw err('invalid_request', `nudges.tone: unknown variant \`${String(a.value)}\``)
@@ -2446,6 +2522,8 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     secrets,
     telegram: tg,
     missing,
+    speech,
+    spoken,
     emit(name, payload) {
       for (const cb of listeners.get(name) ?? []) cb({ payload })
     },

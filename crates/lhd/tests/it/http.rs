@@ -54,6 +54,7 @@ async fn health_lists_features() {
         (f::CHATGPT_LOGIN, "/v1/auth/chatgpt"),
         (f::THREAD_ORGANIZATION, "/v1/threads/changes"),
         (f::UNDO, "/v1/undo"),
+        (f::SPEECH, "/v1/speech"),
         (f::VOICE_INPUT, "/v1/stt/model"),
     ];
     for f in f::FEATURES.iter().filter(|x| **x != f::TELEGRAM_CHAT) {

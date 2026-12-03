@@ -16,6 +16,7 @@ import {
   ErrorLine,
   LanguageRow,
   McpSection,
+  VoiceSection,
   NudgesSection,
   Row,
   ScheduleRows,
@@ -149,6 +150,7 @@ export function SettingsPage({ section: initial, onUpdated }: { section?: string
     ['models', t.settingsModels, modelsBody],
     ['keys', ob.keysSection, <KeysTelegramSection key="keys" />],
     ['service', ob.svcSection, <ServiceSection key="svc" onUpdated={onUpdated} />],
+    ['voice', t.setVoice, <VoiceSection key="voice" />],
     ['backup', t.setBackup, <BackupSection key="b" />],
     ['mcp', t.setMcp, <McpSection key="mcp" />],
   ]

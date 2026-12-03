@@ -1407,6 +1407,48 @@ async fn telegram_link_unpair_and_signin_source() {
     assert_eq!(err.code, "chatgpt_unavailable");
 }
 
+/// desktop-speech (change add-tts) on the Rust side: voices, a reading with its source, pause,
+/// resume and stop through the app commands; the test daemon's fake engine makes no sound.
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_commands_reach_the_daemon() {
+    let e = Env::running().await;
+    let v = e.core.speech_voices().await.unwrap();
+    assert_eq!(v.engine.as_deref(), Some("fake"));
+    assert!(v.voices.iter().any(|x| x.lang == "ru"));
+    let s = e
+        .core
+        .speech_speak(
+            "Первый.\n\nВторой.".into(),
+            Some("msg-1".into()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!((s.paragraphs, s.source.as_deref()), (2, Some("msg-1")));
+    e.core.speech_control("pause").await.unwrap();
+    e.core.speech_control("resume").await.unwrap();
+    let s = e.core.speech_control("stop").await.unwrap();
+    assert_eq!(s.state, lh_proto::speech::SpeechState::Idle);
+    assert_eq!(e.core.speech_status().await.unwrap().state, s.state);
+    assert_eq!(
+        e.core.speech_control("louder").await.unwrap_err().code,
+        "invalid_request"
+    );
+    let set = e
+        .core
+        .set_setting("speech.rate", serde_json::json!(220))
+        .await
+        .unwrap();
+    assert_eq!(set.values["speech"]["rate"], 220);
+    assert!(
+        e.core
+            .set_setting("speech.rate", serde_json::json!(10))
+            .await
+            .is_err()
+    );
+}
+
 /// voice-input "Recording before the model is downloaded", through the app commands: the
 /// status says `missing` and a recording gets `stt_model_missing` (the UI offers the download).
 #[tokio::test(flavor = "multi_thread")]
