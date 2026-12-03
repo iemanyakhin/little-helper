@@ -237,6 +237,10 @@ pub struct TaskItem {
     pub defer_until: Option<SuggestedDate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
+    /// The person entity `waiting_on` resolved to (change add-people-v0); `waiting_on` stays
+    /// for compatibility and display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_person_id: Option<String>,
     /// The Inbox item it came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_id: Option<String>,

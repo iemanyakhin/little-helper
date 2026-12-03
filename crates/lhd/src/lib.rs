@@ -32,6 +32,8 @@ pub mod memory;
 pub mod memory_api;
 pub mod models;
 pub mod modules;
+pub mod people;
+pub mod people_api;
 pub mod reminders;
 pub mod reminders_api;
 pub mod review;
@@ -178,6 +180,7 @@ pub struct Daemon {
     token: Arc<str>,
     started: Instant,
     calendar: Arc<calendar::Calendar>,
+    people: Arc<people::People>,
     briefs: Arc<brief::Briefs>,
     scheduler: Arc<scheduler::Scheduler>,
     telegram: Arc<telegram::Telegram>,
@@ -246,6 +249,12 @@ impl Daemon {
             time.clone(),
             o.calendar.clone(),
         ));
+        let people = people::People::new(
+            memory.clone(),
+            store.clone(),
+            time.clone(),
+            calendar.clone(),
+        );
         let inbox = Arc::new(inbox::Inbox::new(
             store.clone(),
             time.clone(),
@@ -377,6 +386,9 @@ impl Daemon {
                     r.with(Arc::new(tools::memory::Remember::new(memory.clone())))
                         .with(Arc::new(tools::memory::Forget::new(memory.clone())))
                         .with(Arc::new(tools::memory::Search::new(memory.clone())))
+                        .with(Arc::new(tools::people::PeopleSearch(people.clone())))
+                        .with(Arc::new(tools::people::PersonShow(people.clone())))
+                        .with(Arc::new(tools::people::InteractionAdd(people.clone())))
                         .with(Arc::new(tools::settings::SettingsGet(st.clone())))
                         .with(Arc::new(tools::settings::SettingsChange(st)))
                         .with(Arc::new(tools::reminders::ReminderAdd(reminders.clone())))
@@ -474,6 +486,15 @@ impl Daemon {
         };
         tools.set_source(mcp.clone());
         let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
+        people.set_threads(&threads);
+        briefs.set_people(&people);
+        reviews.set_people(&people);
+        if let Err(e) = people.migrate_now() {
+            tracing::warn!("people: entity name migration failed: {e}");
+        }
+        if tokio::runtime::Handle::try_current().is_ok() {
+            people.spawn();
+        }
         telegram.set_threads(&threads);
         threads.set_skills(skills.clone());
         threads.set_router(router.clone());
@@ -482,6 +503,7 @@ impl Daemon {
             tasks: tasks.clone(),
             calendar: calendar.clone(),
             fs: o.fs_env.clone(),
+            people: Some(people.clone()),
         });
         let backup = backup::Backup::new(threads.clone(), o.data_dir.clone(), o.config_dir.clone());
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -539,6 +561,7 @@ impl Daemon {
             token: Arc::from(token),
             started: Instant::now(),
             calendar,
+            people,
         })
     }
 
@@ -557,6 +580,10 @@ impl Daemon {
 
     pub fn calendar(&self) -> &Arc<calendar::Calendar> {
         &self.calendar
+    }
+
+    pub fn people(&self) -> &Arc<people::People> {
+        &self.people
     }
 
     pub fn inbox(&self) -> &Arc<inbox::Inbox> {
@@ -687,6 +714,10 @@ impl Daemon {
             .add(
                 &[f::CODE],
                 codex_api::routes().with_state(self.codex.clone()),
+            )
+            .add(
+                &[f::PEOPLE],
+                people_api::routes().with_state(self.people.clone()),
             )
             .add(
                 &[f::COMPOSER],

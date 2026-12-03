@@ -394,6 +394,7 @@ impl Tasks {
             due,
             defer_until,
             waiting_on,
+            waiting_person_id: None,
             inbox_id: None,
             created_at: now.clone(),
             updated_at: now,
@@ -452,7 +453,24 @@ impl Tasks {
                     "a waiting item needs a person; move it to another list first".into(),
                 ));
             }
+            if w != it.waiting_on {
+                it.waiting_person_id = None; // resolved again on save
+            }
             it.waiting_on = w;
+        }
+        if let Some(pid) = &p.waiting_person_id {
+            it.waiting_person_id = if pid.trim().is_empty() {
+                None
+            } else {
+                let key = pid.trim().to_string();
+                let found = self
+                    .store
+                    .call(move |db| Ok(db.resolve_person(&key)))
+                    .await?;
+                Some(found.ok_or_else(|| {
+                    TasksError::Invalid(format!("unknown person `{}`", pid.trim()))
+                })?)
+            };
         }
         it.updated_at = self.stamp();
         self.save(vec![], vec![it.clone()]).await?;
@@ -529,7 +547,11 @@ impl Tasks {
         let _w = self.write.lock().await;
         let mut it = self.get(id).await?;
         if let Some(w) = &req.waiting_on {
-            it.waiting_on = optional(w, "waiting_on", MAX_PERSON_CHARS)?.or(it.waiting_on);
+            let w = optional(w, "waiting_on", MAX_PERSON_CHARS)?.or(it.waiting_on.clone());
+            if w != it.waiting_on {
+                it.waiting_person_id = None;
+            }
+            it.waiting_on = w;
         }
         if list == "waiting" && it.waiting_on.is_none() {
             return Err(TasksError::Invalid(
@@ -621,6 +643,7 @@ impl Tasks {
                 due: None,
                 defer_until: None,
                 waiting_on: None,
+                waiting_person_id: None,
                 inbox_id: None,
                 created_at: now.clone(),
                 updated_at: now.clone(),

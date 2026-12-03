@@ -76,7 +76,38 @@ fn event(r: &rusqlite::Row<'_>) -> rusqlite::Result<Event> {
         status: Status::parse(&status),
         transparency: transp.as_deref().and_then(Transparency::parse),
         recurring: r.get(13)?,
+        attendees: attendees_from(r.get::<_, Option<String>>(14)?.as_deref()),
     })
+}
+
+/// Attendees as stored: JSON `[{"name", "email"}]` (change add-people-v0).
+fn attendees_json(v: &[lh_calendar::Attendee]) -> Option<String> {
+    if v.is_empty() {
+        return None;
+    }
+    let arr: Vec<serde_json::Value> = v
+        .iter()
+        .map(|a| serde_json::json!({"name": a.name, "email": a.email}))
+        .collect();
+    Some(serde_json::Value::Array(arr).to_string())
+}
+
+fn attendees_from(s: Option<&str>) -> Vec<lh_calendar::Attendee> {
+    let Some(v) = s.and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(s).ok()) else {
+        return Vec::new();
+    };
+    let field = |x: &serde_json::Value, k: &str| {
+        x.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .filter(|s| !s.is_empty())
+    };
+    v.iter()
+        .map(|x| lh_calendar::Attendee {
+            name: field(x, "name"),
+            email: field(x, "email"),
+        })
+        .collect()
 }
 
 /// Overlap of `[start_us, end_us)` with the rows' bounds (zero-length rows count when they start
@@ -260,8 +291,8 @@ impl Db {
         {
             let mut ins = tx.prepare(
                 "INSERT INTO calendar_events (account_id, calendar_id, uid, instance, title, location, all_day, \
-                 start_us, end_us, start_date, end_date, tz, status, transparency, recurring) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                 start_us, end_us, start_date, end_date, tz, status, transparency, recurring, attendees) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             )?;
             for (e, s, en) in events {
                 let (all_day, sd, ed) = match e.when {
@@ -285,7 +316,8 @@ impl Db {
                     e.tz,
                     e.status.as_str(),
                     e.transparency.map(|t| t.as_str()),
-                    e.recurring
+                    e.recurring,
+                    attendees_json(&e.attendees)
                 ])?;
             }
         }
@@ -311,7 +343,7 @@ impl Db {
         let c = self.r();
         let mut st = c.prepare(&format!(
             "SELECT calendar_id, uid, instance, title, location, all_day, start_us, end_us, start_date, end_date, \
-             tz, status, transparency, recurring FROM calendar_events WHERE account_id = ?1 AND {OVERLAP} \
+             tz, status, transparency, recurring, attendees FROM calendar_events WHERE account_id = ?1 AND {OVERLAP} \
              ORDER BY start_us"
         ))?;
         let v = st
@@ -402,6 +434,7 @@ mod tests {
                 status: Status::Confirmed,
                 transparency: None,
                 recurring: false,
+                attendees: Vec::new(),
             },
             s,
             e,

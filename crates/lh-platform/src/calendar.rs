@@ -79,6 +79,27 @@ pub struct EkEvent {
     pub status: EkStatus,
     pub availability: EkAvailability,
     pub recurring: bool,
+    /// Invited people except the user (`EKParticipant`: name and `mailto:` URL).
+    pub attendees: Vec<EkAttendee>,
+}
+
+/// One attendee of an event (change add-people-v0).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EkAttendee {
+    pub name: Option<String>,
+    /// The `mailto:` address without the scheme, when the URL is one.
+    pub email: Option<String>,
+}
+
+/// The address of a `mailto:` URL (case of the scheme ignored), else `None`.
+pub fn mailto(url: &str) -> Option<String> {
+    let u = url.trim();
+    let rest = u
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("mailto:"))
+        .map(|_| &u[7..])?;
+    let addr = rest.split('?').next().unwrap_or("").trim();
+    (addr.contains('@')).then(|| addr.to_lowercase())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,6 +446,20 @@ impl EventStore for FakeEventStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mailto_addresses() {
+        assert_eq!(
+            mailto("mailto:Anna@Example.com").as_deref(),
+            Some("anna@example.com")
+        );
+        assert_eq!(
+            mailto("MAILTO:b@x.ru?subject=hi").as_deref(),
+            Some("b@x.ru")
+        );
+        assert_eq!(mailto("urn:uuid:1"), None);
+        assert_eq!(mailto("mailto:"), None);
+    }
 
     #[test]
     fn unsupported_never_reads() {

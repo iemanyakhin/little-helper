@@ -100,6 +100,14 @@ pub fn convert(e: EkEvent, zone: &TimeZone) -> Event {
             EkAvailability::NotSupported => None,
         },
         recurring: e.recurring,
+        attendees: e
+            .attendees
+            .into_iter()
+            .map(|a| crate::Attendee {
+                name: a.name,
+                email: a.email,
+            })
+            .collect(),
     }
 }
 
@@ -185,6 +193,7 @@ mod tests {
             status: EkStatus::Confirmed,
             availability: EkAvailability::Busy,
             recurring: false,
+            attendees: Vec::new(),
         }
     }
 

@@ -96,6 +96,16 @@ pub struct Event {
     pub status: Status,
     pub transparency: Option<Transparency>,
     pub recurring: bool,
+    /// Invited people (iCalendar `ATTENDEE`, EventKit `EKParticipant`), the user excluded
+    /// where the source says so (change add-people-v0).
+    pub attendees: Vec<Attendee>,
+}
+
+/// One attendee: display name (`CN`) and lowercase email (`mailto:`), either may be missing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Attendee {
+    pub name: Option<String>,
+    pub email: Option<String>,
 }
 
 /// `[start, end)`.
@@ -300,6 +310,7 @@ mod tests {
             status: Status::Confirmed,
             transparency: None,
             recurring: false,
+            attendees: Vec::new(),
         }
     }
 

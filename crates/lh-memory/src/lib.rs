@@ -14,6 +14,7 @@ pub mod context;
 pub mod export;
 pub mod extract;
 pub mod lock;
+pub mod people;
 pub mod search;
 pub mod similarity;
 pub mod sqlite;
@@ -293,6 +294,9 @@ pub enum Error {
     NotFound(String),
     #[error("{0}")]
     Invalid(String),
+    /// An entity or interaction that does not exist (the message names it).
+    #[error("{0}")]
+    Missing(String),
     #[error("fact {0} is not current (it was already replaced or forgotten)")]
     NotCurrent(String),
     #[error(
@@ -341,6 +345,22 @@ pub trait MemoryGraph: Send + Sync {
     /// without writing anything when an id already exists or a link points outside the store
     /// and `facts`.
     fn import(&self, facts: &[Fact]) -> Result<()>;
+
+    // People (change add-people-v0; spec: memory-graph-store, "Typed entities and
+    // interactions"). Engines store records as given; logic lives in [`people`].
+
+    /// Insert or replace typed entities by id, in one transaction.
+    fn put_entities(&self, entities: &[people::Entity]) -> Result<()>;
+    /// Every typed entity, merged ones included, sorted by id.
+    fn entities(&self) -> Result<Vec<people::Entity>>;
+    /// Delete typed entities by id (unknown ids are ignored), in one transaction.
+    fn delete_entities(&self, ids: &[String]) -> Result<()>;
+    /// Insert or replace interactions by id, in one transaction.
+    fn put_interactions(&self, interactions: &[people::Interaction]) -> Result<()>;
+    /// Every interaction, sorted by id.
+    fn interactions(&self) -> Result<Vec<people::Interaction>>;
+    /// Delete interactions by id (unknown ids are ignored), in one transaction.
+    fn delete_interactions(&self, ids: &[String]) -> Result<()>;
 }
 
 /// Check facts for [`MemoryGraph::import`]: ids not stored yet (`exists`), unique, and

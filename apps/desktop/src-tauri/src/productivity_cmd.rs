@@ -18,6 +18,8 @@ pub const REMINDER: &str = "reminder";
 pub const REVIEW_READY: &str = "review-ready";
 /// Event to the main window: the calendar changed (payload: the days, `YYYY-MM-DD`).
 pub const CALENDAR_CHANGED: &str = "calendar-changed";
+/// Event to the main window: people changed (payload: the version; add-people-v0).
+pub const PEOPLE_CHANGED: &str = "people-changed";
 
 #[tauri::command]
 pub async fn review_current(core: State<'_, Core>) -> Result<Option<Review>> {
@@ -131,14 +133,16 @@ pub async fn backup_now(core: State<'_, Core>) -> Result<BackupDone> {
     core.backup_now().await
 }
 
-/// Follow `/v1/reminders/events`, `/v1/reviews/events` and `/v1/calendar/changes` for the
-/// app's lifetime: each event goes to the main window (toast, lists, Today's calendar) and,
-/// except calendar changes, to a system notification.
+/// Follow `/v1/reminders/events`, `/v1/reviews/events`, `/v1/calendar/changes` and
+/// `/v1/people/changes` for the app's lifetime: each event goes to the main window (toast,
+/// lists, Today's calendar, «Люди») and, except calendar and people changes, to a system
+/// notification.
 pub fn spawn_watchers(app: &AppHandle) {
     for path in [
         "/v1/reminders/events",
         "/v1/reviews/events",
         "/v1/calendar/changes",
+        "/v1/people/changes",
     ] {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -158,5 +162,6 @@ fn deliver(app: &AppHandle, ev: &DaemonEvent) {
         DaemonEvent::Reminder(r) => app.emit_to(MAIN, REMINDER, r),
         DaemonEvent::ReviewReady { id } => app.emit_to(MAIN, REVIEW_READY, id),
         DaemonEvent::CalendarChanged { days } => app.emit_to(MAIN, CALENDAR_CHANGED, days),
+        DaemonEvent::PeopleChanged { version } => app.emit_to(MAIN, PEOPLE_CHANGED, version),
     };
 }

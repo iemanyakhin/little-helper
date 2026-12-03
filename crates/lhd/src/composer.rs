@@ -48,6 +48,8 @@ pub struct Sources {
     pub calendar: Arc<Calendar>,
     /// Allowed file roots (absent in daemons built without file tools).
     pub fs: Option<Arc<ToolEnv>>,
+    /// People (change add-people-v0): `@` persons.
+    pub people: Option<Arc<crate::people::People>>,
 }
 
 /// A resolved block for one message.
@@ -408,6 +410,29 @@ pub async fn search(
                 .then(|| "Личный факт: отправляется только локальной модели".into()),
         })
         .collect();
+    if let Some(p) = sources.and_then(|s| s.people.clone()) {
+        let list = p.list(None, (!q.is_empty()).then_some(q)).await;
+        let people: Vec<ContextItem> = list
+            .map(|l| l.people)
+            .unwrap_or_default()
+            .into_iter()
+            .take(PICK_LIMIT)
+            .map(|p| ContextItem {
+                kind: "person".into(),
+                id: p.id.clone(),
+                title: p.name.clone(),
+                subtitle: match p.days_since_contact {
+                    Some(n) => Some(format!("последний контакт {n} дн. назад")),
+                    None => (!p.aliases.is_empty()).then(|| p.aliases.join(", ")),
+                },
+                private: p.private,
+                disabled: p.private && !local,
+                reason: (p.private && !local)
+                    .then(|| "Личный контакт: отправляется только локальной модели".into()),
+            })
+            .collect();
+        groups.push(("people", "Люди", people));
+    }
     groups.push(("facts", "Память", facts));
     if prod && let Some(s) = sources {
         let events: Vec<ContextItem> = today_events(t, s)
@@ -586,6 +611,25 @@ async fn resolve_one(
                 format!("Факт из памяти ({}): {}", f.kind.as_str(), f.text),
                 f.private,
             ))
+        }
+        "person" => {
+            let p = s
+                .people
+                .clone()
+                .ok_or_else(|| invalid("people are unavailable in this daemon"))?;
+            let snap = p.snapshot().await.map_err(internal)?;
+            let root = snap
+                .dir
+                .root(&id)
+                .map(|e| e.id.clone())
+                .ok_or_else(not_found)?;
+            match snap.card_for_model(&root, local) {
+                Some(card) => Ok((card, snap.dir.group_private(&root))),
+                None => Err(ThreadsError::Forbidden(format!(
+                    "person `{}` is private: details about people are sent only to local models; choose a local model, mark the person non-private, or remove the reference",
+                    r.id
+                ))),
+            }
         }
         "event" => {
             needs_module("event")?;

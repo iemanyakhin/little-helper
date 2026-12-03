@@ -97,6 +97,18 @@ pub struct CalendarEvent {
     pub status: String,
     pub busy: bool,
     pub recurring: bool,
+    /// Invited people (change add-people-v0); empty when the source names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attendees: Vec<Attendee>,
+}
+
+/// An attendee of an event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attendee {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// `GET /v1/calendar/events`.

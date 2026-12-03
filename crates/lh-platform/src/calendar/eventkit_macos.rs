@@ -23,7 +23,8 @@ use objc2_foundation::{
 };
 
 use super::{
-    Access, EkAvailability, EkCalendar, EkEvent, EkStatus, EventStore, EventStoreError, OnChange,
+    Access, EkAttendee, EkAvailability, EkCalendar, EkEvent, EkStatus, EventStore, EventStoreError,
+    OnChange,
 };
 
 /// How long `request_access` waits for the user to answer the dialog.
@@ -223,6 +224,24 @@ impl EventStore for EventKit {
                         _ => EkAvailability::NotSupported,
                     },
                     recurring: e.hasRecurrenceRules(),
+                    attendees: e
+                        .attendees()
+                        .map(|a| {
+                            a.iter()
+                                .filter(|p| !p.isCurrentUser())
+                                .map(|p| EkAttendee {
+                                    name: p
+                                        .name()
+                                        .map(|n| n.to_string())
+                                        .filter(|n| !n.trim().is_empty()),
+                                    email: p
+                                        .URL()
+                                        .absoluteString()
+                                        .and_then(|u| super::mailto(&u.to_string())),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 }
             };
             out.push(ev);

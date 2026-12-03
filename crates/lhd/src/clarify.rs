@@ -1225,6 +1225,7 @@ impl Clarify {
                     due: fields.due.clone(),
                     defer_until: None,
                     waiting_on: fields.waiting_on.clone(),
+                    waiting_person_id: None,
                     inbox_id: Some(item.id.clone()),
                     created_at: stamp.clone(),
                     updated_at: stamp.clone(),

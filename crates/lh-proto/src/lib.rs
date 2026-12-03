@@ -13,6 +13,7 @@ pub mod inbox;
 pub mod insights;
 pub mod lists;
 pub mod mcp;
+pub mod people;
 pub mod reminders;
 pub mod review;
 pub mod routing;

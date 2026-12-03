@@ -88,6 +88,7 @@ fn timed(title: &str, start: &str, end: &str) -> Event {
         status: Status::Confirmed,
         transparency: None,
         recurring: false,
+        attendees: Vec::new(),
     }
 }
 

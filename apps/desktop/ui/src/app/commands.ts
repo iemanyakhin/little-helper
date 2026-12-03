@@ -11,6 +11,7 @@ export const COMMANDS: Command[] = [
   { id: 'go.chat', title: 'Чат', group: 'Перейти', keywords: ['chat', 'агент', 'спросить'] },
   { id: 'go.projects', title: 'Проекты', group: 'Перейти', keywords: ['projects', 'папки', 'workspace'] },
   { id: 'go.search', title: 'Поиск по документам', group: 'Перейти', keywords: ['search', 'найти', 'документы', 'файлы', 'таблицы'] },
+  { id: 'go.people', title: 'Люди', group: 'Перейти', keywords: ['people', 'люди', 'контакты', 'встречи', 'persons', 'crm'] },
   { id: 'go.memory', title: 'Память', group: 'Перейти', keywords: ['memory', 'факты'] },
   { id: 'go.settings', title: 'Настройки', group: 'Перейти', keywords: ['settings', 'параметры'] },
   { id: 'go.legacy', title: 'Старый интерфейс', group: 'Перейти', keywords: ['legacy', 'old', 'прежний'] },

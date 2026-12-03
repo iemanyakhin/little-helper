@@ -1015,6 +1015,7 @@ mod tests {
             }),
             defer_until: None,
             waiting_on: Some("Олег".into()),
+            waiting_person_id: None,
             inbox_id: None,
             created_at: String::new(),
             updated_at: String::new(),

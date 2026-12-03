@@ -35,6 +35,7 @@ fn dentist() -> Event {
         status: Status::Confirmed,
         transparency: None,
         recurring: false,
+        attendees: Vec::new(),
     }
 }
 

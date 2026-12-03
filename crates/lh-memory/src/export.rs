@@ -12,9 +12,13 @@ use crate::{Error, Fact, Kind, Result, Source};
 /// File names inside the backup repository.
 pub const FACTS_FILE: &str = "facts.jsonl";
 pub const ENTITIES_FILE: &str = "entities.jsonl";
+/// Typed entities (change add-people-v0).
+pub const NODES_FILE: &str = "nodes.jsonl";
+/// Interactions (change add-people-v0).
+pub const INTERACTIONS_FILE: &str = "interactions.jsonl";
 
 /// Version of the line format (written into the README).
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// One line of `facts.jsonl`. Field order here is the key order on disk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +133,81 @@ pub fn export(facts: &[Fact], include_private: bool) -> Export {
         out.entities.push('\n');
     }
     out
+}
+
+/// The export of typed entities and interactions (`nodes.jsonl`, `interactions.jsonl`),
+/// sorted by id, one JSON object per line. Private entities are left out unless
+/// `include_private`, and so is every interaction that is private or names a left-out entity.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PeopleExport {
+    pub nodes: String,
+    pub interactions: String,
+    pub node_count: usize,
+    pub interaction_count: usize,
+    pub private_excluded: usize,
+}
+
+pub fn export_people(
+    entities: &[crate::people::Entity],
+    interactions: &[crate::people::Interaction],
+    include_private: bool,
+) -> PeopleExport {
+    let mut e: Vec<&crate::people::Entity> = entities
+        .iter()
+        .filter(|e| include_private || !e.private)
+        .collect();
+    e.sort_by(|a, b| a.id.cmp(&b.id));
+    let kept: HashSet<&str> = e.iter().map(|e| e.id.as_str()).collect();
+    let known: HashSet<&str> = entities.iter().map(|e| e.id.as_str()).collect();
+    let mut i: Vec<&crate::people::Interaction> = interactions
+        .iter()
+        .filter(|i| {
+            include_private
+                || (!i.private
+                    && i.people
+                        .iter()
+                        .all(|p| kept.contains(p.as_str()) || !known.contains(p.as_str())))
+        })
+        .collect();
+    i.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut out = PeopleExport {
+        node_count: e.len(),
+        interaction_count: i.len(),
+        private_excluded: entities.len() - e.len() + interactions.len() - i.len(),
+        ..PeopleExport::default()
+    };
+    for x in e {
+        out.nodes
+            .push_str(&serde_json::to_string(x).expect("entity line"));
+        out.nodes.push('\n');
+    }
+    for x in i {
+        out.interactions
+            .push_str(&serde_json::to_string(x).expect("interaction line"));
+        out.interactions.push('\n');
+    }
+    out
+}
+
+/// Read `nodes.jsonl` and `interactions.jsonl` (missing files are empty text).
+pub fn parse_people(
+    nodes: &str,
+    interactions: &str,
+) -> Result<(Vec<crate::people::Entity>, Vec<crate::people::Interaction>)> {
+    fn lines<T: serde::de::DeserializeOwned>(text: &str, file: &str) -> Result<Vec<T>> {
+        text.lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim().is_empty())
+            .map(|(i, l)| {
+                serde_json::from_str(l)
+                    .map_err(|e| Error::Invalid(format!("{file} line {}: {e}", i + 1)))
+            })
+            .collect()
+    }
+    Ok((
+        lines(nodes, NODES_FILE)?,
+        lines(interactions, INTERACTIONS_FILE)?,
+    ))
 }
 
 /// Read `facts.jsonl`: every line must be a fact; ids unique; `supersedes` links point to
@@ -275,7 +354,8 @@ pub fn readme(include_private: bool) -> String {
          repository can read them."
     } else {
         "Private facts are NOT included (set `backup.include_private: true` in settings.yaml to \
-         include them). A fact is left out when it or any version in its history is private."
+         include them). A fact is left out when it or any version in its history is private. \
+         Private people (every new person) and their private interactions are left out too."
     };
     format!(
         "# Little Helper memory backup\n\
@@ -287,7 +367,11 @@ pub fn readme(include_private: bool) -> String {
          JSON object per line, sorted by `id`. Keys: `id`, `text`, `kind`, `entities`, `scope`, \
          `valid_from`, `valid_to` (null while current), `recorded_at`, `source`, `confidence`, \
          `private`, `pinned`, `supersedes`, `superseded_by`. Times are RFC 3339 UTC.\n\
-         - `{ENTITIES_FILE}`: every entity with the ids of the facts about it, sorted by name.\n\
+         - `{ENTITIES_FILE}`: every entity name with the ids of the facts about it, sorted by name.\n\
+         - `{NODES_FILE}`: typed entities (person, org, topic) with aliases, emails and merges, \
+         sorted by `id`.\n\
+         - `{INTERACTIONS_FILE}`: meetings, conversations and messages with people, sorted by \
+         `id`.\n\
          - `settings.yaml`: a copy of the daemon settings (no secrets: API keys live in the OS \
          secret store and are never exported).\n\
          \n\
@@ -366,6 +450,45 @@ mod tests {
         let only_new = export(&[new], true);
         assert!(parse_facts(&only_new.facts).is_err(), "dangling link");
         assert!(parse_facts("{oops").is_err());
+    }
+
+    #[test]
+    fn people_export_leaves_private_out() {
+        use crate::people::*;
+        let open = Entity {
+            private: false,
+            ..Entity::new(EntityKind::Org, "Сбер", T1)
+        };
+        let ivan = Entity::new(EntityKind::Person, "Иван", T1);
+        let meet = |id: &str, people: Vec<String>, private: bool| Interaction {
+            id: id.into(),
+            kind: InteractionKind::Meeting,
+            date: "2026-12-01".into(),
+            people,
+            note: String::new(),
+            source: InteractionSource::Manual,
+            private,
+            recorded_at: T1.into(),
+        };
+        let ints = vec![
+            meet("a", vec![open.id.clone()], false),
+            meet("b", vec![ivan.id.clone()], false),
+            meet("c", vec![open.id.clone()], true),
+        ];
+        let e = export_people(&[ivan.clone(), open.clone()], &ints, false);
+        assert!(!e.nodes.contains("Иван"));
+        assert_eq!(
+            (e.node_count, e.interaction_count, e.private_excluded),
+            (1, 1, 3)
+        );
+        let all = export_people(&[ivan.clone(), open.clone()], &ints, true);
+        let (n, i) = parse_people(&all.nodes, &all.interactions).unwrap();
+        assert_eq!((n.len(), i.len()), (2, 3));
+        assert_eq!(
+            export_people(&[open.clone(), ivan], &ints, true),
+            all,
+            "stable"
+        );
     }
 
     #[test]

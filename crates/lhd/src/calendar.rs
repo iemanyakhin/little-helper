@@ -873,6 +873,14 @@ impl Calendar {
                     status: e.status.as_str().into(),
                     busy,
                     recurring: e.recurring,
+                    attendees: e
+                        .attendees
+                        .into_iter()
+                        .map(|a| lh_proto::calendar::Attendee {
+                            name: a.name,
+                            email: a.email,
+                        })
+                        .collect(),
                 }
             })
             .collect();

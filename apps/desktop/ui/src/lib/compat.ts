@@ -21,6 +21,8 @@ export const PAGE_FEATURE: Partial<Record<Page, string>> = {
   projects: 'workspaces',
   project: 'workspaces',
   extensions: 'skills',
+  people: 'people',
+  person: 'people',
 }
 
 /** A command failed because the service is older than the app. */

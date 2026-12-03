@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::lock::{self, StoreLock};
+use crate::people::{Entity, EntityKind, Interaction, InteractionKind};
 use crate::{Error, Fact, Filter, Kind, MemoryGraph, NewFact, Result, Source};
 
 /// File name of the SQLite store inside `<data>/memory/`.
@@ -41,6 +42,34 @@ CREATE TABLE IF NOT EXISTS supersedes (
     PRIMARY KEY (new_id, old_id)
 );
 CREATE INDEX IF NOT EXISTS supersedes_old ON supersedes (old_id);
+CREATE TABLE IF NOT EXISTS entity_nodes (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    aliases TEXT NOT NULL,
+    emails TEXT NOT NULL,
+    private INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    merged_into TEXT,
+    merged_at TEXT
+);
+CREATE TABLE IF NOT EXISTS interactions (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    date TEXT NOT NULL,
+    note TEXT NOT NULL,
+    source TEXT NOT NULL,
+    private INTEGER NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS interaction_people (
+    interaction_id TEXT NOT NULL REFERENCES interactions(id) ON DELETE CASCADE,
+    entity_id TEXT NOT NULL,
+    pos INTEGER NOT NULL,
+    PRIMARY KEY (interaction_id, entity_id)
+);
+CREATE INDEX IF NOT EXISTS interaction_people_entity ON interaction_people (entity_id);
 ";
 
 pub struct SqliteGraph {
@@ -137,6 +166,56 @@ fn insert(c: &Connection, f: &Fact) -> rusqlite::Result<()> {
         )?;
     }
     Ok(())
+}
+
+fn json_col<T: serde::de::DeserializeOwned>(
+    r: &rusqlite::Row<'_>,
+    i: usize,
+) -> rusqlite::Result<T> {
+    let t: String = r.get(i)?;
+    serde_json::from_str(&t).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
+    })
+}
+
+fn to_json<T: serde::Serialize>(v: &T) -> rusqlite::Result<String> {
+    serde_json::to_string(v).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+fn entity_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entity> {
+    let kind: String = r.get(1)?;
+    Ok(Entity {
+        id: r.get(0)?,
+        kind: EntityKind::parse(&kind).unwrap_or(EntityKind::Topic),
+        name: r.get(2)?,
+        aliases: json_col(r, 3)?,
+        emails: json_col(r, 4)?,
+        private: r.get(5)?,
+        created_at: r.get(6)?,
+        updated_at: r.get(7)?,
+        merged_into: r.get(8)?,
+        merged_at: r.get(9)?,
+    })
+}
+
+fn interaction_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Interaction> {
+    let kind: String = r.get(1)?;
+    let people: Option<String> = r.get(7)?;
+    Ok(Interaction {
+        id: r.get(0)?,
+        kind: InteractionKind::parse(&kind).unwrap_or(InteractionKind::Conversation),
+        date: r.get(2)?,
+        note: r.get(3)?,
+        source: json_col(r, 4)?,
+        private: r.get(5)?,
+        recorded_at: r.get(6)?,
+        people: people
+            .unwrap_or_default()
+            .split(',')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
 }
 
 impl SqliteGraph {
@@ -320,6 +399,115 @@ impl MemoryGraph for SqliteGraph {
         }
         tx.commit().map_err(db)?;
         Ok(())
+    }
+
+    fn put_entities(&self, entities: &[Entity]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction().map_err(db)?;
+        for e in entities {
+            tx.execute(
+                "INSERT OR REPLACE INTO entity_nodes (id, kind, name, aliases, emails, private, \
+                 created_at, updated_at, merged_into, merged_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    e.id,
+                    e.kind.as_str(),
+                    e.name,
+                    to_json(&e.aliases).map_err(db)?,
+                    to_json(&e.emails).map_err(db)?,
+                    e.private,
+                    e.created_at,
+                    e.updated_at,
+                    e.merged_into,
+                    e.merged_at
+                ],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    fn entities(&self) -> Result<Vec<Entity>> {
+        let c = self.c();
+        let mut st = c
+            .prepare(
+                "SELECT id, kind, name, aliases, emails, private, created_at, updated_at, \
+                 merged_into, merged_at FROM entity_nodes ORDER BY id",
+            )
+            .map_err(db)?;
+        st.query_map([], entity_row)
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)
+    }
+
+    fn delete_entities(&self, ids: &[String]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction().map_err(db)?;
+        for id in ids {
+            tx.execute("DELETE FROM entity_nodes WHERE id = ?1", [id])
+                .map_err(db)?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    fn put_interactions(&self, interactions: &[Interaction]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction().map_err(db)?;
+        for i in interactions {
+            tx.execute("DELETE FROM interactions WHERE id = ?1", [&i.id])
+                .map_err(db)?;
+            tx.execute(
+                "INSERT INTO interactions (id, kind, date, note, source, private, recorded_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    i.id,
+                    i.kind.as_str(),
+                    i.date,
+                    i.note,
+                    to_json(&i.source).map_err(db)?,
+                    i.private,
+                    i.recorded_at
+                ],
+            )
+            .map_err(db)?;
+            for (pos, p) in i.people.iter().enumerate() {
+                tx.execute(
+                    "INSERT OR IGNORE INTO interaction_people (interaction_id, entity_id, pos) \
+                     VALUES (?1, ?2, ?3)",
+                    params![i.id, p, pos as i64],
+                )
+                .map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
+    fn interactions(&self) -> Result<Vec<Interaction>> {
+        let c = self.c();
+        let mut st = c
+            .prepare(
+                "SELECT id, kind, date, note, source, private, recorded_at, \
+                 (SELECT group_concat(entity_id, ',') FROM \
+                    (SELECT entity_id FROM interaction_people WHERE interaction_id = interactions.id \
+                     ORDER BY pos)) \
+                 FROM interactions ORDER BY id",
+            )
+            .map_err(db)?;
+        st.query_map([], interaction_row)
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)
+    }
+
+    fn delete_interactions(&self, ids: &[String]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction().map_err(db)?;
+        for id in ids {
+            tx.execute("DELETE FROM interactions WHERE id = ?1", [id])
+                .map_err(db)?;
+        }
+        tx.commit().map_err(db)
     }
 }
 

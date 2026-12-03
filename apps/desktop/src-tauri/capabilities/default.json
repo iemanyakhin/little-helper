@@ -113,6 +113,20 @@
     "allow-mcp-server-remove",
     "allow-mcp-server-tools",
     "allow-routing-view",
-    "allow-routing-save"
+    "allow-routing-save",
+    "allow-people-list",
+    "allow-person-create",
+    "allow-person-get",
+    "allow-person-update",
+    "allow-person-aliases",
+    "allow-person-merge",
+    "allow-person-split",
+    "allow-person-note",
+    "allow-interaction-add",
+    "allow-interaction-delete",
+    "allow-people-capture",
+    "allow-people-proposals",
+    "allow-people-proposal-accept",
+    "allow-people-proposal-reject"
   ]
 }

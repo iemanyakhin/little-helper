@@ -7,12 +7,20 @@
 //! `(:Fact)-[:SUPERSEDES]->(:Fact)`. Every label has a unique `name`; links are written with
 //! `MERGE`. Times are stored as fixed-format RFC 3339 strings (they compare like instants).
 //! Cypher never leaves this crate.
+//!
+//! People (change add-people-v0, design §3): typed entities are
+//! `(:Node {name: id, kind, title, aliases: [..], emails: [..], private, created_at, updated_at,
+//! merged_into, merged_at})` (`name` is the id, as for every label; the display name is
+//! `title`), merges are also `(:Node)-[:MERGED_INTO]->(:Node)` edges, and interactions are
+//! `(:Interaction {name: id, kind, date, note, source, private, recorded_at, people: [..]})`
+//! with `(:Interaction)-[:WITH]->(:Node)` edges to the entities that exist.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use lh_memory::lock::{self, StoreLock};
+use lh_memory::people::{Entity, EntityKind, Interaction, InteractionKind};
 use lh_memory::{Error, Fact, Filter, Kind, MemoryGraph, NewFact, Result, Source};
 use relate::{Connection, Database, OpenOptions, SnapshotCodecKind, Value};
 
@@ -24,6 +32,8 @@ type Params = BTreeMap<String, Value>;
 const SCHEMA: &[&str] = &[
     "CREATE CONSTRAINT fact_name IF NOT EXISTS FOR (f:Fact) REQUIRE f.name IS UNIQUE",
     "CREATE CONSTRAINT entity_name IF NOT EXISTS FOR (e:Entity) REQUIRE e.name IS UNIQUE",
+    "CREATE CONSTRAINT node_name IF NOT EXISTS FOR (n:Node) REQUIRE n.name IS UNIQUE",
+    "CREATE CONSTRAINT interaction_name IF NOT EXISTS FOR (i:Interaction) REQUIRE i.name IS UNIQUE",
 ];
 
 const COLS: &str = "f.name, f.text, f.kind, f.scope, f.valid_from, f.valid_to, f.recorded_at, \
@@ -168,6 +178,62 @@ fn insert(c: &mut Connection, f: &Fact) -> Result<()> {
         .map_err(err)?;
     }
     Ok(())
+}
+
+fn list(v: &[String]) -> Value {
+    Value::List(Arc::new(v.iter().map(s).collect()))
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    match v {
+        Value::List(l) => l.iter().filter_map(text).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn flag(v: &Value) -> bool {
+    matches!(v, Value::Bool(true))
+}
+
+const NODE_COLS: &str = "n.name, n.kind, n.title, n.aliases, n.emails, n.private, n.created_at, \
+    n.updated_at, n.merged_into, n.merged_at";
+
+fn node_row(r: &[Value]) -> Result<Entity> {
+    let need = |i: usize| {
+        text(&r[i]).ok_or_else(|| Error::Store(format!("node column {i} is not a string")))
+    };
+    Ok(Entity {
+        id: need(0)?,
+        kind: EntityKind::parse(&need(1)?).unwrap_or(EntityKind::Topic),
+        name: need(2)?,
+        aliases: strings(&r[3]),
+        emails: strings(&r[4]),
+        private: flag(&r[5]),
+        created_at: need(6)?,
+        updated_at: need(7)?,
+        merged_into: text(&r[8]),
+        merged_at: text(&r[9]),
+    })
+}
+
+const INTERACTION_COLS: &str =
+    "i.name, i.kind, i.date, i.note, i.source, i.private, i.recorded_at, i.people";
+
+fn interaction_row(r: &[Value]) -> Result<Interaction> {
+    let need = |i: usize| {
+        text(&r[i]).ok_or_else(|| Error::Store(format!("interaction column {i} is not a string")))
+    };
+    Ok(Interaction {
+        id: need(0)?,
+        kind: InteractionKind::parse(&need(1)?).unwrap_or(InteractionKind::Conversation),
+        date: need(2)?,
+        note: need(3)?,
+        source: serde_json::from_str(&need(4)?)
+            .map_err(|e| Error::Store(format!("interaction source: {e}")))?,
+        private: flag(&r[5]),
+        recorded_at: need(6)?,
+        people: strings(&r[7]),
+    })
 }
 
 /// Run `f` in a transaction: commit on `Ok`, roll back on `Err`.
@@ -372,6 +438,126 @@ impl MemoryGraph for RelateGraph {
             }
             Ok(())
         })
+    }
+    fn put_entities(&self, entities: &[Entity]) -> Result<()> {
+        tx(&mut self.c(), |c| RelateGraph::put_entities_in(c, entities))
+    }
+
+    fn entities(&self) -> Result<Vec<Entity>> {
+        let r = self
+            .c()
+            .query(&format!(
+                "MATCH (n:Node) RETURN {NODE_COLS} ORDER BY n.name"
+            ))
+            .map_err(err)?;
+        r.rows.iter().map(|x| node_row(x)).collect()
+    }
+
+    fn delete_entities(&self, ids: &[String]) -> Result<()> {
+        tx(&mut self.c(), |c| {
+            c.query_with_params(
+                "UNWIND $ids AS i MATCH (n:Node {name: i}) DETACH DELETE n",
+                params(vec![("ids", list(ids))]),
+            )
+            .map_err(err)?;
+            Ok(())
+        })
+    }
+
+    fn put_interactions(&self, interactions: &[Interaction]) -> Result<()> {
+        tx(&mut self.c(), |c| {
+            for i in interactions {
+                let source = serde_json::to_string(&i.source)
+                    .map_err(|e| Error::Store(format!("interaction source: {e}")))?;
+                c.query_with_params(
+                    "MERGE (i:Interaction {name: $id}) SET i.kind = $kind, i.date = $date, \
+                     i.note = $note, i.source = $source, i.private = $private, \
+                     i.recorded_at = $ra, i.people = $people",
+                    params(vec![
+                        ("id", s(&i.id)),
+                        ("kind", s(i.kind.as_str())),
+                        ("date", s(&i.date)),
+                        ("note", s(&i.note)),
+                        ("source", s(source)),
+                        ("private", Value::Bool(i.private)),
+                        ("ra", s(&i.recorded_at)),
+                        ("people", list(&i.people)),
+                    ]),
+                )
+                .map_err(err)?;
+                c.query_with_params(
+                    "MATCH (i:Interaction {name: $id})-[r:WITH]->() DELETE r",
+                    params(vec![("id", s(&i.id))]),
+                )
+                .map_err(err)?;
+                c.query_with_params(
+                    "MATCH (i:Interaction {name: $id}) UNWIND $people AS p \
+                     MATCH (n:Node {name: p}) MERGE (i)-[:WITH]->(n)",
+                    params(vec![("id", s(&i.id)), ("people", list(&i.people))]),
+                )
+                .map_err(err)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn interactions(&self) -> Result<Vec<Interaction>> {
+        let r = self
+            .c()
+            .query(&format!(
+                "MATCH (i:Interaction) RETURN {INTERACTION_COLS} ORDER BY i.name"
+            ))
+            .map_err(err)?;
+        r.rows.iter().map(|x| interaction_row(x)).collect()
+    }
+
+    fn delete_interactions(&self, ids: &[String]) -> Result<()> {
+        tx(&mut self.c(), |c| {
+            c.query_with_params(
+                "UNWIND $ids AS i MATCH (x:Interaction {name: i}) DETACH DELETE x",
+                params(vec![("ids", list(ids))]),
+            )
+            .map_err(err)?;
+            Ok(())
+        })
+    }
+}
+
+impl RelateGraph {
+    fn put_entities_in(c: &mut Connection, entities: &[Entity]) -> Result<()> {
+        for e in entities {
+            c.query_with_params(
+                "MERGE (n:Node {name: $id}) SET n.kind = $kind, n.title = $title, \
+                 n.aliases = $aliases, n.emails = $emails, n.private = $private, \
+                 n.created_at = $ca, n.updated_at = $ua, n.merged_into = $mi, n.merged_at = $ma",
+                params(vec![
+                    ("id", s(&e.id)),
+                    ("kind", s(e.kind.as_str())),
+                    ("title", s(&e.name)),
+                    ("aliases", list(&e.aliases)),
+                    ("emails", list(&e.emails)),
+                    ("private", Value::Bool(e.private)),
+                    ("ca", s(&e.created_at)),
+                    ("ua", s(&e.updated_at)),
+                    ("mi", opt_s(e.merged_into.as_deref())),
+                    ("ma", opt_s(e.merged_at.as_deref())),
+                ]),
+            )
+            .map_err(err)?;
+            c.query_with_params(
+                "MATCH (n:Node {name: $id})-[r:MERGED_INTO]->() DELETE r",
+                params(vec![("id", s(&e.id))]),
+            )
+            .map_err(err)?;
+            if let Some(t) = &e.merged_into {
+                c.query_with_params(
+                    "MATCH (n:Node {name: $id}), (t:Node {name: $t}) MERGE (n)-[:MERGED_INTO]->(t)",
+                    params(vec![("id", s(&e.id)), ("t", s(t))]),
+                )
+                .map_err(err)?;
+            }
+        }
+        Ok(())
     }
 }
 

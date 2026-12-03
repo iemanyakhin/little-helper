@@ -100,6 +100,16 @@ export interface FakeOptions {
   mcpServers?: Record<string, unknown>[]
   /** `routing_view` (add-model-routing). */
   routing?: Record<string, unknown>
+  /**
+   * People (add-people-v0): entities with their page parts (`emails`, `facts`, `interactions`,
+   * `waiting`, `upcoming`); last contact and contact count are computed from the interactions
+   * against `peopleToday` as the daemon does. Missing fields are filled in.
+   */
+  people?: { id: string; name: string; kind?: string; aliases?: string[]; private?: boolean; [k: string]: unknown }[]
+  /** Pending capture proposals (`people_proposals`). */
+  peopleProposals?: Record<string, unknown>[]
+  /** The daemon's today for people (default `2026-12-03`). */
+  peopleToday?: string
 }
 
 export interface FakeHandle {
@@ -133,6 +143,8 @@ export interface FakeHandle {
   tasks: Map<string, Record<string, unknown>>
   /** Workspace project details by id. */
   workspaces: Map<string, Record<string, unknown>>
+  /** People entities by id (merged ones stay here with `merged_into`). */
+  people: Map<string, Record<string, unknown>>
 }
 
 export function installFakeTauri(opts: FakeOptions = {}) {
@@ -713,6 +725,110 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   // ---- add-skills-registry, add-mcp-client, add-model-routing: the «Расширения» screen ----
   const skills: Record<string, unknown>[] = (opts.skills ?? []).map((s) => ({ files: 1, bytes: 100, has_scripts: false, scope: 'user', path: `/data/skills/${String(s.name)}`, ...s }))
   const mcpServers: (Record<string, unknown> & { toolList?: Record<string, unknown>[] })[] = (opts.mcpServers ?? []).map((s) => ({ scope: 'user', enabled: true, tools: 0, config: {}, ...s }))
+
+  // ---- people (add-people-v0) ----
+  type Ent = Record<string, unknown> & {
+    id: string
+    name: string
+    kind: string
+    aliases: string[]
+    emails: string[]
+    private: boolean
+    facts: Record<string, unknown>[]
+    interactions: Record<string, unknown>[]
+    waiting: Record<string, unknown>[]
+    upcoming: Record<string, unknown>[]
+    merged_into?: string
+  }
+  const peopleToday = opts.peopleToday ?? '2026-12-03'
+  const people: FakeHandle['people'] = new Map()
+  const ent = (pid: string) => people.get(pid) as Ent | undefined
+  for (const x of opts.people ?? []) {
+    people.set(x.id, { kind: 'person', aliases: [], emails: [], private: (x.kind ?? 'person') === 'person', facts: [], interactions: [], waiting: [], upcoming: [], ...x })
+  }
+  const proposals: Record<string, unknown>[] = (opts.peopleProposals ?? []).map((p) => ({ note: '', facts: [], source: { type: 'manual' }, model: 'fake/echo', created_at: '2026-12-03T09:00:00Z', ...p }))
+  const dayNum = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86_400_000
+  const dayStr = (n: number) => new Date(n * 86_400_000).toISOString().slice(0, 10)
+  const roots = () => [...people.values()].map((e) => e as Ent).filter((e) => !e.merged_into)
+  const mergedOf = (e: Ent) => [...people.values()].map((x) => x as Ent).filter((x) => x.merged_into === e.id)
+  const allNames = (e: Ent) => [e.name, ...e.aliases]
+  const summary = (e: Ent) => {
+    const past = e.interactions.map((i) => String(i.date)).filter((d) => d <= peopleToday).sort()
+    const last = past.at(-1)
+    const next = e.upcoming.map((u) => String(u.start)).sort()[0]
+    return {
+      id: e.id,
+      kind: e.kind,
+      name: e.name,
+      aliases: e.aliases,
+      private: e.private,
+      ...(last ? { last_contact: last, days_since_contact: dayNum(peopleToday) - dayNum(last) } : {}),
+      contact_count: past.length,
+      open_waiting: e.waiting.length,
+      ...(next ? { next_meeting: next } : {}),
+    }
+  }
+  const personDetail = (e: Ent) => ({
+    person: summary(e),
+    emails: e.emails,
+    merged: mergedOf(e).map((m) => ({ id: m.id, name: m.name, aliases: m.aliases, merged_at: '2026-12-03T10:00:00Z' })),
+    facts: e.facts,
+    interactions: [...e.interactions].sort((a, b) => String(b.date).localeCompare(String(a.date))),
+    waiting: e.waiting,
+    upcoming: e.upcoming,
+    today: peopleToday,
+  })
+  /** An id or a name (exact, any case) → one root entity. */
+  const resolvePerson = (ref: string): Ent => {
+    const byId = ent(ref)
+    if (byId) return byId.merged_into ? ent(byId.merged_into)! : byId
+    const low = ref.toLowerCase()
+    const hits = roots().filter((e) => allNames(e).some((n) => n.toLowerCase() === low))
+    if (hits.length > 1) throw err('ambiguous', `«${ref}» matches several people: ${hits.map((h) => h.name).join(', ')}`)
+    if (!hits.length) throw err('not_found', `no person «${ref}»`)
+    return hits[0]
+  }
+  /** Candidates by the first 4 letters of the name (stems, as the daemon matches). */
+  const stemMatches = (word: string) => {
+    const st = word.toLowerCase().slice(0, 4)
+    return roots().filter((e) => allNames(e).some((n) => n.toLowerCase().split(/\s+/).some((w) => w.startsWith(st))))
+  }
+  const whenDate = (when?: unknown, date?: unknown): string => {
+    if (typeof date === 'string' && date) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw err('invalid_request', `invalid date \`${date}\``)
+      return date
+    }
+    if (typeof when !== 'string' || !when.trim() || when.trim() === 'сегодня') return peopleToday
+    if (when.trim() === 'вчера') return dayStr(dayNum(peopleToday) - 1)
+    if (when.trim() === 'позавчера') return dayStr(dayNum(peopleToday) - 2)
+    throw err('invalid_request', `cannot understand the date «${when}»`)
+  }
+  const newEntity = (r: { name: string; kind?: string; aliases?: string[]; emails?: string[]; private?: boolean }) => {
+    const e: Ent = {
+      id: id('p-'),
+      name: r.name,
+      kind: r.kind ?? 'person',
+      aliases: r.aliases ?? [],
+      emails: r.emails ?? [],
+      private: r.private ?? (r.kind ?? 'person') === 'person',
+      facts: [],
+      interactions: [],
+      waiting: [],
+      upcoming: [],
+    }
+    people.set(e.id, e)
+    return e
+  }
+  const addInteraction = (ps: Ent[], kind: string, date: string, note: string, source: unknown = { type: 'manual' }) => {
+    const v = { id: id('int-'), kind, date, people: ps.map((p) => ({ id: p.id, name: p.name })), note, source, private: true, recorded_at: now() }
+    for (const p of ps) p.interactions.push(v)
+    return v
+  }
+  const personFact = (e: Ent, text: string, priv = true, source: unknown = { type: 'manual' }) => {
+    const f = { id: id('pf-'), text, kind: 'person', entities: [e.name], scope: 'global', valid_from: peopleToday, valid_to: null, recorded_at: now(), source, confidence: 1, private: priv, pinned: false }
+    e.facts.unshift(f)
+    return f
+  }
   const mcpInfo = (s: Record<string, unknown>) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'toolList'))
   let routing: Record<string, unknown> = {
     file: '~/config/policy.yaml',
@@ -803,6 +919,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     [/^calendar_/, 'calendar'],
     [/^telegram_/, 'telegram'],
     [/^backup_/, 'backup'],
+    [/^(people_|person_|interaction_)/, 'people'],
   ]
 
   async function call(cmd: string, a: Record<string, unknown> = {}): Promise<unknown> {
@@ -1194,6 +1311,21 @@ export function installFakeTauri(opts: FakeOptions = {}) {
               subtitle: f.kind,
               ...(f.private ? { private: true } : {}),
               ...(f.private && !local ? { disabled: true, reason: 'Личный факт: отправляется только локальной модели' } : {}),
+            })),
+        })
+        groups.push({
+          id: 'people',
+          title: 'Люди',
+          items: roots()
+            .filter((e) => e.kind === 'person' && [...allNames(e), ...e.emails].some(hit))
+            .slice(0, 8)
+            .map((e) => ({
+              kind: 'person',
+              id: e.id,
+              title: e.name,
+              ...(e.aliases.length ? { subtitle: e.aliases.join(', ') } : {}),
+              ...(e.private ? { private: true } : {}),
+              ...(e.private && !local ? { disabled: true, reason: 'Личный человек: отправляется только локальной модели' } : {}),
             })),
         })
         groups.push({
@@ -1760,6 +1892,138 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       case 'search_open':
         if (!docs.some((f) => f.path === a.path)) throw err('not_found', `${String(a.path)} is not an indexed file`)
         return { path: a.path }
+      case 'people_list': {
+        const kind = (a.kind as string) || 'all'
+        const q = String(a.q ?? '').trim().toLowerCase()
+        const list = roots()
+          .filter((e) => kind === 'all' || e.kind === kind)
+          .filter((e) => !q || [...allNames(e), ...e.emails].some((n) => n.toLowerCase().includes(q)))
+          .map(summary)
+        return { people: list, today: peopleToday }
+      }
+      case 'person_get':
+        return personDetail(resolvePerson(String(a.id)))
+      case 'person_create': {
+        const r = a.request as { name: string; kind?: string; aliases?: string[]; emails?: string[]; private?: boolean }
+        if (!r.name?.trim()) throw err('invalid_request', 'empty name')
+        return personDetail(newEntity(r))
+      }
+      case 'person_update': {
+        const e = resolvePerson(String(a.id))
+        Object.assign(e, a.patch as Record<string, unknown>)
+        return personDetail(e)
+      }
+      case 'person_aliases': {
+        const e = resolvePerson(String(a.id))
+        const c = a.change as { add?: string[]; remove?: string[]; add_emails?: string[]; remove_emails?: string[] }
+        for (const x of c.add ?? []) if (!allNames(e).includes(x)) e.aliases.push(x)
+        e.aliases = e.aliases.filter((x) => !(c.remove ?? []).includes(x))
+        for (const x of c.add_emails ?? []) {
+          if (!/^[^@\s]+@[^@\s]+$/.test(x)) throw err('invalid_request', `invalid email \`${x}\``)
+          if (!e.emails.includes(x)) e.emails.push(x)
+        }
+        e.emails = e.emails.filter((x) => !(c.remove_emails ?? []).includes(x))
+        return personDetail(e)
+      }
+      case 'person_merge': {
+        const into = resolvePerson(String(a.id))
+        const from = resolvePerson(String(a.from))
+        if (from.id === into.id) throw err('invalid_request', 'cannot merge a person into itself')
+        from.merged_into = into.id
+        into.aliases = [...into.aliases, ...allNames(from).filter((n) => !allNames(into).includes(n))]
+        for (const f of from.facts) into.facts.push({ ...f, _from: from.id })
+        for (const i of from.interactions) into.interactions.push({ ...i, _from: from.id })
+        into.waiting.push(...from.waiting.map((w) => ({ ...w, _from: from.id })))
+        return personDetail(into)
+      }
+      case 'person_split': {
+        const m = ent(String(a.id))
+        if (!m?.merged_into) throw err('invalid_request', 'not a merged entity')
+        const root = ent(m.merged_into)!
+        delete m.merged_into
+        root.aliases = root.aliases.filter((n) => !allNames(m).includes(n))
+        root.facts = root.facts.filter((f) => f._from !== m.id)
+        root.interactions = root.interactions.filter((i) => i._from !== m.id)
+        root.waiting = root.waiting.filter((w) => w._from !== m.id)
+        return personDetail(m)
+      }
+      case 'person_note': {
+        const e = resolvePerson(String(a.id))
+        const n = a.note as { text: string; private?: boolean }
+        if (!n.text?.trim()) throw err('invalid_request', 'empty note')
+        return personFact(e, n.text.trim(), n.private ?? true)
+      }
+      case 'interaction_add': {
+        const r = a.request as { kind?: string; people: string[]; date?: string; when?: string; note?: string }
+        const ps = r.people.map(resolvePerson)
+        return addInteraction(ps, r.kind ?? 'conversation', whenDate(r.when, r.date), r.note ?? '')
+      }
+      case 'interaction_delete': {
+        let found = false
+        for (const e of people.values()) {
+          const x = e as Ent
+          const before = x.interactions.length
+          x.interactions = x.interactions.filter((i) => i.id !== a.id)
+          found ||= x.interactions.length !== before
+        }
+        if (!found) throw err('not_found', `no interaction \`${String(a.id)}\``)
+        return { id: a.id, deleted: true }
+      }
+      case 'people_capture': {
+        const text = String(a.text ?? '').trim()
+        if (!text) throw err('invalid_request', 'empty text')
+        // a scripted model: capitalised words after the first are names; «, он …» is a fact
+        const words = text.split(/[\s,.!?]+/).slice(1).filter((w) => /^\p{Lu}/u.test(w))
+        const ps = words.map((w) => {
+          const hits = stemMatches(w)
+          return hits.length === 1 ? { name: hits[0].name, id: hits[0].id, candidates: [] } : { name: w, candidates: hits.map((h) => ({ id: h.id, name: h.name })) }
+        })
+        const fact = /,\s*(?:он|она)\s+(.+)$/u.exec(text)?.[1]
+        const p = {
+          id: id('pp-'),
+          text,
+          kind: /встрет|встреч/u.test(text) ? 'meeting' : 'conversation',
+          date: whenDate(/вчера/iu.test(text) ? 'вчера' : undefined),
+          ...(/вчера/iu.test(text) ? { when: 'вчера' } : {}),
+          people: ps,
+          note: text,
+          facts: fact && ps.length ? [{ person: 0, text: fact }] : [],
+          source: { type: 'manual' },
+          model: 'fake/echo',
+          created_at: now(),
+        }
+        proposals.push(p)
+        return p
+      }
+      case 'people_proposals':
+        return { proposals }
+      case 'people_proposal_accept': {
+        const i = proposals.findIndex((x) => x.id === a.id)
+        if (i < 0) throw err('not_found', `no proposal \`${String(a.id)}\``)
+        const p = proposals[i] as { kind: string; date: string; note: string; people: { name: string; id?: string; candidates: { id: string }[] }[]; facts: { person: number; text: string }[]; source: unknown }
+        const r = a.request as { people?: { id?: string; name: string }[]; kind?: string; date?: string; note?: string; facts?: { person: number; text: string }[] }
+        const choices = r.people ?? p.people.map((x) => ({ id: x.id, name: x.name }))
+        p.people.forEach((x, j) => {
+          if (x.candidates.length > 1 && !choices[j]) throw err('ambiguous', `choose who «${x.name}» is`)
+        })
+        const created: { id: string; name: string }[] = []
+        const ents = choices.map((c) => {
+          if (c.id) return resolvePerson(c.id)
+          const e = newEntity({ name: c.name })
+          created.push({ id: e.id, name: e.name })
+          return e
+        })
+        const interaction = addInteraction(ents, r.kind ?? p.kind, whenDate(undefined, r.date ?? p.date), r.note ?? p.note, p.source)
+        const facts = (r.facts ?? p.facts).map((f) => personFact(ents[f.person], f.text, true, p.source))
+        proposals.splice(i, 1)
+        return { interaction, created, facts }
+      }
+      case 'people_proposal_reject': {
+        const i = proposals.findIndex((x) => x.id === a.id)
+        if (i < 0) throw err('not_found', `no proposal \`${String(a.id)}\``)
+        proposals.splice(i, 1)
+        return { id: a.id, rejected: true }
+      }
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }
@@ -1776,6 +2040,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     suggestions,
     tasks,
     workspaces,
+    people,
     reminders,
     goalNudges,
     review: opts.review ?? null,

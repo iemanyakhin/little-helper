@@ -54,6 +54,7 @@ pub const CONTEXT_KINDS: &[&str] = &[
     "event",
     "thread",
     "file",
+    "person",
 ];
 
 /// Most context references in one message.

@@ -67,6 +67,7 @@ pub type Result<T> = std::result::Result<T, CmdError>;
 
 mod extensions;
 mod goals;
+mod people;
 pub mod productivity;
 mod search;
 mod workspaces;

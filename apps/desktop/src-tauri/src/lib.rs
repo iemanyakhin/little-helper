@@ -5,6 +5,7 @@
 pub mod core;
 mod extensions_cmd;
 mod goals_cmd;
+mod people_cmd;
 mod productivity_cmd;
 mod search_cmd;
 mod workspaces_cmd;
@@ -646,6 +647,20 @@ pub fn run() {
             extensions_cmd::mcp_server_tools,
             extensions_cmd::routing_view,
             extensions_cmd::routing_save,
+            people_cmd::people_list,
+            people_cmd::person_create,
+            people_cmd::person_get,
+            people_cmd::person_update,
+            people_cmd::person_aliases,
+            people_cmd::person_merge,
+            people_cmd::person_split,
+            people_cmd::person_note,
+            people_cmd::interaction_add,
+            people_cmd::interaction_delete,
+            people_cmd::people_capture,
+            people_cmd::people_proposals,
+            people_cmd::people_proposal_accept,
+            people_cmd::people_proposal_reject,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the app")
