@@ -794,6 +794,18 @@ async fn notification_refreshes_after_the_debounce() {
         .collect();
     assert_eq!(t, ["Стоматолог", "Созвон"]);
     assert_eq!(e.ek.reads(), reads + 1, "answered from the refreshed cache");
+    // calendar-read "Watch self-test": the daemon counts the notifications it received
+    let w: lh_proto::calendar::CalendarWatchStatus =
+        e.h.get("/v1/calendar/watch")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    assert!(w.watching, "{w:?}");
+    assert_eq!(w.notifications, 3, "{w:?}");
+    assert!(w.last_notification.is_some(), "{w:?}");
 }
 
 /// calendar-read "Missed notification caught by the fallback".

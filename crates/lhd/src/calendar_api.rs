@@ -6,6 +6,7 @@
 //! - `GET /v1/calendar/freebusy?from=&to=`
 //! - `POST /v1/calendar/sync`
 //! - `GET /v1/calendar/changes` (SSE `calendar_changed`, add-calendar-live-updates)
+//! - `GET /v1/calendar/watch` (EventKit observer self-test, fix-known-issues-2026-12)
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -31,6 +32,7 @@ pub fn routes() -> Router<Arc<Calendar>> {
         .route("/v1/calendar/freebusy", get(freebusy))
         .route("/v1/calendar/sync", post(sync))
         .route("/v1/calendar/changes", get(changes))
+        .route("/v1/calendar/watch", get(watch))
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
@@ -163,6 +165,11 @@ async fn sync(State(c): State<Arc<Calendar>>) -> Response {
 }
 
 /// `calendar_changed` events from now on.
+/// `GET /v1/calendar/watch` (change fix-known-issues-2026-12).
+async fn watch(State(c): State<Arc<Calendar>>) -> Json<lh_proto::calendar::CalendarWatchStatus> {
+    Json(c.watch_stats().status())
+}
+
 async fn changes(State(c): State<Arc<Calendar>>) -> impl IntoResponse {
     use tokio::sync::broadcast::error::RecvError;
     let rx = c.subscribe();

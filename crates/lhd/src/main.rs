@@ -14,8 +14,7 @@ struct Args {
     log_file: Option<std::path::PathBuf>,
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let args = Args::parse();
     let filter =
         tracing_subscriber::EnvFilter::try_from_env("LH_LOG").unwrap_or_else(|_| "info".into());
@@ -35,13 +34,32 @@ async fn main() {
         None => tracing_subscriber::fmt().with_env_filter(filter).init(),
     }
     lh_models::init_tls();
-    if let Err(e) = run(args).await {
-        if to_file {
-            tracing::error!("lhd: {e:#}");
+    // The daemon runs on its own thread; on macOS the main thread serves the main run loop so
+    // that EventKit can deliver change notifications (change fix-known-issues-2026-12).
+    lh_platform::calendar::run_with_main_run_loop(move || {
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                eprintln!("lhd: cannot start the async runtime: {e}");
+                return 1;
+            }
+        };
+        let r = rt.block_on(run(args));
+        rt.shutdown_timeout(std::time::Duration::from_secs(10));
+        match r {
+            Ok(()) => 0,
+            Err(e) => {
+                if to_file {
+                    tracing::error!("lhd: {e:#}");
+                }
+                eprintln!("lhd: {e:#}");
+                1
+            }
         }
-        eprintln!("lhd: {e:#}");
-        std::process::exit(1);
-    }
+    })
 }
 
 type Store = Arc<dyn lh_platform::secrets::SecretStore>;

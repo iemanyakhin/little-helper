@@ -148,6 +148,17 @@ pub struct CalendarAccountDeleted {
     pub deleted: bool,
 }
 
+/// `GET /v1/calendar/watch`: whether the daemon observes EventKit changes and how many change
+/// notifications it received since it started (self-test of live updates).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarWatchStatus {
+    pub watching: bool,
+    pub notifications: u64,
+    /// RFC 3339 time of the last notification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_notification: Option<String>,
+}
+
 /// SSE event name of [`CalendarChanged`] on `GET /v1/calendar/changes`.
 pub const CALENDAR_CHANGED: &str = "calendar_changed";
 

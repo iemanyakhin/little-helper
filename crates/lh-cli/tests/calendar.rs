@@ -231,3 +231,21 @@ fn eventkit_unsupported() {
         .failure()
         .stderr(contains("unsupported"));
 }
+
+/// cli-calendar "Watch self-test": without an EventKit account the observer is off; `--test`
+/// says how it starts and exits 1 without waiting.
+#[test]
+fn watch_self_test_without_eventkit() {
+    let e = Env::start();
+    e.lh()
+        .args(["calendar", "watch"])
+        .assert()
+        .success()
+        .stdout(contains("EventKit observer: off"))
+        .stdout(contains("change notifications received: 0"));
+    e.lh()
+        .args(["calendar", "watch", "--test", "--timeout", "1"])
+        .assert()
+        .code(1)
+        .stdout(contains("lh calendar connect eventkit"));
+}

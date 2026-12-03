@@ -85,6 +85,22 @@ fn observe(on_change: OnChange, ready: mpsc::Sender<()>) {
     }
 }
 
+/// Serve the main thread's run loop forever (see [`super::run_with_main_run_loop`]). On the
+/// main thread the default mode is never empty (the main dispatch queue belongs to it), so
+/// `runMode` waits for work instead of returning at once; the sleep only guards against a
+/// run loop that has nothing to serve.
+pub fn serve_main_run_loop() -> ! {
+    let run_loop = NSRunLoop::mainRunLoop();
+    loop {
+        let until = NSDate::dateWithTimeIntervalSinceNow(60.0);
+        // SAFETY: reading Foundation's run loop mode constant.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        if !run_loop.runMode_beforeDate(mode, &until) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
 fn access(s: EKAuthorizationStatus) -> Access {
     match s {
         EKAuthorizationStatus::NotDetermined => Access::NotDetermined,

@@ -253,6 +253,8 @@ pub struct Calendar {
     /// Last change token per (account, calendar source id); in memory, so the first poll
     /// after a start re-fetches (design §4).
     tokens: Mutex<HashMap<(String, String), ChangeToken>>,
+    /// EventKit observer state and notification count.
+    watch: Arc<crate::calendar_live::WatchStats>,
 }
 
 impl Calendar {
@@ -263,7 +265,13 @@ impl Calendar {
             backends,
             changes: tokio::sync::broadcast::channel(16).0,
             tokens: Mutex::new(HashMap::new()),
+            watch: Arc::default(),
         }
+    }
+
+    /// EventKit change notifications seen so far (`GET /v1/calendar/watch`).
+    pub fn watch_stats(&self) -> &Arc<crate::calendar_live::WatchStats> {
+        &self.watch
     }
 
     pub fn backends(&self) -> &Backends {
