@@ -23,4 +23,7 @@
 
 - [x] 5.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`, UI lint/test/build/e2e
 - [x] 5.2 `scripts/build-dev.sh`, preview app copied (2026-12-02 21:16 MSK)
-- [ ] 5.3 Live check by the user (needs `lh service update`, one Keychain approval): open the preview app on Today, move an event in Calendar.app → Today updates within ~5 s without a click; `lh calendar events` shows it; «Обновить» works; `lh settings`/PATCH `calendar.refresh_minutes` for CalDAV. If Today does not update within seconds, EventKit posts the notification only on the main queue (design Risks) — the 15-min fallback still applies
+- [x] 5.3 Live check by the user (needs `lh service update`, one Keychain approval): open the preview app on Today, move an event in Calendar.app → Today updates within ~5 s without a click; `lh calendar events` shows it; «Обновить» works; `lh settings`/PATCH `calendar.refresh_minutes` for CalDAV. If Today does not update within seconds, EventKit posts the notification only on the main queue (design Risks) — the 15-min fallback still applies
+  - Result (2026-12-03, user, checklist §3): `lh calendar watch --test` + event moved in Calendar.app → Today updated within seconds; «Обновить» works.
+
+Open after archive (2026-12-03, see docs/acceptance/checklist-2026-12-03.md «Открыто после архивации»): 5.3 remainder: CalDAV `calendar.refresh_minutes` not checked live (no CalDAV account).

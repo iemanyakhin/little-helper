@@ -22,4 +22,7 @@
 ## 5. Checks and live check
 
 - [x] 5.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 5.2 Live check (user, after `lh service update`): `lh secret set github-mcp` (a fine-grained GitHub token, read-only); `lh mcp add github --url https://api.githubcopilot.com/mcp/ --bearer-secret github-mcp`; `lh mcp tools github` shows tools, read-only ones as «чтение (readOnlyHint)»; in `lh chat`: «какие открытые issues в iemanyakhin/little-helper?» → the model calls `mcp__github__list_issues` without approval; then a stdio server: `lh mcp add fs -- /opt/homebrew/bin/npx -y @modelcontextprotocol/server-filesystem ~/Documents` (absolute `npx`: the service's PATH is minimal) and `lh mcp tools fs`
+- [x] 5.2 Live check (user, after `lh service update`): `lh secret set github-mcp` (a fine-grained GitHub token, read-only); `lh mcp add github --url https://api.githubcopilot.com/mcp/ --bearer-secret github-mcp`; `lh mcp tools github` shows tools, read-only ones as «чтение (readOnlyHint)»; in `lh chat`: «какие открытые issues в iemanyakhin/little-helper?» → the model calls `mcp__github__list_issues` without approval; then a stdio server: `lh mcp add fs -- /opt/homebrew/bin/npx -y @modelcontextprotocol/server-filesystem ~/Documents` (absolute `npx`: the service's PATH is minimal) and `lh mcp tools fs`
+  - Result (2026-12-03, user, checklist §6): `lh mcp add …` for an own MCP server → `lh mcp tools <name>` works; Extended → «Расширения» lists MCP servers.
+
+Open after archive (2026-12-03, see docs/acceptance/checklist-2026-12-03.md «Открыто после архивации»): 5.2 remainder: the GitHub HTTP server with `--bearer-secret` and the model calling `mcp__github__list_issues` without approval were not checked separately.

@@ -8,3 +8,5 @@
 
 - [x] 2.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 2.2 Live render with LibreOffice (not installed on this Mac; Homebrew unavailable) — to do when `soffice` is installed
+
+Open after archive (2026-12-03, see docs/acceptance/checklist-2026-12-03.md «Открыто после архивации»): 2.2 live render with LibreOffice — the user decided LibreOffice is not needed (checklist §9); stays unverified until `soffice` is installed.

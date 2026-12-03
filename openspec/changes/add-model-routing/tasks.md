@@ -18,5 +18,9 @@
 ## 4. Checks and live check
 
 - [x] 4.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
-- [ ] 4.2 Decision for the user: ChatGPT plan default `any` (concept §5.8) vs `agent` (no scheduled jobs on the plan); Kimi Code detection by base URL `api.kimi.com/coding` — confirm the user's provider entry
-- [ ] 4.3 Live check (user, after `lh service update`): write `~/Library/Application Support/Little Helper/config/policy.yaml` (or `lh` config dir) with `classes: {fast: [ollama/qwen3.5:4b], default: [chatgpt/<model>], deep: [chatgpt/<codex model>]}` and `budget: {daily_usd: 1}` plus `usage.prices` for any API-key model; `lh route status`; `lh route explain "почини тест" --origin agent`; `lh chat` without `--model` → the turn's model in `lh thread` is the default chain's; set a project `policy.privacy: local-only` and check `lh route explain chat --project <p>` names the local model
+- [x] 4.2 Decision for the user: ChatGPT plan default `any` (concept §5.8) vs `agent` (no scheduled jobs on the plan); Kimi Code detection by base URL `api.kimi.com/coding` — confirm the user's provider entry
+  - Result (2026-12-03, user, checklist §9): ChatGPT in background jobs stays everywhere → plan default `any`.
+- [x] 4.3 Live check (user, after `lh service update`): write `~/Library/Application Support/Little Helper/config/policy.yaml` (or `lh` config dir) with `classes: {fast: [ollama/qwen3.5:4b], default: [chatgpt/<model>], deep: [chatgpt/<codex model>]}` and `budget: {daily_usd: 1}` plus `usage.prices` for any API-key model; `lh route status`; `lh route explain "почини тест" --origin agent`; `lh chat` without `--model` → the turn's model in `lh thread` is the default chain's; set a project `policy.privacy: local-only` and check `lh route explain chat --project <p>` names the local model
+  - Result (2026-12-03, user, checklist §6): `lh route explain "утренняя сводка"` gives a clear reason; Extended → «Расширения» shows routing with the budget.
+
+Open after archive (2026-12-03, see docs/acceptance/checklist-2026-12-03.md «Открыто после архивации»): 4.2 Kimi Code detection by base URL `api.kimi.com/coding` not confirmed; 4.3 `policy.privacy: local-only` → local model (local models live on the Pro).

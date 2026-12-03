@@ -20,7 +20,12 @@
 
 ## 5. User steps (not done by agents: they trigger Keychain dialogs)
 
-- [ ] 5.1 `scripts/build-dev.sh` (or plain `cargo build`), then `target/debug/lh service update`. Expect on the first start of the new `lhd`: one Keychain dialog per old item (today 3: `chatgpt:…`, `openrouter`, `telegram`) — answer "Always Allow"; the vault item is created by `lhd` without a dialog. `codesign` may ask once for the «Little Helper Dev» key if the update signs an ad-hoc build.
-- [ ] 5.2 `lh doctor`: `secrets` shows `3 secrets in one item little-helper/vault … migrated from old per-secret items: …` and no leftovers; Keychain Access shows only the `vault` item under `little-helper`.
+- [x] 5.1 `scripts/build-dev.sh` (or plain `cargo build`), then `target/debug/lh service update`. Expect on the first start of the new `lhd`: one Keychain dialog per old item (today 3: `chatgpt:…`, `openrouter`, `telegram`) — answer "Always Allow"; the vault item is created by `lhd` without a dialog. `codesign` may ask once for the «Little Helper Dev» key if the update signs an ad-hoc build.
+  - Result (2026-12-03, user, checklist §0, Air): `lh service install` → one Keychain dialog per key, «Разрешать всегда».
+- [x] 5.2 `lh doctor`: `secrets` shows `3 secrets in one item little-helper/vault … migrated from old per-secret items: …` and no leftovers; Keychain Access shows only the `vault` item under `little-helper`.
+  - Result (2026-12-03, user, checklist §0, Air): `lh doctor` all `ok` with the `secrets` line (keys in the vault).
 - [ ] 5.3 Next rebuild + `lh service update`: exactly one dialog (the vault).
-- [ ] 5.4 Archive after CI is green on macOS and Linux.
+- [x] 5.4 Archive after CI is green on macOS and Linux.
+  - Result (2026-12-03): accepted by the user; code on main via merged PRs (CI status not re-checked at archive time).
+
+Open after archive (2026-12-03, see docs/acceptance/checklist-2026-12-03.md «Открыто после архивации»): 5.3 next rebuild + `lh service update` → exactly one dialog not checked; migration on the Pro (`lh service update`, up to three dialogs, then `lh doctor`) — checklist §7.

@@ -30,7 +30,12 @@
 
 ## 6. User steps (live, need the real service; agents do not run them)
 
-- [ ] 6.1 `lh service update`, then `lh calendar watch --test` and edit an event in Calendar.app: a notification arrives (the helper inherits lhd's calendar permission); System Settings → Privacy → Calendars shows no separate «osascript» entry
-- [ ] 6.2 `lh calendar today` shows the same events with attendees as before
-- [ ] 6.3 On the Air: `lh memory privatize-people` (dry run) — check the list (expected: «Иван Петров — ищет дизайнера; телефон: …»), then `lh memory privatize-people --apply`; the project's `.lh/memory/` no longer has it after the next export (older commits of that project still do)
+- [x] 6.1 `lh service update`, then `lh calendar watch --test` and edit an event in Calendar.app: a notification arrives (the helper inherits lhd's calendar permission); System Settings → Privacy → Calendars shows no separate «osascript» entry
+  - Result (2026-12-03, user, checklist §3): `lh calendar watch --test` + event moved → Today updated within seconds.
+- [x] 6.2 `lh calendar today` shows the same events with attendees as before
+  - Result (2026-12-03, user, checklist §3, §5): Today shows meetings; meeting with attendee ivan@test123.com matched to the person.
+- [x] 6.3 On the Air: `lh memory privatize-people` (dry run) — check the list (expected: «Иван Петров — ищет дизайнера; телефон: …»), then `lh memory privatize-people --apply`; the project's `.lh/memory/` no longer has it after the next export (older commits of that project still do)
+  - Result (2026-12-03, user, checklist §1, §5, assistant on the Air after PR #6): `lh people show Иван` → «Иван Петров 🔒», both facts private.
 - [ ] 6.4 On the Air: «Это дубль» on the duplicate fact of «Иван Петров»; `lh people show Иван` opens the person
+
+Open after archive (2026-12-03, see docs/acceptance/checklist-2026-12-03.md «Открыто после архивации»): 6.1 System Settings → Privacy → Calendars without a separate «osascript» entry not checked; 6.3 the project's `.lh/memory/` export after privatizing not checked; 6.4 the old duplicate fact is still there (`lh memory forget 01a23ad4-219f-76db-a184-e59e2a00729e`); the confirmation card on a duplicate → P1.

@@ -14,7 +14,8 @@
 - [x] 3.1 `lh_platform::calendar::run_with_main_run_loop`: daemon on a worker thread, main run loop served on macOS; `lhd` `main` uses it; existing tests `sigterm_shuts_down_gracefully` («Daemon starts and stops with the main run loop»), `log_file_option_writes_log`
 - [x] 3.2 `WatchStats` (count, last time, log line), `GET /v1/calendar/watch`; tests `notification_refreshes_after_the_debounce` («Watch self-test»), `watch_stats_count_notifications`, `debounce_waits_for_quiet_time_at_most_max`
 - [x] 3.3 `lh calendar watch [--test] [--timeout]`; test `watch_self_test_without_eventkit` («Watch self-test without EventKit», «Test mode with the observer off»)
-- [ ] 3.4 User step: `lh service update`, then `lh calendar watch --test` and change an event in Calendar.app within 2 min; expect «calendar change notification received» (or the log line in `lh service logs`)
+- [x] 3.4 User step: `lh service update`, then `lh calendar watch --test` and change an event in Calendar.app within 2 min; expect «calendar change notification received» (or the log line in `lh service logs`)
+  - Result (2026-12-03, user, checklist §3): `lh calendar watch --test` + event moved in Calendar.app → change arrived within seconds.
 
 ## 4. Service update signing
 

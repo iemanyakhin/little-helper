@@ -38,4 +38,5 @@
 ## 6. Checks and live check
 
 - [x] 6.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`, UI lint/tsc/vitest/playwright
-- [ ] 6.2 Live check (user, after `lh service update`): `lh people list` shows migrated names (expected: topic «образование» with `--kind all`); `lh people add "Иван Петров" --alias Ваня --email <real attendee email>`; `lh people capture "вчера встретил Ваню, он ищет дизайнера"` → `lh people accept <id>`; `lh people show Ваня` prints «последний контакт 1 день назад»; calendar attendees appear after the next calendar refresh; «Люди» in the app
+- [x] 6.2 Live check (user, after `lh service update`): `lh people list` shows migrated names (expected: topic «образование» with `--kind all`); `lh people add "Иван Петров" --alias Ваня --email <real attendee email>`; `lh people capture "вчера встретил Ваню, он ищет дизайнера"` → `lh people accept <id>`; `lh people show Ваня` prints «последний контакт 1 день назад»; calendar attendees appear after the next calendar refresh; «Люди» in the app
+  - Result (2026-12-03, user, checklist §5): person accepted from chat, `lh people show Иван` shows last contact and the fact, «Люди» screen, calendar attendee by email counted as contact.
