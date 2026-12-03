@@ -1,7 +1,7 @@
 # model-routing Specification
 
 ## Purpose
-TBD - created by archiving change add-model-routing. Update Purpose after archive.
+Choosing the model for each turn and job: the routing policy file, model classes, key use terms, budgets, project privacy policy, and the routing API.
 
 ## Requirements
 

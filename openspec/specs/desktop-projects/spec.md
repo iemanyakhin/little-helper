@@ -1,7 +1,7 @@
 # desktop-projects Specification
 
 ## Purpose
-TBD - created by archiving change add-projects. Update Purpose after archive.
+Projects in the desktop app: the projects list, the project page, and the new-project and add-folder dialogs.
 
 ## Requirements
 

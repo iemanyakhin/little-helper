@@ -1,7 +1,7 @@
 # desktop-extensions Specification
 
 ## Purpose
-TBD - created by archiving change add-skills-registry. Update Purpose after archive.
+The «Расширения» screen of the desktop app in Extended mode: installed skills, MCP servers and model routing with the budget.
 
 ## Requirements
 

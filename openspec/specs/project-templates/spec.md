@@ -1,7 +1,7 @@
 # project-templates Specification
 
 ## Purpose
-TBD - created by archiving change add-project-templates. Update Purpose after archive.
+Project templates: the template format and variables, post-create commands, template sources, built-in templates, and saving a project as a template.
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 # cli-mcp-client Specification
 
 ## Purpose
-TBD - created by archiving change add-mcp-client. Update Purpose after archive.
+`lh mcp` commands: add, list and remove MCP servers (stdio and HTTP) and list their tools from the terminal.
 
 ## Requirements
 

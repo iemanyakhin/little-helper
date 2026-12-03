@@ -1,7 +1,7 @@
 # project-memory Specification
 
 ## Purpose
-TBD - created by archiving change add-projects. Update Purpose after archive.
+Memory scoped to a project: project facts stored in the project's `.lh/memory/` files and the retrieval order between project and global memory.
 
 ## Requirements
 

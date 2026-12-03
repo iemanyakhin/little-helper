@@ -1,7 +1,7 @@
 # desktop-people Specification
 
 ## Purpose
-TBD - created by archiving change add-people-v0. Update Purpose after archive.
+The «Люди» screen of the desktop app: the list of people, the person page with aliases, facts with sources and meetings, and review of captured people.
 
 ## Requirements
 

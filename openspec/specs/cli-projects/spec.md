@@ -1,7 +1,7 @@
 # cli-projects Specification
 
 ## Purpose
-TBD - created by archiving change add-projects. Update Purpose after archive.
+`lh project` and `lh new` commands: create, adopt, list, open, rename and remove projects from the terminal.
 
 ## Requirements
 

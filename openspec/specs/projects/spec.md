@@ -1,7 +1,7 @@
 # projects Specification
 
 ## Purpose
-TBD - created by archiving change add-projects. Update Purpose after archive.
+Projects as folders with a `.lh/project.yaml` manifest: creating, adopting, renaming, opening and removing them, the projects root, the registry, and project tools.
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 # cli-skills Specification
 
 ## Purpose
-TBD - created by archiving change add-skills-registry. Update Purpose after archive.
+`lh skills` commands: list, import and remove skills from local folders and Git sources.
 
 ## Requirements
 

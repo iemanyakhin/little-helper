@@ -1,7 +1,7 @@
 # office-edit Specification
 
 ## Purpose
-TBD - created by archiving change add-office-edit-xlsx. Update Purpose after archive.
+Editing XLSX, DOCX and PPTX documents through typed, validated operations that keep formatting, with versions, undo, and an approval card showing the diff.
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 # desktop-search Specification
 
 ## Purpose
-TBD - created by archiving change add-search-ui. Update Purpose after archive.
+The search screen and ⌘K search mode of the desktop app: results from the file index grouped by file with locators, filters, opening indexed files, and the index panel in Extended mode.
 
 ## Requirements
 

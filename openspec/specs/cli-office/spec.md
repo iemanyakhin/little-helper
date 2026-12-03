@@ -1,7 +1,7 @@
 # cli-office Specification
 
 ## Purpose
-TBD - created by archiving change add-office-edit-xlsx. Update Purpose after archive.
+`lh office` commands: edit local Office documents with typed operations, list their versions and undo an edit from the terminal.
 
 ## Requirements
 

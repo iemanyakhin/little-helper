@@ -1,7 +1,7 @@
 # office-preview Specification
 
 ## Purpose
-TBD - created by archiving change add-office-preview. Update Purpose after archive.
+Optional before/after page previews of Office edits rendered with LibreOffice when it is installed.
 
 ## Requirements
 

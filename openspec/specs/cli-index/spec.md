@@ -1,7 +1,7 @@
 # cli-index Specification
 
 ## Purpose
-TBD - created by archiving change add-file-index. Update Purpose after archive.
+`lh index` and `lh search` commands: manage the local file index (roots, status, rebuild) and search indexed documents from the terminal with locators.
 
 ## Requirements
 

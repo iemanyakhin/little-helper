@@ -1,7 +1,7 @@
 # skills-registry Specification
 
 ## Purpose
-TBD - created by archiving change add-skills-registry. Update Purpose after archive.
+Skills (SKILL.md folders) the agent can use: their format, installed and project skills, import from local and Git sources, use in the agent loop, and the skills API.
 
 ## Requirements
 

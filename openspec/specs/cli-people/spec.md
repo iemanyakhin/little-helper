@@ -1,7 +1,7 @@
 # cli-people Specification
 
 ## Purpose
-TBD - created by archiving change add-people-v0. Update Purpose after archive.
+`lh people` commands: list, show, add, merge and capture people, explaining how a name was found and which meetings count as contacts.
 
 ## Requirements
 

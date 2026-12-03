@@ -1,7 +1,7 @@
 # people Specification
 
 ## Purpose
-TBD - created by archiving change add-people-v0. Update Purpose after archive.
+People as typed memory entities with aliases, reversible merges, interactions and last contact computed by code, capture through review, private by default, plus people tools and API.
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 # mcp-client Specification
 
 ## Purpose
-TBD - created by archiving change add-mcp-client. Update Purpose after archive.
+Little Helper as an MCP client: configured MCP servers (global and per project) with secrets, connections, and their tools exposed to the agent loop with risk rules.
 
 ## Requirements
 

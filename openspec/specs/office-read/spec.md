@@ -1,7 +1,7 @@
 # office-read Specification
 
 ## Purpose
-TBD - created by archiving change add-office-read. Update Purpose after archive.
+Reading Office documents and PDFs into blocks with locators (sheet!cell, page, slide), including OCR for scans and pictures, through read-only office tools with limits.
 
 ## Requirements
 

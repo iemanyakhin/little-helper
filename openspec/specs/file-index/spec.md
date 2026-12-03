@@ -1,7 +1,7 @@
 # file-index Specification
 
 ## Purpose
-TBD - created by archiving change add-file-index. Update Purpose after archive.
+The local full-text index of the user's documents: roots and ignore rules, chunks with locators, Russian and English ranking, incremental updates via a file watcher, the index API and the `files_search` tool.
 
 ## Requirements
 

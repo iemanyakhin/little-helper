@@ -1,7 +1,7 @@
 # cli-templates Specification
 
 ## Purpose
-TBD - created by archiving change add-project-templates. Update Purpose after archive.
+`lh template` commands: list project templates, show their variables and save a project as a template.
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 # cli-routing Specification
 
 ## Purpose
-TBD - created by archiving change add-model-routing. Update Purpose after archive.
+`lh route` commands: show the routing policy and budget state and explain which model a request would use and why.
 
 ## Requirements
 

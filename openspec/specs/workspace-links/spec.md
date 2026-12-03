@@ -1,7 +1,7 @@
 # workspace-links Specification
 
 ## Purpose
-TBD - created by archiving change link-task-projects. Update Purpose after archive.
+Links between work items and projects: tasks and outcomes linked to a project, threads linked to a project, and the project block in the prompt.
 
 ## Requirements
 
