@@ -113,7 +113,8 @@ impl Config {
         if roots.is_empty() || self.exclude.iter().any(|e| path.starts_with(e)) {
             return false;
         }
-        if Format::from_path(path).is_none() {
+        // Pictures are read only on request (OCR is too slow for every photo in a folder).
+        if matches!(Format::from_path(path), None | Some(Format::Image)) {
             return false;
         }
         let name = path

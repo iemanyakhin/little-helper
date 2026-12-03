@@ -1,0 +1,29 @@
+## 1. Secret names on Linux
+
+Seatbelt matches a regex on every path, bwrap cannot: it can only mount over existing paths. We scan, before each call, the working folder, then the `readable` roots, writable paths and read exceptions, dropping folders inside an earlier one and not re-entering a folder already scanned. The budget (50 000 directory entries) is shared and the working folder goes first, so the place a command is most likely to read is always covered. Beyond the budget files named like secrets stay readable on Linux; a `warn` log line says so. Failing closed (refusing the command) was rejected: a large root such as `~/Projects` would make `shell_read` unusable. In `shell_run` mode (whole filesystem readable) only the working folder and the extra paths are scanned — scanning `/` per call is not feasible; secret folders (`~/.ssh`, …) stay masked as before.
+
+`LH_REQUIRE_SANDBOX=1` turns "SKIPPED: no usable sandbox" into a failure in `lh-platform/tests/sandbox.rs` and `lhd/tests/basic_tools.rs`; CI sets it, so a broken bwrap on the runner (AppArmor user-namespace restriction) is visible.
+
+## 2. Skill scripts
+
+Options were: (a) allow `<data>/skills` read-only in the sandbox, (b) copy a skill's scripts into the per-call temp dir, (c) allow it only while a skill is "active". (c) needs to know which skill the model loaded in which thread and still leaves (a)'s exposure; (b) breaks scripts that read files next to them and costs a copy per call. Chosen (a): `Policy.read_exceptions = [<data>/skills]` when the folder exists. The user installed these files on purpose (same trust as `skill_read`), they are not secrets, writes stay denied, and secret names inside them stay denied. The rest of the data folder (vault, databases, tokens) stays unreadable.
+
+## 3. EventKit notifications
+
+`NSNotificationCenter` with a nil queue runs the block on the thread that posts the notification. Where EventKit posts `EKEventStoreChangedNotification` from is undocumented; command-line tools are commonly reported to receive it only while the main run loop runs, i.e. delivery goes through the main dispatch queue or main run loop. `lhd` used `#[tokio::main]`, which blocks the main thread in the runtime. Now `main` builds the runtime on a worker thread (`lh_platform::calendar::run_with_main_run_loop`) and, on macOS, the main thread serves `NSRunLoop.mainRunLoop` forever (the main run loop's default mode includes the main dispatch queue, so it waits instead of spinning); the worker exits the process with the daemon's exit code. The observer thread with its own run loop stays. Linux is unchanged.
+
+Whether notifications now arrive cannot be checked without the user's calendar permission, so there is a self-test: every notification increments a counter and logs «calendar change notification received»; `GET /v1/calendar/watch` and `lh calendar watch --test` show it. The periodic re-read (`calendar.eventkit_refresh_minutes`) remains the safety net. The debounce is unit-tested (quiet time, burst consumed, cut at `debounce_max`).
+
+## 4. Service update signing
+
+`lh service install|update` already sign a temporary copy of an ad-hoc build (keychain-single-item-vault). The new test `plain_cargo_build_is_signed_on_update` runs that path on a real linker-signed Mach-O with the real signature probe and a `codesign` stand-in that execs `/usr/bin/codesign` with exactly the arguments `lh` builds, signing ad hoc instead of with the identity (a test has no certificate and must not use the user's keychain); the probe counts an ad-hoc signature with identifier `dev.littlehelper.lhd` as the dev certificate. It checks identifier, hardened runtime and entitlements of the pinned copy, that the build is untouched and that a second update of the same build keeps the copy (same real cdhash). Hints now point to `lh service update`; `scripts/build-dev.sh` remains for running `target/debug/lhd` directly.
+
+## 5. OCR
+
+Candidates: a Swift helper compiled at build time (needs Xcode tools and a build step), Vision through `objc2-vision` (more `unsafe` FFI beyond the EventKit file, ADR 0001), Shortcuts (user-visible, needs a shortcut), Tesseract (not installed on a typical Mac; Homebrew unavailable here), and Vision through JavaScript for Automation (`osascript -l JavaScript`, `ObjC.import('Vision')`). Chosen: JXA on macOS — it ships with macOS, needs no build step, no `unsafe`, no permission, runs out of process under the read's time budget, and PDFKit renders PDF pages in the same script (×2 scale). Measured on the dev Mac: ~1 s per picture or two-page PDF, Russian and English recognized exactly on a generated sample. Elsewhere, and with `LH_OCR=tesseract`, Tesseract (`rus+eng` when the Russian data exists; PDFs via `pdftoppm -r 200`). `LH_OCR=off` disables OCR.
+
+PDF: only pages with no text from pdf-extract/pdftotext are recognized (≤ 50 per read), so text PDFs are unchanged. OCR blocks get `Locator::OcrPage` (key `page N`, so selectors and citations keep working; label «стр. N (OCR)»), and the document gets a warning to check numbers against the original. Pictures are `Format::Image` (kind `image`): readable on request (`office_read`, `lh office read`), never indexed (OCR of every photo in a folder is too slow); `KINDS` (search filters) is unchanged. Without an engine a picture is an error naming what to install, and a scanned PDF gets a warning.
+
+## 6. Flaky tests
+
+`kill_after_write` now starts each daemon with `--log-file` and waits up to 60 s for that daemon's own «lhd listening» line, failing early when the process exits (the pattern of `lhd/tests/cli.rs`). `ad_hoc_daemon_as_a_service` copies `lh` and re-signs the copy ad hoc (`codesign --force --sign -`, no keychain), retrying a torn copy, so a concurrent `scripts/build-dev.sh` (certificate signature) or `cargo build` cannot change what it inspects.

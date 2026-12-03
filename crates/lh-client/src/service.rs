@@ -127,7 +127,7 @@ pub fn check_source(
         None => "of unknown signature".to_string(),
     };
     bail!(
-        "refusing to install {}: it is {kind}, so macOS would ask for Keychain access again after every rebuild. Build a dev-signed lhd with `scripts/build-dev.sh` (once: `scripts/dev-cert.sh`), or pass --allow-unsigned",
+        "refusing to install {}: it is {kind}, so macOS would ask for Keychain access again after every rebuild. Create the «Little Helper Dev» identity once with `scripts/dev-cert.sh` and run the command again (`lh` then signs its copy), or build with `scripts/build-dev.sh`, or pass --allow-unsigned",
         source.display()
     )
 }

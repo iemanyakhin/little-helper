@@ -224,6 +224,10 @@ fn shell(home: &Home) -> Option<Registry> {
     match sandbox::probe() {
         Ok(_) => Some(Registry::standard(home.env())),
         Err(e) => {
+            // CI sets LH_REQUIRE_SANDBOX=1 so that the sandbox scenarios really run there.
+            if std::env::var("LH_REQUIRE_SANDBOX").is_ok_and(|v| v == "1") {
+                panic!("LH_REQUIRE_SANDBOX=1 but no usable sandbox on this machine: {e}");
+            }
             eprintln!("SKIPPED: no usable sandbox on this machine: {e}");
             None
         }
@@ -449,6 +453,39 @@ async fn shell_read_denies_writes_network_and_secrets() {
     .await;
     assert!(!out.contains("CONNECTED"), "{out}");
     assert!(listener.accept().is_err(), "a connection reached the host");
+}
+
+/// shell-tool "Skill scripts run from the installed skills folder": a script of an installed
+/// skill (inside the denied data folder) runs through shell_read and shell_run by its absolute
+/// path; other data files stay unreadable and the skill cannot be changed.
+#[tokio::test]
+async fn skill_scripts_run_from_installed_skills() {
+    let home = Home::new();
+    let Some(reg) = shell(&home) else { return };
+    let skills = home.home.join("data/skills/hello/scripts");
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::write(home.home.join("data/vault.json"), "VAULT SECRET").unwrap();
+    let script = skills.join("hello.sh");
+    std::fs::write(&script, "#!/bin/sh\necho HELLO FROM SKILL\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for tool in ["shell_read", "shell_run"] {
+        let cmd = format!(
+            "'{s}'; sh '{s}'; cat '{d}/vault.json'; echo x >> '{s}'",
+            s = script.display(),
+            d = home.home.join("data").display()
+        );
+        let (out, is_error) = run(&reg, tool, json!({"command": cmd, "workdir": "app"})).await;
+        assert!(!is_error, "{tool}: {out}");
+        assert_eq!(out.matches("HELLO FROM SKILL").count(), 2, "{tool}: {out}");
+        assert!(!out.contains("VAULT SECRET"), "{tool}: {out}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&script).unwrap(),
+        "#!/bin/sh\necho HELLO FROM SKILL\n"
+    );
 }
 
 #[tokio::test]

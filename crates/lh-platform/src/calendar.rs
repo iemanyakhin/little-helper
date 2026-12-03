@@ -142,6 +142,34 @@ pub trait EventStore: Send + Sync {
     }
 }
 
+/// Run `program` (the daemon) on a new thread and exit the process with its exit code, while
+/// the calling thread — which must be the main thread — serves the main run loop on macOS.
+/// Frameworks such as EventKit may deliver work (e.g. `EKEventStoreChangedNotification`)
+/// through the main dispatch queue or main run loop, which a plain tokio `main` never serves
+/// (change fix-known-issues-2026-12). Elsewhere `program` runs on the calling thread.
+pub fn run_with_main_run_loop<F>(program: F) -> !
+where
+    F: FnOnce() -> i32 + Send + 'static,
+{
+    #[cfg(target_os = "macos")]
+    {
+        let spawned = std::thread::Builder::new()
+            .name("lhd-runtime".into())
+            .spawn(move || std::process::exit(program()));
+        match spawned {
+            Ok(_) => eventkit_macos::serve_main_run_loop(),
+            Err(e) => {
+                eprintln!("cannot start the daemon thread: {e}");
+                std::process::exit(1)
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::process::exit(program())
+    }
+}
+
 /// Callback of [`EventStore::watch`].
 pub type OnChange = std::sync::Arc<dyn Fn() + Send + Sync>;
 

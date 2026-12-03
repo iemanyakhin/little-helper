@@ -164,9 +164,35 @@ fn doctor_check(home: &tempfile::TempDir, id: &str) -> serde_json::Value {
         .clone()
 }
 
+/// A private copy of the cargo-built `lh` at `dest`, ad-hoc signed on macOS. Other agents may
+/// build or sign `target/debug/lh` at the same time (`scripts/build-dev.sh` gives it a
+/// certificate signature, `cargo build` rewrites it), so the test re-signs its own copy ad hoc
+/// (no keychain involved) and retries when it caught a half-written file.
+fn ad_hoc_copy_of_lh(dest: &std::path::Path) {
+    let mut last = String::new();
+    for _ in 0..20 {
+        std::fs::copy(env!("CARGO_BIN_EXE_lh"), dest).unwrap();
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let out = std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(dest)
+            .output()
+            .unwrap();
+        if out.status.success() {
+            return;
+        }
+        last = String::from_utf8_lossy(&out.stderr).into_owned();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    panic!("cannot make an ad-hoc signed copy of lh: {last}");
+}
+
 /// dev-signing "Ad-hoc daemon as a service": a service definition in `$LH_HOME/service` runs an
-/// ad-hoc signed `lhd` (a copy of the cargo-built `lh`), so `signing` warns with the fix. Only
-/// reads the OS service state; nothing is loaded. On Linux the check is "not applicable".
+/// ad-hoc signed `lhd` (an ad-hoc signed copy of the cargo-built `lh`), so `signing` warns
+/// with the fix. Only reads the OS service state; nothing is loaded. On Linux the check is
+/// "not applicable".
 #[test]
 fn ad_hoc_daemon_as_a_service() {
     use lh_platform::autostart::{ServiceConfig, definition, file_name};
@@ -174,7 +200,7 @@ fn ad_hoc_daemon_as_a_service() {
     let home = tempfile::tempdir().unwrap();
     let lhd = home.path().join("bin/lhd");
     std::fs::create_dir_all(lhd.parent().unwrap()).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_lh"), &lhd).unwrap();
+    ad_hoc_copy_of_lh(&lhd);
     let os = Os::current();
     let cfg = ServiceConfig {
         lhd: lhd.clone(),
@@ -190,7 +216,8 @@ fn ad_hoc_daemon_as_a_service() {
     let msg = c["message"].as_str().unwrap();
     if os == Os::Macos {
         assert_eq!(c["status"], "warn", "{c}");
-        assert!(msg.contains("scripts/dev-sign.sh"), "{msg}");
+        assert!(msg.contains("lh service update"), "{msg}");
+        assert!(msg.contains("scripts/dev-cert.sh"), "{msg}");
         assert!(
             msg.contains(&lhd.display().to_string()) || msg.contains("lhd"),
             "{msg}"

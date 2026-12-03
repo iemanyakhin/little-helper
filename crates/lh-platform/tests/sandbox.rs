@@ -1,6 +1,7 @@
 //! platform-sandbox scenarios on the host OS: real `sandbox-exec` on macOS, real `bwrap` on
 //! Linux. When the mechanism is missing or blocked (e.g. user namespaces disabled on a CI
-//! runner) the tests print why and pass without running anything.
+//! runner) the tests print why and pass without running anything, unless
+//! `LH_REQUIRE_SANDBOX=1` (set in CI), which turns a missing sandbox into a failure.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -12,6 +13,9 @@ fn mechanism() -> Option<Mechanism> {
     match sandbox::probe() {
         Ok(m) => Some(m),
         Err(e) => {
+            if std::env::var("LH_REQUIRE_SANDBOX").is_ok_and(|v| v == "1") {
+                panic!("LH_REQUIRE_SANDBOX=1 but no usable sandbox on this machine: {e}");
+            }
             eprintln!("SKIPPED: no usable sandbox on this machine: {e}");
             None
         }
@@ -230,4 +234,86 @@ async fn limits_wrapper_keeps_the_command_text() {
     assert_eq!(o.exit_code, Some(0), "{o:?}");
     assert!(o.stdout.contains("a b $HOME"), "{o:?}");
     assert!(o.stdout.contains("20"), "{o:?}");
+}
+
+/// platform-sandbox "Secret file names are masked in every readable folder on Linux" (and
+/// denied by name on macOS): a secret file in a readable root outside the working folder stays
+/// unreadable, ordinary files there are readable.
+#[tokio::test]
+async fn secret_names_denied_in_other_readable_roots() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let other = f.home.join("other-root");
+    std::fs::create_dir_all(other.join("proj/conf")).unwrap();
+    std::fs::write(other.join("proj/conf/.env"), "API_KEY=SECRET_VALUE").unwrap();
+    std::fs::write(other.join("proj/server.pem"), "PEM MATERIAL").unwrap();
+    std::fs::write(other.join("proj/readme.txt"), "PUBLIC TEXT").unwrap();
+    let mut p = read_only(&f);
+    p.readable = Some(vec![f.work.clone(), other.clone()]);
+    p.deny_names = lh_platform::paths::SECRET_FILE_NAMES
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let cmd = format!(
+        "cat '{0}/proj/readme.txt'; cat '{0}/proj/conf/.env'; cat '{0}/proj/server.pem'",
+        other.display()
+    );
+    let o = sandbox::run(&m, &p, &cmd).await.unwrap();
+    assert!(o.stdout.contains("PUBLIC TEXT"), "{o:?}");
+    assert!(!o.stdout.contains("SECRET_VALUE"), "{o:?}");
+    assert!(!o.stdout.contains("PEM MATERIAL"), "{o:?}");
+}
+
+/// platform-sandbox "Installed skills are readable": a script in a read exception inside a
+/// denied folder can be read and run, cannot be changed, and secret names inside stay denied.
+#[tokio::test]
+async fn skill_scripts_readable_inside_denied_data_folder() {
+    let Some(m) = mechanism() else { return };
+    let f = fixture();
+    let data = f.home.join("data");
+    let skills = data.join("skills");
+    std::fs::create_dir_all(skills.join("hello/scripts")).unwrap();
+    std::fs::write(data.join("vault.json"), "VAULT SECRET").unwrap();
+    std::fs::write(skills.join("hello/.env"), "API_KEY=SECRET_VALUE").unwrap();
+    let script = skills.join("hello/scripts/hello.sh");
+    std::fs::write(&script, "#!/bin/sh\necho HELLO FROM SKILL\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for read_only_mode in [true, false] {
+        let mut p = if read_only_mode {
+            read_only(&f)
+        } else {
+            policy(&f)
+        };
+        p.deny_read.push(data.clone());
+        p.read_exceptions = vec![skills.clone()];
+        p.deny_names = vec![".env".into()];
+        let cmd = format!(
+            "'{s}'; cat '{d}/vault.json'; cat '{k}/hello/.env'; echo x >> '{s}'",
+            s = script.display(),
+            d = data.display(),
+            k = skills.display()
+        );
+        let o = sandbox::run(&m, &p, &cmd).await.unwrap();
+        assert!(
+            o.stdout.contains("HELLO FROM SKILL"),
+            "{read_only_mode}: {o:?}"
+        );
+        assert!(
+            !o.stdout.contains("VAULT SECRET"),
+            "{read_only_mode}: {o:?}"
+        );
+        assert!(
+            !o.stdout.contains("SECRET_VALUE"),
+            "{read_only_mode}: {o:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&script).unwrap(),
+            "#!/bin/sh\necho HELLO FROM SKILL\n",
+            "{read_only_mode}: the skill script was changed"
+        );
+    }
 }

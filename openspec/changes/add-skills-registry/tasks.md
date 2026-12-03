@@ -24,4 +24,4 @@
 
 - [x] 5.1 fmt, clippy -D warnings, `cargo test --workspace`, `openspec validate --all --strict`
 - [ ] 5.2 Live check (user, after `lh service update`): `lh skills list` shows sources `claude` (~/.claude/skills) and `codex`; `lh skills add codex` installs `export-to-lor`; `lh skills add github:iemanyakhin/little-helper-skills/.agents/skills` installs the four skills with a commit; in `lh chat` ask «проведи еженедельный обзор» and check that the model calls `skill_read weekly-review-coach`; `lh skills rm export-to-lor`
-- [ ] 5.3 Follow-up: skill scripts live in the data folder, which the shell sandbox denies (secret deny-list); decide whether to allow read-only `<data>/skills` in the sandbox profile
+- [x] 5.3 Follow-up: skill scripts live in the data folder, which the shell sandbox denies (secret deny-list); resolved by fix-known-issues-2026-12 (read-only `<data>/skills` as a sandbox read exception)

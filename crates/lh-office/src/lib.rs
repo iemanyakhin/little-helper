@@ -8,8 +8,9 @@
 //! file and refines spreadsheet rows to the cell ([`refine`]).
 //!
 //! Formats: XLSX/XLSM/XLS/ODS (calamine: cached values and formulas), DOCX and PPTX (zip +
-//! quick-xml), PDF (pdf-extract, `pdftotext` when installed as a fallback), CSV/TSV, Markdown
-//! and plain text (UTF-8, or Windows-1251 when the bytes are not UTF-8).
+//! quick-xml), PDF (pdf-extract, `pdftotext` when installed as a fallback, OCR for pages without
+//! a text layer), images through OCR ([`ocr`]: Apple Vision on macOS, else Tesseract), CSV/TSV,
+//! Markdown and plain text (UTF-8, or Windows-1251 when the bytes are not UTF-8).
 //!
 //! Limits ([`Limits`]): file size, total characters (the rest is cut with a note) and a wall
 //! clock budget; a read that overruns the budget fails with [`Error::Timeout`].
@@ -20,6 +21,7 @@ pub mod edit;
 pub mod fixtures;
 #[cfg(feature = "fixtures")]
 pub mod fixtures_rich;
+pub mod ocr;
 mod ooxml;
 mod pdf;
 mod pptx;
@@ -46,6 +48,8 @@ pub enum Format {
     Csv,
     Markdown,
     Text,
+    /// A picture (PNG, JPEG, TIFF, HEIC…), read only through OCR; never indexed.
+    Image,
 }
 
 impl Format {
@@ -62,11 +66,13 @@ impl Format {
             "csv" | "tsv" => Format::Csv,
             "md" | "markdown" => Format::Markdown,
             "txt" | "text" => Format::Text,
+            e if ocr::IMAGE_EXTENSIONS.contains(&e) => Format::Image,
             _ => return None,
         })
     }
 
-    /// The kind shown in filters: `spreadsheet`, `document`, `presentation`, `pdf`, `text`.
+    /// The kind shown in filters: `spreadsheet`, `document`, `presentation`, `pdf`, `text`
+    /// (`image` for pictures, which the file index skips, so it is not in [`KINDS`]).
     pub fn kind(self) -> &'static str {
         match self {
             Format::Xlsx | Format::Xls | Format::Ods | Format::Csv => "spreadsheet",
@@ -74,6 +80,7 @@ impl Format {
             Format::Pptx => "presentation",
             Format::Pdf => "pdf",
             Format::Markdown | Format::Text => "text",
+            Format::Image => "image",
         }
     }
 
@@ -88,6 +95,7 @@ impl Format {
             Format::Csv => "csv",
             Format::Markdown => "md",
             Format::Text => "txt",
+            Format::Image => "image",
         }
     }
 }
@@ -112,6 +120,8 @@ pub enum Locator {
     Notes { slide: u32 },
     /// A PDF page (1-based).
     Page { page: u32 },
+    /// A PDF page or an image (page 1) whose text was recognized by OCR: «стр. N (OCR)».
+    OcrPage { page: u32 },
     /// A paragraph of a Word document (1-based among non-empty body paragraphs), with the
     /// heading it is under.
     Paragraph {
@@ -141,7 +151,7 @@ impl Locator {
             Locator::Cells { sheet: None, range } => range.clone(),
             Locator::Slide { slide, .. } => format!("slide {slide}"),
             Locator::Notes { slide } => format!("notes {slide}"),
-            Locator::Page { page } => format!("page {page}"),
+            Locator::Page { page } | Locator::OcrPage { page } => format!("page {page}"),
             Locator::Paragraph { paragraph, .. } => format!("paragraph {paragraph}"),
             Locator::Table {
                 table,
@@ -197,6 +207,13 @@ impl Locator {
                     format!("p. {page}")
                 }
             }
+            Locator::OcrPage { page } => {
+                if ru {
+                    format!("стр. {page} (OCR)")
+                } else {
+                    format!("p. {page} (OCR)")
+                }
+            }
             Locator::Paragraph { paragraph, section } => sec(
                 section,
                 if ru {
@@ -236,11 +253,19 @@ impl Locator {
         format!("{name}, {}", self.label(lang))
     }
 
+    /// The page of a PDF page or OCR locator.
+    pub fn page_number(&self) -> Option<u32> {
+        match self {
+            Locator::Page { page } | Locator::OcrPage { page } => Some(*page),
+            _ => None,
+        }
+    }
+
     /// The slide, page or 1-based "unit" number used by selectors.
     fn number(&self) -> Option<u32> {
         match self {
             Locator::Slide { slide, .. } | Locator::Notes { slide } => Some(*slide),
-            Locator::Page { page } => Some(*page),
+            Locator::Page { page } | Locator::OcrPage { page } => Some(*page),
             Locator::Paragraph { paragraph, .. } => Some(*paragraph),
             Locator::Table { table, .. } => Some(*table),
             Locator::Lines { start, .. } => Some(*start),
@@ -453,6 +478,7 @@ pub fn read_now(path: &Path, format: Format, limits: &Limits) -> Result<Document
         Format::Csv => text::read_csv(path, &mut sink)?,
         Format::Markdown => text::read_text(path, true, &mut sink)?,
         Format::Text => text::read_text(path, false, &mut sink)?,
+        Format::Image => pdf::read_image(path, &mut sink)?,
     }
     Ok(Document {
         path: path.to_path_buf(),

@@ -81,12 +81,18 @@ pub struct Policy {
     pub max_file_bytes: Option<u64>,
     /// Secret file names (`*` wildcards, e.g. `.env`, `*.pem`) that must not be readable
     /// anywhere. Seatbelt matches them by regex; bwrap masks the matching files found under the
-    /// working folder (at most [`NAME_SCAN_LIMIT`] entries are scanned).
+    /// working folder, the [`Policy::readable`] paths, the writable paths and the
+    /// [`Policy::read_exceptions`] (see [`name_scan_dirs`]; at most [`NAME_SCAN_LIMIT`] entries
+    /// in total, the working folder first).
     pub deny_names: Vec<String>,
+    /// Folders inside [`Policy::deny_read`] that stay readable (and executable) but never
+    /// writable, e.g. the installed skills under the Little Helper data folder. Secret file
+    /// names inside them stay unreadable.
+    pub read_exceptions: Vec<PathBuf>,
 }
 
-/// Directory entries scanned under the working folder for [`Policy::deny_names`] on Linux.
-pub const NAME_SCAN_LIMIT: usize = 20_000;
+/// Directory entries scanned for [`Policy::deny_names`] on Linux, over all scanned folders.
+pub const NAME_SCAN_LIMIT: usize = 50_000;
 
 impl Policy {
     /// Defaults: no extra writable paths, no network, 120 s, 16 KiB per stream.
@@ -104,6 +110,7 @@ impl Policy {
             cpu_seconds: None,
             max_file_bytes: None,
             deny_names: Vec::new(),
+            read_exceptions: Vec::new(),
         }
     }
 
@@ -346,32 +353,58 @@ pub fn name_matches(pattern: &str, n: &str) -> bool {
     go(pattern.as_bytes(), n.as_bytes())
 }
 
-/// Files under `dir` whose names match one of `names` (not following symlinks), scanning at
-/// most `limit` entries.
-fn files_named(dir: &Path, names: &[String], limit: usize) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    let mut seen = 0usize;
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            seen += 1;
-            if seen > limit {
-                return out;
-            }
-            let Ok(ft) = e.file_type() else { continue };
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if ft.is_dir() {
-                stack.push(e.path());
-            } else if names.iter().any(|p| name_matches(p, &name)) {
-                out.push(e.path());
-            }
+/// Folders bwrap scans for [`Policy::deny_names`], in order: the working folder, then the
+/// [`Policy::readable`] paths, the writable paths and the [`Policy::read_exceptions`] (real
+/// paths; a folder inside an earlier one is dropped). The per-call temp dir starts empty.
+pub fn name_scan_dirs(policy: &Policy) -> Vec<PathBuf> {
+    let mut candidates = vec![real(&policy.workdir)];
+    if let Some(r) = &policy.readable {
+        candidates.extend(r.iter().map(|p| real(p)));
+    }
+    candidates.extend(policy.writable.iter().map(|p| real(p)));
+    candidates.extend(policy.read_exceptions.iter().map(|p| real(p)));
+    let mut out: Vec<PathBuf> = Vec::new();
+    for c in candidates {
+        if !out.iter().any(|o| c.starts_with(o)) {
+            out.push(c);
         }
     }
     out
+}
+
+/// Files under `dirs` whose names match one of `names` (not following symlinks), scanning at
+/// most `limit` entries over all folders; a folder already scanned as an earlier entry of
+/// `dirs` is not entered again. The flag is `true` when the limit cut the scan short.
+fn files_named(dirs: &[PathBuf], names: &[String], limit: usize) -> (Vec<PathBuf>, bool) {
+    let mut out = Vec::new();
+    let mut seen = 0usize;
+    for (i, dir) in dirs.iter().enumerate() {
+        let done = &dirs[..i];
+        let mut stack = vec![dir.clone()];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                seen += 1;
+                if seen > limit {
+                    return (out, true);
+                }
+                let Ok(ft) = e.file_type() else { continue };
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if ft.is_dir() {
+                    let p = e.path();
+                    if !done.contains(&p) {
+                        stack.push(p);
+                    }
+                } else if names.iter().any(|p| name_matches(p, &name)) {
+                    out.push(e.path());
+                }
+            }
+        }
+    }
+    (out, false)
 }
 
 /// The Seatbelt profile for `policy` with per-call temp dir `tmp` (design §6). Deny by default;
@@ -435,14 +468,38 @@ pub fn seatbelt_profile(policy: &Policy, tmp: &Path) -> String {
             }
         }
     }
-    if !denied.is_empty() || !policy.deny_names.is_empty() {
-        let mut list: String = denied
+    if !denied.is_empty() {
+        let list: String = denied
             .iter()
             .map(|d| format!(" (subpath {})", sb_str(d)))
             .collect();
-        for n in &policy.deny_names {
-            list.push_str(&format!(" (regex #\"{}\")", name_regex(n)));
+        p.push_str(&format!(
+            "(deny file-read*{list})\n(deny file-write*{list})\n"
+        ));
+    }
+    // Read-only exceptions inside denied folders (installed skills), then the secret names,
+    // which win over everything before them.
+    let mut exceptions: Vec<PathBuf> = Vec::new();
+    for e in &policy.read_exceptions {
+        for v in [e.clone(), real(e)] {
+            if !exceptions.contains(&v) {
+                exceptions.push(v);
+            }
         }
+    }
+    if !exceptions.is_empty() {
+        let list: String = exceptions
+            .iter()
+            .map(|d| format!(" (subpath {})", sb_str(d)))
+            .collect();
+        p.push_str(&format!("(allow file-read*{list})\n"));
+    }
+    if !policy.deny_names.is_empty() {
+        let list: String = policy
+            .deny_names
+            .iter()
+            .map(|n| format!(" (regex #\"{}\")", name_regex(n)))
+            .collect();
         p.push_str(&format!(
             "(deny file-read*{list})\n(deny file-write*{list})\n"
         ));
@@ -504,8 +561,23 @@ pub fn bwrap_args(policy: &Policy, tmp: &Path) -> Vec<OsString> {
             push(&["--ro-bind".as_ref(), "/dev/null".as_ref(), d.as_os_str()]);
         }
     }
+    // Exceptions are bound read-only over the masked folders (later mounts win).
+    for e in &policy.read_exceptions {
+        let e = real(e);
+        if e.is_dir() {
+            push(&["--ro-bind".as_ref(), e.as_os_str(), e.as_os_str()]);
+        }
+    }
     if !policy.deny_names.is_empty() {
-        for f in files_named(&real(&policy.workdir), &policy.deny_names, NAME_SCAN_LIMIT) {
+        let (files, cut) =
+            files_named(&name_scan_dirs(policy), &policy.deny_names, NAME_SCAN_LIMIT);
+        if cut {
+            tracing::warn!(
+                limit = NAME_SCAN_LIMIT,
+                "sandbox: secret file name scan stopped at the entry limit; files named like secrets beyond it stay readable"
+            );
+        }
+        for f in files {
             push(&["--ro-bind".as_ref(), "/dev/null".as_ref(), f.as_os_str()]);
         }
     }
@@ -848,8 +920,100 @@ mod tests {
         std::fs::create_dir_all(t.path().join("a/b")).unwrap();
         std::fs::write(t.path().join("a/b/.env"), "K=V").unwrap();
         std::fs::write(t.path().join("a/ok.txt"), "x").unwrap();
-        let found = files_named(t.path(), &p.deny_names, 100);
+        let (found, cut) = files_named(&[t.path().to_path_buf()], &p.deny_names, 100);
         assert_eq!(found, vec![t.path().join("a/b/.env")]);
+        assert!(!cut);
+        let (_, cut) = files_named(&[t.path().to_path_buf()], &p.deny_names, 2);
+        assert!(cut, "the entry limit is reported");
+    }
+
+    /// platform-sandbox "Secret file names are masked in every readable folder on Linux":
+    /// the scan covers the working folder and the other readable roots, each folder once.
+    #[test]
+    fn secret_names_masked_in_every_readable_root() {
+        let t = tempfile::tempdir().unwrap();
+        let base = real(t.path());
+        let work = base.join("root1/work");
+        let other = base.join("root2");
+        std::fs::create_dir_all(work.join("sub")).unwrap();
+        std::fs::create_dir_all(other.join("deep/er")).unwrap();
+        std::fs::write(work.join("sub/.env"), "K=V").unwrap();
+        std::fs::write(base.join("root1/server.pem"), "PEM").unwrap();
+        std::fs::write(other.join("deep/er/id_ed25519"), "KEY").unwrap();
+        std::fs::write(other.join("deep/notes.txt"), "x").unwrap();
+        let mut p = Policy::new(&work);
+        p.workdir_read_only = true;
+        // root1 contains the working folder; root2 is elsewhere; a nested root is dropped
+        p.readable = Some(vec![base.join("root1"), other.clone(), other.join("deep")]);
+        p.deny_names = crate::paths::SECRET_FILE_NAMES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            name_scan_dirs(&p),
+            vec![work.clone(), base.join("root1"), other.clone()]
+        );
+        let s: Vec<String> = bwrap_args(&p, Path::new("/nonexistent/tmp"))
+            .into_iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let s = s.join(" ");
+        for f in [
+            work.join("sub/.env"),
+            base.join("root1/server.pem"),
+            other.join("deep/er/id_ed25519"),
+        ] {
+            let mask = format!("--ro-bind /dev/null {}", f.display());
+            assert_eq!(s.matches(&mask).count(), 1, "{mask} in {s}");
+        }
+        assert!(!s.contains("notes.txt"), "{s}");
+    }
+
+    /// platform-sandbox "Installed skills are readable": an exception inside a denied folder is
+    /// readable (Seatbelt: allowed after the deny, before the secret names; bwrap: bound after
+    /// the mask) and never writable.
+    #[test]
+    fn read_exceptions_shapes() {
+        let t = tempfile::tempdir().unwrap();
+        let data = real(t.path()).join("data");
+        let skills = data.join("skills");
+        std::fs::create_dir_all(skills.join("pdf/scripts")).unwrap();
+        std::fs::write(skills.join("pdf/.env"), "K=V").unwrap();
+        let mut p = Policy::new("/nonexistent/work");
+        p.deny_read = vec![data.clone()];
+        p.read_exceptions = vec![skills.clone()];
+        p.deny_names = vec![".env".into()];
+        let s = seatbelt_profile(&p, Path::new("/nonexistent/tmp"));
+        let deny = s
+            .find(&format!("(deny file-read* (subpath {})", sb_str(&data)))
+            .unwrap();
+        let allow = s
+            .find(&format!("(allow file-read* (subpath {})", sb_str(&skills)))
+            .unwrap();
+        let names = s.find("(deny file-read* (regex").unwrap();
+        assert!(deny < allow && allow < names, "{s}");
+        assert!(
+            !s.lines()
+                .any(|l| l.starts_with("(allow file-write*") && l.contains("skills")),
+            "{s}"
+        );
+        let a: Vec<String> = bwrap_args(&p, Path::new("/nonexistent/tmp"))
+            .into_iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let a = a.join(" ");
+        let mask = a.find(&format!("--tmpfs {}", data.display())).unwrap();
+        let bind = a
+            .find(&format!("--ro-bind {0} {0}", skills.display()))
+            .unwrap();
+        let env = a
+            .find(&format!(
+                "--ro-bind /dev/null {}",
+                skills.join("pdf/.env").display()
+            ))
+            .unwrap();
+        assert!(mask < bind && bind < env, "{a}");
+        assert!(!a.contains(&format!("--bind {}", skills.display())), "{a}");
     }
 
     #[test]
