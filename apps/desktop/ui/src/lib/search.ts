@@ -33,6 +33,28 @@ export interface SearchResponse {
   indexing: boolean
 }
 
+/** One found thing of the unified search (`search_all`, lh-proto `search`). */
+export interface SearchAllItem {
+  /** `person`, `fact`, `thread`, `task`, `project`, `goal`, `workspace`, `document`. */
+  kind: string
+  id: string
+  title: string
+  subtitle?: string | null
+  private?: boolean
+}
+
+export interface SearchAllGroup {
+  id: string
+  title: string
+  items: SearchAllItem[]
+  total: number
+}
+
+export interface SearchAll {
+  query: string
+  groups: SearchAllGroup[]
+}
+
 export interface IndexRoot {
   path: string
   source: 'settings' | 'project'
@@ -61,6 +83,7 @@ export interface IndexStatus {
 declare module '@/lib/api' {
   interface Commands {
     search_query: [{ query: string; project?: string | null; kinds?: string[] }, SearchResponse]
+    search_all: [{ query: string; limit?: number }, SearchAll]
     index_status: [undefined, IndexStatus]
     index_add_root: [{ path: string }, IndexStatus]
     index_remove_root: [{ path: string }, IndexStatus]

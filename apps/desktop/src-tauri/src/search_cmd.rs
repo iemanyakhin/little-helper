@@ -17,6 +17,15 @@ pub async fn search_query(
 }
 
 #[tauri::command]
+pub async fn search_all(
+    core: State<'_, Core>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<lh_proto::search::SearchAll> {
+    core.search_all(&query, limit).await
+}
+
+#[tauri::command]
 pub async fn index_status(core: State<'_, Core>) -> Result<IndexStatus> {
     core.index_status().await
 }

@@ -319,7 +319,7 @@ async fn approval_via_callback() {
         .call_tools(&[("w1", "note_write", json!({"text": "привет"}))]);
     let (id, body) = approval_message(&mock).await;
     assert!(
-        text(&body).starts_with("Разрешить «note_write»?"),
+        text(&body).starts_with("Разрешить «Записать заметку»?"),
         "{}",
         text(&body)
     );
@@ -407,11 +407,12 @@ async fn model_unavailable() {
         .next()
         .await
         .fail(ErrorKind::Network, "connection refused");
-    let t = wait_text(&mock, |t| t.starts_with("Модель сейчас недоступна")).await;
+    let t = wait_text(&mock, |t| t.starts_with("Нет связи с сервисом модели")).await;
     assert_eq!(
         t,
-        "Модель сейчас недоступна (network), ответа нет. Попробуйте позже."
+        "Нет связи с сервисом модели. Проверьте интернет и повторите через минуту."
     );
+    assert!(!t.contains("network"), "no raw class in the reply: {t}");
     // no model configured at all
     let mock2 = Mock::start("lh_test_bot").await;
     let _h2 = start(&mock2, NO_MODEL).await;
@@ -431,7 +432,8 @@ async fn model_unavailable() {
     let end = Instant::now() + WAIT;
     loop {
         if mock3.sent_to(OWNER).iter().any(|b| {
-            text(b) == "The model is unavailable right now (auth); no answer. Try again later."
+            text(b)
+                == "The model refused access: the key is wrong or the sign-in expired. Sign in again or replace the key in Settings."
         }) {
             break;
         }

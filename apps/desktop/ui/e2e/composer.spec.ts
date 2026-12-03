@@ -48,7 +48,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(menu.getByRole('option', { name: /note_write/ })).toHaveAttribute('aria-selected', 'true')
     await input.press('Enter')
     const chips = page.getByRole('list', { name: 'Приложено к сообщению' })
-    await expect(chips).toContainText('Инструмент: note_write')
+    await expect(chips).toContainText('Инструмент: Записать заметку')
 
     // `@` picker: groups, a locked private fact, a task chip
     await input.pressSequentially('позвони @теле')

@@ -44,9 +44,10 @@ describe('Outdated service', () => {
   })
 
   it('maps the daemon unknown route to the hint', () => {
-    expect(commandError({ code: 'not_found', message: 'unknown route' })).toBe(HINT)
-    expect(commandError({ code: 'service_outdated', message: 'x' })).toBe(HINT)
-    expect(commandError({ code: 'not_found', message: 'no such goal' })).toBe('[not_found] no such goal')
+    const outdated = 'Служба помощника старее приложения — этой функции в ней ещё нет. Обновите службу.'
+    expect(commandError({ code: 'not_found', message: 'unknown route' })).toBe(outdated)
+    expect(commandError({ code: 'service_outdated', message: 'x' })).toBe(outdated)
+    expect(commandError({ code: 'not_found', message: 'no such goal' })).toBe('Не нашёл: возможно, это удалили или переименовали. Обновите список и выберите заново.')
     expect(isOutdated({ code: 'not_found', message: 'no such goal' })).toBe(false)
     expect(missingFor('projects', ['workspaces'])).toBe('workspaces')
     expect(missingFor('chat', ['workspaces'])).toBeNull()

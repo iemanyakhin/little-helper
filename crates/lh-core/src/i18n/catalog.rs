@@ -251,18 +251,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "telegram.chat_no_model",
-        "Ассистенту не задана модель: выберите её в приложении или lh models default <провайдер/модель>.",
-        "The assistant has no model: pick one in the app or run lh models default <provider/model>.",
-    ),
-    (
-        "telegram.chat_unavailable",
-        "Модель сейчас недоступна ({class}), ответа нет. Попробуйте позже.",
-        "The model is unavailable right now ({class}); no answer. Try again later.",
-    ),
-    (
-        "telegram.chat_limit",
-        "Ответ прерван: сработал лимит хода (agent.* в settings.yaml).",
-        "The answer was cut off by a turn limit (agent.* in settings.yaml).",
+        "Ассистенту не задана модель: войдите через ChatGPT или выберите модель в приложении (Настройки).",
+        "The assistant has no model: sign in with ChatGPT or pick a model in the app (Settings).",
     ),
     (
         "telegram.chat_stopped",
@@ -271,8 +261,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "telegram.chat_error",
-        "Не получилось ответить из-за ошибки Little Helper; подробности в журнале lhd.",
-        "Could not answer because of a Little Helper error; see the lhd log.",
+        "Не получилось ответить: что-то пошло не так внутри помощника. Повторите; если повторяется — откройте приложение.",
+        "Could not answer: something went wrong inside the assistant. Try again; if it keeps happening, open the app.",
     ),
     (
         "telegram.chat_empty",
@@ -341,8 +331,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "telegram.captured_note",
-        "Сохранено как заметка: {text}\nМодуль «Продуктивность и цели» выключен — включите его, чтобы разбирать входящие (lh module enable productivity).",
-        "Saved as a note: {text}\nThe «Productivity and goals» module is off — turn it on to process the Inbox (lh module enable productivity).",
+        "Сохранено как заметка: {text}\nМодуль «Продуктивность и цели» выключен — включите его в приложении (Настройки → Модули), чтобы разбирать входящие.",
+        "Saved as a note: {text}\nThe «Productivity and goals» module is off — turn it on in the app (Settings → Modules) to process the Inbox.",
     ),
     (
         "telegram.inbox_empty",
@@ -367,8 +357,8 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "telegram.not_saved",
-        "Не сохранилось из-за ошибки Little Helper; подробности в журнале lhd.",
-        "Not saved because of a Little Helper error; see the lhd log.",
+        "Не сохранилось: что-то пошло не так внутри помощника. Повторите; если повторяется — откройте приложение.",
+        "Not saved: something went wrong inside the assistant. Try again; if it keeps happening, open the app.",
     ),
     (
         "telegram.brief_unavailable",
@@ -377,13 +367,13 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     (
         "telegram.brief_module_off",
-        "Сводка — часть модуля «Продуктивность и цели», он выключен. Включить: lh module enable productivity",
-        "The brief is part of the «Productivity and goals» module, which is off. Turn it on: lh module enable productivity",
+        "Сводка — часть модуля «Продуктивность и цели», он выключен. Включите его в приложении: Настройки → Модули.",
+        "The brief is part of the «Productivity and goals» module, which is off. Turn it on in the app: Settings → Modules.",
     ),
     (
         "telegram.brief_failed",
-        "Сводка не собралась; подробности в журнале lhd.",
-        "The brief could not be built; see the lhd log.",
+        "Сводка не собралась. Повторите позже; если повторяется — откройте приложение.",
+        "The brief could not be built. Try again later; if it keeps happening, open the app.",
     ),
     (
         "telegram.test_message",

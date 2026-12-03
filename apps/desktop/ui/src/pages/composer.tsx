@@ -7,6 +7,7 @@ import * as c from '@/lib/chat/composer'
 import { cn } from '@/lib/utils'
 import { pj, type Workspace } from '@/lib/workspaces'
 import { t } from '@/strings'
+import { toolName } from '@/lib/tools'
 
 /** What the composer sends: text plus the chips (composer-context). */
 export interface Outgoing {
@@ -255,7 +256,7 @@ export function Composer({ threadId, model, catalog, disabled, onSend, onCommand
       {(chips.length > 0 || toolHint) && (
         <ul className="composer-chips" aria-label={t.composerChipsLabel}>
           {toolHint && (
-            <ChipView label={t.composerToolChip(toolHint)} kind="tool" onRemove={() => setToolHint(null)} />
+            <ChipView label={t.composerToolChip(toolName(toolHint))} kind="tool" onRemove={() => setToolHint(null)} />
           )}
           {chips.map((x) => (
             <ChipView

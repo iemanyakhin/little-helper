@@ -1303,7 +1303,7 @@ mod tests {
         );
         let off = capture_reply(&item("позвонить Олегу", None), false, Lang::Ru);
         assert!(
-            off.contains("заметка") && off.contains("lh module enable productivity"),
+            off.contains("заметка") && off.contains("Настройки → Модули"),
             "{off}"
         );
         let long = "а".repeat(100) + "\nвторая строка";

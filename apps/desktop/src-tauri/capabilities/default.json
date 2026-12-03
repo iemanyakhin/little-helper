@@ -100,6 +100,7 @@
     "allow-set-thread-workspace",
     "allow-workspace-open",
     "allow-search-query",
+    "allow-search-all",
     "allow-index-status",
     "allow-index-add-root",
     "allow-index-remove-root",

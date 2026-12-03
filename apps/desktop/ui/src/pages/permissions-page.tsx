@@ -6,6 +6,7 @@ import { toast } from '@/components/ui/toast'
 import { invoke, type ToolPermission } from '@/lib/api'
 import { commandError, shortTime } from '@/lib/chat/format'
 import { t } from '@/strings'
+import { toolName } from '@/lib/tools'
 
 /** The approval rule of a tool (spec: agent-loop): reads run, writes ask, some always ask. */
 export function policy(p: ToolPermission): keyof typeof t.policy {
@@ -23,7 +24,7 @@ export function PermissionsPage() {
       setRevokeError(null)
       await invoke('revoke_grant', { threadId, tool })
       setData((d) => d && { ...d, grants: d.grants.filter((g) => !(g.thread_id === threadId && g.tool === tool)) })
-      toast({ title: t.permissionsRevoked(tool) })
+      toast({ title: t.permissionsRevoked(toolName(tool)) })
     } catch (e) {
       setRevokeError(commandError(e))
     }
@@ -91,7 +92,10 @@ export function PermissionsPage() {
                   const pol = policy(p)
                   return (
                     <tr key={p.name} data-testid="tool-permission">
-                      <Td className="font-mono">{p.name}</Td>
+                      <Td>
+                        {toolName(p.name)}
+                        <span className="ml-2 font-mono text-small text-fg-2">{p.name}</span>
+                      </Td>
                       <Td>{t.risk[p.risk] ?? p.risk}</Td>
                       <Td>
                         <Badge variant={pol === 'auto' ? 'success' : pol === 'ask' ? 'info' : 'warning'}>{t.policy[pol]}</Badge>

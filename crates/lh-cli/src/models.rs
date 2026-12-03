@@ -16,7 +16,10 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 }
 
 fn model_fail(e: &ModelError) -> ExitCode {
-    eprintln!("error [{}]: {}", e.kind, e.message);
+    eprintln!(
+        "{}",
+        crate::lang::error_lines(crate::lang::cached(), e.kind.as_str(), &e.message)
+    );
     ExitCode::from(1)
 }
 

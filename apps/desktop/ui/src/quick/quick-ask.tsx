@@ -8,6 +8,7 @@ import { commandError, errorText } from '@/lib/chat/format'
 import { quickSend } from '@/lib/chat/quickask'
 import * as stream from '@/lib/chat/stream'
 import { t } from '@/strings'
+import { toolName } from '@/lib/tools'
 
 /**
  * Quick ask window (desktop-app "Quick ask window", "First-run default model"): one input;
@@ -77,7 +78,7 @@ export function QuickAsk() {
       : err
         ? errorText(err.errorClass, err.message)
         : approvals.length
-          ? t.quickApproval(approvals[0].tool)
+          ? t.quickApproval(toolName(approvals[0].tool))
           : v.connection === 'reconnecting'
             ? t.reconnecting
             : stream.running(v)

@@ -183,7 +183,10 @@ fn plan_scope_not_granted() {
         .assert()
         .failure();
     let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
-    assert!(stderr.contains("error [auth]"), "{stderr}");
+    assert!(
+        stderr.contains("[auth]") && stderr.contains("Модель не пустила"),
+        "{stderr}"
+    );
     assert!(stderr.contains("lh login chatgpt"), "{stderr}");
     assert!(m.requests().is_empty());
 }
@@ -335,7 +338,7 @@ fn usage_limit_message() {
         .failure();
     let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
     assert!(
-        stderr.contains("error [rate_limit]: Usage limit reached"),
+        stderr.contains("[rate_limit] Usage limit reached"),
         "{stderr}"
     );
     assert!(
