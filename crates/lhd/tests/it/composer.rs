@@ -290,7 +290,7 @@ async fn module_gated_commands_hidden() {
     let h = start(false).await;
     let c: ComposerCommands = ok(h.get("/v1/composer/commands").send().await.unwrap()).await;
     let names: Vec<&str> = c.commands.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["capture", "remember", "model"]);
+    assert_eq!(names, ["capture", "remember", "model", "say"]);
     assert!(c.tools.iter().any(|t| t.name == "note_write"));
     assert!(
         !c.tools.iter().any(|t| t.name.starts_with("task")),

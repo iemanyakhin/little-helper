@@ -260,6 +260,15 @@ pub const ERRORS: &[HumanError] = &[
         "Link Telegram: lh telegram pair.",
     ),
     e(
+        "no_voice",
+        "На этом компьютере нет голоса для озвучивания.",
+        "This computer has no voice to read aloud.",
+        "На Linux установите espeak-ng или Piper. На Mac проверьте голоса в «Системные настройки → Универсальный доступ → Устный контент».",
+        "On Linux install espeak-ng or Piper. On a Mac check the voices in System Settings → Accessibility → Spoken Content.",
+        "Linux: sudo apt install espeak-ng (или Piper и speech.piper_model). macOS: say -v '?' покажет голоса.",
+        "Linux: sudo apt install espeak-ng (or Piper and speech.piper_model). macOS: say -v '?' lists the voices.",
+    ),
+    e(
         "not_found",
         "Не нашёл: возможно, это удалили или переименовали.",
         "Not found: it may have been deleted or renamed.",
@@ -285,6 +294,15 @@ pub const ERRORS: &[HumanError] = &[
         "Start it: without it there are no answers, briefs or reminders.",
         "Запустите службу: lhd (или при входе: lh service install).",
         "Start the service: lhd (or at login: lh service install).",
+    ),
+    e(
+        "nothing_to_say",
+        "Нечего озвучить: в тексте только код, таблицы или ссылки.",
+        "Nothing to read aloud: the text has only code, tables or links.",
+        "Выберите ответ с обычным текстом.",
+        "Pick an answer with plain text.",
+        "Передайте обычный текст: lh say \"…\".",
+        "Pass plain text: lh say \"…\".",
     ),
     e(
         "permission_denied",

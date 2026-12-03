@@ -28,6 +28,7 @@ mod projects;
 mod reminders;
 mod review;
 mod route;
+mod say;
 mod secrets;
 mod settings;
 mod skills;

@@ -271,6 +271,13 @@ pub const TOOLS: &[ToolName] = &[
         "Reads the instructions of an installed skill.",
     ),
     n(
+        "speak",
+        "Озвучил текст",
+        "Read text aloud",
+        "Читает текст вслух системным голосом этого компьютера, только по просьбе.",
+        "Reads text aloud with this computer's system voice, only when asked.",
+    ),
+    n(
         "task_add",
         "Добавить задачу",
         "Add a task",

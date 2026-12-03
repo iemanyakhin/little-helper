@@ -25,6 +25,7 @@ mod project;
 mod remind;
 mod review;
 mod route;
+mod say;
 mod secrets;
 mod service;
 mod settings;
@@ -344,6 +345,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Read text aloud with a local system voice: `lh say "текст"`, `--voices`, `--stop`.
+    Say(say::SayArgs),
     /// Set a reminder: `lh remind завтра в 10 позвонить Олегу`, or the text with --at.
     Remind {
         /// What to remind of; with the time phrase unless --at is given.
@@ -1054,6 +1057,7 @@ async fn main() -> ExitCode {
         Command::Done { id, json } => tasks::done(&cli.daemon, &id, json).await,
         Command::Goals { command } => goals::run(&cli.daemon, command).await,
         Command::Brief { now, date, json } => brief::run(&cli.daemon, now, date, json).await,
+        Command::Say(a) => say::run(&cli.daemon, a).await,
         Command::Remind { text, at, json } => remind::remind(&cli.daemon, text, at, json).await,
         Command::Reminders { command, all, json } => {
             remind::reminders(&cli.daemon, command, all, json).await

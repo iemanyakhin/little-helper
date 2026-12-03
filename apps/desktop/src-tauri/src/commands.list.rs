@@ -143,4 +143,8 @@ pub const COMMANDS: &[&str] = &[
     "telegram_link",
     "telegram_unpair",
     "calendar_connect_eventkit",
+    "speech_status",
+    "speech_speak",
+    "speech_control",
+    "speech_voices",
 ];

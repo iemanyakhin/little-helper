@@ -219,7 +219,9 @@ pub async fn spawn(home: &Path, addr: SocketAddr) -> anyhow::Result<TestDaemon> 
     let notes = Notes::default();
     let d = crate::Daemon::open(
         crate::Options::new(data, config, Arc::new(EchoModel))
-            .with_tools(Registry::builtin().with(Arc::new(NoteWrite(notes.clone())))),
+            .with_tools(Registry::builtin().with(Arc::new(NoteWrite(notes.clone()))))
+            // never a real voice from a test daemon (change add-tts)
+            .with_speech(Arc::new(crate::speech::FakeEngine::new())),
     )?;
     let listener = crate::bind(addr).await?;
     let addr = listener.local_addr()?;

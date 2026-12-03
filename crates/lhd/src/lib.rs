@@ -48,6 +48,8 @@ pub mod settings;
 pub mod settings_api;
 pub mod skills;
 pub mod skills_api;
+pub mod speech;
+pub mod speech_api;
 pub mod store;
 pub mod tasks;
 pub mod tasks_api;
@@ -108,6 +110,8 @@ pub struct Options {
     pub run_scheduler: bool,
     /// Long-poll the Telegram Bot API in the background (`lhd` sets it).
     pub run_telegram: bool,
+    /// What reads text aloud (change add-tts); `None`: the system voices.
+    pub speech: Option<Arc<dyn speech::Engine>>,
 }
 
 impl Options {
@@ -130,7 +134,14 @@ impl Options {
             open_url: None,
             run_scheduler: false,
             run_telegram: false,
+            speech: None,
         }
+    }
+
+    /// Read aloud with `engine` instead of the system voices (tests: [`speech::FakeEngine`]).
+    pub fn with_speech(mut self, engine: Arc<dyn speech::Engine>) -> Options {
+        self.speech = Some(engine);
+        self
     }
 
     /// Long-poll the Telegram Bot API (while `telegram.enabled` is on and a token exists).
@@ -223,6 +234,7 @@ pub struct Daemon {
     router: Arc<routing::Router>,
     codex: Arc<codex::Codex>,
     auth: auth_api::AuthState,
+    speaker: Arc<speech::Speaker>,
 }
 
 impl Daemon {
@@ -393,6 +405,12 @@ impl Daemon {
             o.telegram.secrets.clone(),
             workspaces.clone(),
         );
+        let speaker = speech::Speaker::new(
+            o.speech.clone().unwrap_or_else(|| {
+                Arc::new(speech::SystemEngine::new(settings.clone())) as Arc<dyn speech::Engine>
+            }),
+            settings.clone(),
+        );
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -426,6 +444,7 @@ impl Daemon {
                         .with(Arc::new(tools::projects::ProjectList(workspaces.clone())))
                         .with(Arc::new(tools::projects::ProjectCreate(workspaces.clone())))
                         .with(Arc::new(tools::skills::SkillRead(skills.clone())))
+                        .with(Arc::new(tools::speech::Speak(speaker.clone())))
                         .with(Arc::new(files::tools::FilesSearch(files.clone())))
                         .with(Arc::new(files::tools::OfficeRead {
                             env: o.fs_env.clone(),
@@ -537,6 +556,7 @@ impl Daemon {
         }
         telegram.set_threads(&threads);
         threads.set_skills(skills.clone());
+        threads.set_speaker(speaker.clone());
         threads.set_router(router.clone());
         router.set_threads(&threads);
         threads.set_sources(composer::Sources {
@@ -588,6 +608,7 @@ impl Daemon {
             auth: auth_api::AuthState::new(o.chatgpt.clone(), o.open_url.clone()),
             codex,
             router,
+            speaker,
             mcp,
             skills,
             files,
@@ -669,6 +690,10 @@ impl Daemon {
 
     pub fn workspaces(&self) -> &Arc<workspaces::Workspaces> {
         &self.workspaces
+    }
+
+    pub fn speaker(&self) -> &Arc<speech::Speaker> {
+        &self.speaker
     }
 
     pub fn files(&self) -> &Arc<files::Files> {
@@ -791,6 +816,10 @@ impl Daemon {
             .add(
                 &[f::UNDO],
                 undo_api::routes().with_state(self.threads.clone()),
+            )
+            .add(
+                &[f::SPEECH],
+                speech_api::routes().with_state(self.speaker.clone()),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

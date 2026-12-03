@@ -47,6 +47,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_norway.workspace = true
 similar.workspace = true
+tempfile.workspace = true
 reqwest.workspace = true
 url.workspace = true
 tokio-util.workspace = true
@@ -59,7 +60,6 @@ tracing-subscriber.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-server"] }
 lh-models = { workspace = true, features = ["mock"] }
 lh-office = { workspace = true, features = ["fixtures"] }
-tempfile.workspace = true
 assert_cmd.workspace = true
 predicates.workspace = true
 

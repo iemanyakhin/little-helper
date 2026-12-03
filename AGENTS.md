@@ -54,7 +54,7 @@ Several agents often work in this repo at once, on the user's real Macs. These r
 
 ```
 crates/lh-core           shared types, version, errors
-crates/lh-platform       OS differences (paths, secrets vault, autostart, sandbox, code signatures, EventKit via JXA, OCR)
+crates/lh-platform       OS differences (paths, secrets vault, autostart, sandbox, code signatures, EventKit via JXA, OCR, system voices)
 crates/lh-models         model providers: one streaming chat contract over 3 wire protocols
 crates/lh-memory         memory graph contract + SQLite engine, people
 crates/lh-memory-relate  Relate engine (default, ADR 0002)

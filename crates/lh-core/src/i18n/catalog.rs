@@ -858,6 +858,33 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Напоминание отменено: {id}",
         "Reminder cancelled: {id}",
     ),
+    // ---- lh say (change add-tts)
+    (
+        "cli.say.reading",
+        "Озвучиваю ({n} абз.). Ctrl-C — остановить.",
+        "Reading aloud ({n} paragraph(s)). Ctrl-C stops.",
+    ),
+    (
+        "cli.say.started",
+        "Озвучиваю ({n} абз.). Остановить: lh say --stop",
+        "Reading aloud ({n} paragraph(s)). Stop: lh say --stop",
+    ),
+    ("cli.say.stopped", "Остановлено.", "Stopped."),
+    (
+        "cli.say.replaced",
+        "Прервано: начато другое озвучивание или новое сообщение.",
+        "Interrupted by another reading or a new message.",
+    ),
+    (
+        "cli.say.no_voices",
+        "Голосов нет: {why}",
+        "No voices: {why}",
+    ),
+    (
+        "cli.say.need_text",
+        "Что озвучить? lh say \"текст\" (или - для stdin)",
+        "What to read? lh say \"text\" (or - for stdin)",
+    ),
     // ---- module registry
     (
         "module.productivity.title",

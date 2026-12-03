@@ -134,6 +134,20 @@ async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<Thread, Fai
     .await
 }
 
+/// The text of the thread's latest assistant message.
+async fn last_answer(d: &Daemon, thread: &str) -> Result<Option<String>, Failure> {
+    Ok(d.events(thread, 0)
+        .await?
+        .iter()
+        .rev()
+        .find_map(|e| match &e.kind {
+            lh_proto::EventKind::AssistantMessage { text, .. } if !text.trim().is_empty() => {
+                Some(text.clone())
+            }
+            _ => None,
+        }))
+}
+
 /// A built-in `/command` (spec: composer-context, "Command menu"): runs without the model.
 async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
     let d = Daemon::from_env(base);
@@ -219,6 +233,24 @@ async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
                 let t = link_project(&d, &id, &cmd.args).await?;
                 println!("project: {}", t.project.as_deref().unwrap_or("none"));
                 Ok(ExitCode::SUCCESS)
+            }
+            "say" => {
+                // `/say` alone reads the thread's last answer
+                let text = if cmd.args.is_empty() {
+                    match &a.thread {
+                        Some(id) => last_answer(&d, id).await?,
+                        None => None,
+                    }
+                } else {
+                    Some(cmd.args.clone())
+                };
+                let Some(text) = text else {
+                    return Ok(need_args(
+                        "[текст] (без текста — последний ответ, нужен --thread)",
+                    ));
+                };
+                let l = crate::lang::get(&d).await;
+                crate::say::speak(&d, l, text, None, None, false, false).await
             }
             _ => unreachable!("SlashCommand::parse returns built-in commands only"),
         }

@@ -173,6 +173,12 @@
   pre.code { background: var(--lh-bg-inset); border-radius: var(--lh-radius-sm); padding: 8px; font-family: var(--lh-font-mono); font-size: 12px; line-height: 18px; overflow: auto; color: var(--lh-text-primary); white-space: pre; margin: 0; }
   .facts-pop { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--lh-border-subtle); border-radius: var(--lh-radius-md); background: var(--lh-bg-raised); box-shadow: var(--lh-shadow-1); font-size: var(--lh-text-body-size); }
   .facts-pop li { margin: 4px 0; }
+  /* reading aloud (add-tts): pause/stop and progress under an answer and above the composer */
+  .lh-speech { display: inline-flex; align-items: center; gap: 4px; }
+  .lh-speech-bar { position: relative; display: inline-block; width: 96px; height: 4px; border-radius: var(--lh-radius-full); background: var(--lh-border-subtle); overflow: hidden; margin: 0 4px; }
+  .lh-speech-bar > span { position: absolute; inset: 0 auto 0 0; background: var(--lh-accent-solid); transition: width var(--lh-duration-base) linear; }
+  .lh-speech-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 4px 8px; border: 1px solid var(--lh-border-subtle); border-radius: var(--lh-radius-md); font-size: var(--lh-text-small-size); line-height: var(--lh-text-small-line); color: var(--lh-text-primary); }
+  @media (prefers-reduced-motion: reduce) { .lh-speech-bar > span { transition: none; } }
   .approval { border: 1px solid var(--lh-attention-border); background: var(--lh-bg-surface); border-radius: var(--lh-radius-md); overflow: hidden; margin-bottom: 20px; font-size: var(--lh-text-body-size); line-height: var(--lh-text-body-line); }
   .approval:focus { outline: none; }
   .approval-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 12px; background: var(--lh-attention-bg); color: var(--lh-attention-fg); font-weight: 500; }

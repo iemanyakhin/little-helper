@@ -531,6 +531,30 @@ export interface Commands {
   undo_list: [{ threadId?: string | null }, { entries: UndoEntry[] }]
   project_grants: [{ workspaceId: string }, { grants: ProjectGrant[] }]
   revoke_project_grant: [{ workspaceId: string; tool: string }, null]
+  speech_status: [undefined, SpeechStatus]
+  speech_speak: [{ text: string; source?: string | null; voice?: string | null; rate?: number | null }, SpeechStatus]
+  speech_control: [{ action: 'pause' | 'resume' | 'stop' }, SpeechStatus]
+  speech_voices: [undefined, VoiceList]
+}
+
+/** What the daemon's speaker does (`GET /v1/speech`, change add-tts). */
+export interface SpeechStatus {
+  state: 'idle' | 'preparing' | 'playing' | 'paused'
+  /** Who started the reading: `msg:<key>`, `say`, `settings`, `tool:<call>`. */
+  source?: string | null
+  paragraph: number
+  paragraphs: number
+  /** 0–1 of the whole text. */
+  progress: number
+  error?: string | null
+}
+
+/** Russian and English voices of this computer (`GET /v1/speech/voices`). */
+export interface VoiceList {
+  engine?: string | null
+  /** «нет голоса: …» when nothing can speak. */
+  unavailable?: string | null
+  voices: { id: string; name: string; lang: string }[]
 }
 
 /** One undoable action (`GET /v1/undo`, change undoable-actions). */

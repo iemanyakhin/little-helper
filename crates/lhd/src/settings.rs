@@ -83,6 +83,34 @@ pub struct SettingsFile {
     /// Conversations (spec: thread-organization, "Soft delete and purge").
     #[serde(default)]
     pub threads: ThreadsSettings,
+    /// Reading aloud on request (change add-tts).
+    #[serde(default)]
+    pub speech: SpeechSettings,
+}
+
+/// `speech:` section (change add-tts).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechSettings {
+    /// Voice for Russian text (`say -v` name, espeak-ng voice); `None`: the first Russian voice.
+    pub voice: Option<String>,
+    /// Voice for English text; `None`: the engine's default voice.
+    pub voice_en: Option<String>,
+    /// Words per minute, 80-400.
+    pub rate: u32,
+    /// Linux: a Piper `.onnx` voice model; Piper is used instead of espeak-ng when it exists.
+    pub piper_model: Option<String>,
+}
+
+impl Default for SpeechSettings {
+    fn default() -> Self {
+        SpeechSettings {
+            voice: None,
+            voice_en: None,
+            rate: lh_platform::speech::DEFAULT_RATE,
+            piper_model: None,
+        }
+    }
 }
 
 /// `threads:` section (change add-chat-organization).
@@ -981,6 +1009,18 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
     ] {
         if !(1..=1440).contains(&v) {
             bad(k, format!("{v} must be between 1 and 1440 minutes"));
+        }
+    }
+    {
+        use lh_platform::speech::{MAX_RATE, MIN_RATE};
+        if !(MIN_RATE..=MAX_RATE).contains(&s.speech.rate) {
+            bad(
+                "speech.rate",
+                format!(
+                    "{} must be between {MIN_RATE} and {MAX_RATE} words per minute",
+                    s.speech.rate
+                ),
+            );
         }
     }
     if !(1..=365).contains(&s.threads.keep_deleted_days) {
