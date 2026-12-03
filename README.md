@@ -22,14 +22,15 @@ cargo build
 
 ### Development builds on macOS
 
-Every `cargo build` gets a new ad-hoc signature, so macOS treats it as a new program and asks again for Keychain access to the stored keys (a daemon running as a service then waits on that dialog). Sign development builds with a local identity instead:
+Every `cargo build` gets a new ad-hoc signature, so macOS treats it as a new program and asks again for Keychain access to the stored keys (a daemon running as a service then waits on that dialog). The service runs its own pinned copy of `lhd`, and `lh service install|update` sign that copy with a local identity, so a plain `cargo build` is enough:
 
 ```sh
-scripts/dev-cert.sh     # once: creates the "Little Helper Dev" code-signing identity in your login keychain
-scripts/build-dev.sh    # cargo build -p lh-cli -p lhd, then scripts/dev-sign.sh
+scripts/dev-cert.sh            # once: creates the "Little Helper Dev" code-signing identity in your login keychain
+cargo build -p lh-cli -p lhd   # or scripts/build-dev.sh, which also signs target/debug/{lh,lhd} for running them directly
+target/debug/lh service update # signs the service's copy and restarts it (one Keychain approval per update)
 ```
 
-After switching to signed builds, answer the next Keychain dialog for each stored item with **Always Allow** once; it then survives rebuilds. A secret-store call that waits longer than 30 s (`LH_SECRET_TIMEOUT_S`) fails with an error naming the dialog instead of hanging. `lh doctor` warns (`signing`) when the installed service runs an ad-hoc signed `lhd`. Linux needs none of this.
+After switching to signed builds, answer the next Keychain dialog for each stored item with **Always Allow** once; it then survives rebuilds. A secret-store call that waits longer than 30 s (`LH_SECRET_TIMEOUT_S`) fails with an error naming the dialog instead of hanging. `lh doctor` warns (`signing`) when the installed service runs an ad-hoc signed `lhd` and points to `lh service update`. Linux needs none of this.
 
 ## Where it is going
 

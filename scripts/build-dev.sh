@@ -8,5 +8,6 @@ cd "$ROOT"
 cargo build -p lh-cli -p lhd "$@"
 "$ROOT/scripts/dev-sign.sh"
 # The service runs a pinned copy of lhd (spec: service-autostart); builds never replace it.
-# Switching it is deliberate: on macOS a new build asks once per Keychain item.
+# Switching it is deliberate: `lh service update` signs its own copy (a plain `cargo build` works
+# too) and on macOS each new build then asks once for Keychain access.
 echo "built. The service keeps its pinned lhd; to switch it to this build: target/debug/lh service update"

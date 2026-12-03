@@ -717,6 +717,105 @@ mod tests {
         assert!(system_signer(paths::Os::Macos, false).is_some());
     }
 
+    /// The real probe, except that an ad-hoc signature with the `lhd` identifier counts as the
+    /// dev certificate: [`plain_cargo_build_is_signed_on_update`] signs ad hoc because a test
+    /// has no certificate (and must not touch the user's keychain).
+    #[cfg(target_os = "macos")]
+    fn real_probe_adhoc_as_dev(os: paths::Os, p: &Path) -> BinaryInfo {
+        use lh_platform::signing::Signature;
+        let mut info = lh_platform::signing::describe(os, p);
+        let out = std::process::Command::new("/usr/bin/codesign")
+            .args(["-d", "-v"])
+            .arg(p)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        if text.contains(&format!("Identifier={LHD_IDENTIFIER}"))
+            && matches!(info.signature, Some(Ok(Signature::AdHoc)))
+        {
+            info.signature = Some(Ok(Signature::Certificate {
+                identifier: LHD_IDENTIFIER.into(),
+            }));
+        }
+        info
+    }
+
+    /// service-autostart "Sign ad-hoc builds on update", end to end on macOS: a real
+    /// linker-signed (ad-hoc) Mach-O as a plain `cargo build` leaves it, the real signature
+    /// probe, and a `codesign` stand-in that runs the real `/usr/bin/codesign` with exactly the
+    /// arguments `lh` passes (ad hoc instead of the identity, so no keychain). The pinned copy
+    /// carries the identifier, hardened runtime and entitlements; the build is untouched; the
+    /// same build again keeps the pinned copy (same real cdhash) without a restart.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn plain_cargo_build_is_signed_on_update() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut e = Env::new(paths::Os::Macos);
+        e.ctx.probe = real_probe_adhoc_as_dev;
+        let lh = e.binaries("target");
+        let build = e.lhd("target");
+        std::fs::copy(std::env::current_exe().unwrap(), &build).unwrap();
+        let before = std::fs::read(&build).unwrap();
+        let src = lh_platform::signing::describe(paths::Os::Macos, &build);
+        assert!(
+            matches!(
+                src.signature,
+                Some(Ok(lh_platform::signing::Signature::AdHoc))
+            ),
+            "a cargo build is ad-hoc signed: {:?}",
+            src.signature
+        );
+        install(&e.ctx, None, &lh, true).unwrap();
+        e.runner.clear();
+        let (mut signer, log) = fake_signer(&e, true);
+        let real = e.t.path().join("fake-tools/codesign-real");
+        std::fs::write(
+            &real,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{log}'\n[ \"$1\" = --force ] && [ \"$2\" = --sign ] || exit 2\nshift 3\nexec /usr/bin/codesign --force --sign - \"$@\"\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        signer.codesign = real;
+        let p = update_signed(&e.ctx, None, &lh, false, Some(&signer)).unwrap();
+        assert!(p.changed && p.signed, "{p:?}");
+        assert_eq!(
+            std::fs::read(&build).unwrap(),
+            before,
+            "the build is untouched"
+        );
+        let shown = std::process::Command::new("/usr/bin/codesign")
+            .args(["-d", "-v", "--entitlements", "-"])
+            .arg(e.pinned())
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&shown.stdout),
+            String::from_utf8_lossy(&shown.stderr)
+        );
+        assert!(text.contains("Identifier=dev.littlehelper.lhd"), "{text}");
+        assert!(text.contains("runtime"), "hardened runtime: {text}");
+        assert!(
+            text.contains("com.apple.security.personal-information.calendars"),
+            "lhd entitlements: {text}"
+        );
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert!(args.contains(".lhd.new"), "signs the copy: {args}");
+        assert!(!args.contains("/target/lhd"), "never the build: {args}");
+        assert!(
+            e.runner.calls().iter().any(|c| c.contains("kickstart")),
+            "{:?}",
+            e.runner.calls()
+        );
+        e.runner.clear();
+        let again = update_signed(&e.ctx, None, &lh, false, Some(&signer)).unwrap();
+        assert!(!again.changed, "same build, same cdhash: {again:?}");
+        assert!(e.runner.calls().iter().all(|c| !c.contains("kickstart")));
+    }
+
     /// service-autostart "Update migrates an unpinned service": a definition that runs the build
     /// path is rewritten to the pinned copy.
     #[test]

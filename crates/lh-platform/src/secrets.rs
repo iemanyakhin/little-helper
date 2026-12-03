@@ -151,7 +151,8 @@ pub fn timeout_message(os: crate::paths::Os, program: &str, timeout: Duration) -
         crate::paths::Os::Macos => format!(
             "the secret store did not answer within {secs} s: macOS is probably waiting for Keychain approval \
              (a dialog asking whether `{program}` may access a `{SERVICE}` item); answer it with \
-             \"Always Allow\" and retry, or sign development builds with `scripts/dev-sign.sh` so the approval survives rebuilds"
+             \"Always Allow\" and retry. To keep the approval across rebuilds the program needs the «Little Helper Dev» signature: \
+             `lh service update` signs the service's copy, `scripts/dev-sign.sh` signs builds you run directly"
         ),
         crate::paths::Os::Linux => format!(
             "the secret store did not answer within {secs} s: the Secret Service is probably waiting for the user's approval \
@@ -496,6 +497,7 @@ mod tests {
             "{m}"
         );
         assert!(m.contains("scripts/dev-sign.sh"), "{m}");
+        assert!(m.contains("lh service update"), "{m}");
         let l = timeout_message(crate::paths::Os::Linux, "lhd", t);
         assert!(l.contains("approval") && l.contains("`lhd`"), "{l}");
     }
