@@ -198,6 +198,69 @@ pub struct Thread {
     /// Name of that workspace project, for display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// Pinned to the top of the list (spec: thread-organization).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// When the thread was archived; archived threads leave the default list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<String>,
+    /// When the thread was deleted (restorable until it is purged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<String>,
+    /// Where the thread came from when not a client: `telegram` for the bot's day threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Model of the latest turn (the thread's model may be unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_model: Option<String>,
+    /// A search hit's text around the match (`GET /v1/threads?q=`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
+/// Thread source of the Telegram chat's day threads.
+pub const THREAD_SOURCE_TELEGRAM: &str = "telegram";
+
+/// `GET /v1/threads` query (spec: thread-organization, "Listing with filters"). Without
+/// parameters: threads that are neither archived nor deleted.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThreadQuery {
+    /// Workspace project id, or `none` for threads without a project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Only archived threads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    /// Only deleted threads that are not purged yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// Words to find in the title or the messages (case-insensitive; every word must match).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub q: Option<String>,
+}
+
+/// Value of [`ThreadQuery::project`] for threads without a project.
+pub const NO_PROJECT: &str = "none";
+
+/// `DELETE /v1/threads/{id}` response: restorable until `purge_at`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadDeleted {
+    pub id: String,
+    pub deleted_at: String,
+    pub purge_at: String,
+}
+
+/// SSE event name of `GET /v1/threads/changes` (data: [`ThreadsChanged`]).
+pub const THREADS_CHANGED: &str = "threads_changed";
+
+/// SSE data of [`THREADS_CHANGED`]: something in the thread list changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadsChanged {
+    /// Bumped on every change.
+    pub version: u64,
+    /// The thread that changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
 }
 
 /// `POST /v1/threads` body.

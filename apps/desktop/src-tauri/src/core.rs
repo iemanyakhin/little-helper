@@ -71,6 +71,7 @@ pub mod onboarding;
 mod people;
 pub mod productivity;
 mod search;
+pub mod threads;
 mod workspaces;
 
 /// `health` result: which screen the app shows.

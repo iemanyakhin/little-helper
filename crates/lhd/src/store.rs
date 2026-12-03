@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use lh_proto::{
-    EventKind, FactSource, McpAccess, MemoryCandidate, Thread, ThreadEvent, ThreadStatus,
+    EventKind, FactSource, McpAccess, MemoryCandidate, Thread, ThreadEvent, ThreadQuery,
+    ThreadStatus,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -44,6 +45,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0013_reminders.sql"),
     include_str!("../migrations/0014_workspaces.sql"),
     include_str!("../migrations/0015_people.sql"),
+    include_str!("../migrations/0016_thread_organization.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").
@@ -145,6 +147,12 @@ fn row_thread(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thread> {
         model: r.get(7)?,
         workspace_id: r.get(8)?,
         workspace: r.get(9)?,
+        pinned: r.get(10)?,
+        archived_at: r.get(11)?,
+        deleted_at: r.get(12)?,
+        source: r.get(13)?,
+        last_model: r.get(14)?,
+        snippet: None,
     })
 }
 
@@ -162,7 +170,8 @@ fn row_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadEvent> {
 
 /// Thread columns (aliased `t`) with the linked project's outcome (`p`).
 const THREAD_COLS: &str = "t.id, t.title, t.status, t.created_at, t.updated_at, t.project_id, p.outcome, t.model, \
-     t.workspace_id, w.name";
+     t.workspace_id, w.name, t.pinned, t.archived_at, t.deleted_at, t.source, \
+     (SELECT u.model FROM turns u WHERE u.thread_id = t.id ORDER BY u.started_at DESC LIMIT 1)";
 
 /// `FROM` clause matching [`THREAD_COLS`].
 const THREAD_FROM: &str = "threads t LEFT JOIN task_projects p ON p.id = t.project_id \
@@ -192,6 +201,49 @@ fn row_candidate(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryCandidate> {
         replaces_text: None,
         created_at: r.get(8)?,
     })
+}
+
+/// Lowercase with `ё` folded to `е`, for search.
+pub fn fold(s: &str) -> String {
+    s.to_lowercase().replace('ё', "е")
+}
+
+/// The folded words of a search query.
+fn search_words(q: &str) -> Vec<String> {
+    fold(q).split_whitespace().map(String::from).collect()
+}
+
+/// Characters shown around a search match.
+const SNIPPET_CHARS: usize = 80;
+
+/// A short piece of `text` around the first of `words` it contains, on one line.
+fn snippet(text: &str, words: &[String]) -> String {
+    let flat: Vec<char> = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    let folded: Vec<char> = flat
+        .iter()
+        .map(|c| fold(&c.to_string()).chars().next().unwrap_or(*c))
+        .collect();
+    let hay: String = folded.iter().collect();
+    let at = words
+        .iter()
+        .filter_map(|w| hay.find(w.as_str()).map(|b| hay[..b].chars().count()))
+        .min()
+        .unwrap_or(0);
+    let start = at.saturating_sub(SNIPPET_CHARS / 4);
+    let end = (start + SNIPPET_CHARS).min(flat.len());
+    let mut out: String = flat[start..end].iter().collect();
+    if start > 0 {
+        out.insert(0, '…');
+    }
+    if end < flat.len() {
+        out.push('…');
+    }
+    out
 }
 
 impl Db {
@@ -254,6 +306,12 @@ impl Db {
             model: None,
             workspace_id: None,
             workspace: None,
+            pinned: false,
+            archived_at: None,
+            deleted_at: None,
+            source: None,
+            last_model: None,
+            snippet: None,
         })
     }
 
@@ -268,14 +326,158 @@ impl Db {
             .ok_or_else(|| StoreError::NotFound(id.to_string()))
     }
 
-    /// Threads by last update, newest first.
+    /// Threads that are neither archived nor deleted, by last update, newest first.
     pub fn list_threads(&self) -> Result<Vec<Thread>> {
+        self.query_threads(&ThreadQuery::default())
+    }
+
+    /// Threads matching `q` (spec: thread-organization, "Listing with filters"), pinned
+    /// first, then by last update, newest first.
+    pub fn query_threads(&self, q: &ThreadQuery) -> Result<Vec<Thread>> {
+        let mut cond = vec![if q.deleted {
+            "t.deleted_at IS NOT NULL"
+        } else {
+            "t.deleted_at IS NULL"
+        }];
+        if !q.deleted {
+            cond.push(if q.archived {
+                "t.archived_at IS NOT NULL"
+            } else {
+                "t.archived_at IS NULL"
+            });
+        }
+        let project = q
+            .project
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty());
+        match project {
+            Some(lh_proto::NO_PROJECT) => cond.push("t.workspace_id IS NULL AND ?1 IS NULL"),
+            Some(_) => cond.push("t.workspace_id = ?1"),
+            None => cond.push("?1 IS NULL"),
+        }
+        let words = search_words(q.q.as_deref().unwrap_or(""));
         let c = self.r();
         let mut st = c.prepare(&format!(
-            "SELECT {THREAD_COLS} FROM {THREAD_FROM} ORDER BY t.updated_at DESC, t.id DESC"
+            "SELECT {THREAD_COLS} FROM {THREAD_FROM} WHERE {} \
+             ORDER BY t.pinned DESC, t.updated_at DESC, t.id DESC",
+            cond.join(" AND ")
         ))?;
-        let rows = st.query_map([], row_thread)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let arg = project.filter(|p| *p != lh_proto::NO_PROJECT);
+        let rows = st.query_map([arg], row_thread)?;
+        let threads: Vec<Thread> = rows.collect::<rusqlite::Result<_>>()?;
+        if words.is_empty() {
+            return Ok(threads);
+        }
+        // Messages of the candidate threads, read once (SQL LIKE does not fold Cyrillic case).
+        let mut texts: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let mut ev = c.prepare(
+            "SELECT thread_id, payload FROM events \
+             WHERE type IN ('user_message', 'assistant_message') ORDER BY thread_id, seq",
+        )?;
+        let rows = ev.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (id, payload) = row?;
+            let text = match serde_json::from_str::<EventKind>(&payload) {
+                Ok(EventKind::UserMessage { text, .. }) => text,
+                Ok(EventKind::AssistantMessage { text, .. }) => text,
+                _ => continue,
+            };
+            texts.entry(id).or_default().push(text);
+        }
+        Ok(threads
+            .into_iter()
+            .filter_map(|mut t| {
+                let msgs = texts.get(&t.id).map(Vec::as_slice).unwrap_or(&[]);
+                let title = fold(t.title.as_deref().unwrap_or(""));
+                let folded: Vec<String> = msgs.iter().map(|m| fold(m)).collect();
+                let all = words.iter().all(|w| {
+                    title.contains(w.as_str()) || folded.iter().any(|m| m.contains(w.as_str()))
+                });
+                if !all {
+                    return None;
+                }
+                t.snippet = msgs
+                    .iter()
+                    .zip(&folded)
+                    .find(|(_, f)| words.iter().any(|w| f.contains(w.as_str())))
+                    .map(|(m, _)| snippet(m, &words));
+                Some(t)
+            })
+            .collect())
+    }
+
+    /// Rename (spec: thread-organization, "Rename"); `title` is trimmed and non-empty.
+    pub fn set_thread_title(&self, thread_id: &str, title: &str) -> Result<()> {
+        self.update_thread(thread_id, "title = ?2", params![thread_id, title])
+    }
+
+    pub fn set_thread_pinned(&self, thread_id: &str, pinned: bool) -> Result<()> {
+        self.update_thread(thread_id, "pinned = ?2", params![thread_id, pinned])
+    }
+
+    /// Archive (also unpins) or bring back from the archive.
+    pub fn set_thread_archived(&self, thread_id: &str, archived: bool) -> Result<()> {
+        if archived {
+            let now = self.now();
+            self.update_thread(
+                thread_id,
+                "archived_at = COALESCE(archived_at, ?2), pinned = 0",
+                params![thread_id, now],
+            )
+        } else {
+            self.update_thread(thread_id, "archived_at = NULL", params![thread_id])
+        }
+    }
+
+    /// Soft delete: the thread leaves every list until restored or purged. Returns the
+    /// deletion time (unchanged when already deleted).
+    pub fn delete_thread(&self, thread_id: &str) -> Result<String> {
+        let now = self.now();
+        self.update_thread(
+            thread_id,
+            "deleted_at = COALESCE(deleted_at, ?2)",
+            params![thread_id, now],
+        )?;
+        Ok(self.get_thread(thread_id)?.deleted_at.unwrap_or(now))
+    }
+
+    /// Undo a soft delete.
+    pub fn restore_thread(&self, thread_id: &str) -> Result<()> {
+        self.update_thread(thread_id, "deleted_at = NULL", params![thread_id])
+    }
+
+    /// Remove threads deleted more than `age_us` microseconds ago with their journal and
+    /// turns. Returns their ids.
+    pub fn purge_deleted(&self, age_us: i64) -> Result<Vec<String>> {
+        let cutoff = format_ts((self.clock)() - age_us);
+        let cutoff = cutoff.as_str();
+        let mut c = self.w();
+        let tx = c.transaction()?;
+        let ids: Vec<String> = {
+            let mut st = tx.prepare(
+                "SELECT id FROM threads WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
+            )?;
+            let rows = st.query_map([cutoff], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for id in &ids {
+            tx.execute("DELETE FROM events WHERE thread_id = ?1", [id])?;
+            tx.execute("DELETE FROM turns WHERE thread_id = ?1", [id])?;
+            tx.execute("DELETE FROM threads WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+
+    fn update_thread(&self, thread_id: &str, set: &str, p: &[&dyn rusqlite::ToSql]) -> Result<()> {
+        let n = self
+            .w()
+            .execute(&format!("UPDATE threads SET {set} WHERE id = ?1"), p)?;
+        if n == 0 {
+            return Err(StoreError::NotFound(thread_id.to_string()));
+        }
+        Ok(())
     }
 
     /// Append an event with the next per-thread seq; bumps `updated_at` and sets the default
@@ -311,6 +513,11 @@ impl Db {
             tx.execute(
                 "UPDATE threads SET title = ?2 WHERE id = ?1 AND title IS NULL",
                 params![thread_id, title],
+            )?;
+            // writing in an archived thread brings it back (spec: thread-organization)
+            tx.execute(
+                "UPDATE threads SET archived_at = NULL WHERE id = ?1",
+                [thread_id],
             )?;
         }
         tx.commit()?;
@@ -568,6 +775,116 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// spec: thread-organization, "Purge after the keep period"
+    #[test]
+    fn purge_after_the_keep_period() {
+        let t = tempfile::tempdir().unwrap();
+        let start = 1_780_000_000_000_000i64;
+        let now = Arc::new(std::sync::atomic::AtomicI64::new(start));
+        let n = now.clone();
+        let d = Db::open(
+            &t.path().join(DB_FILE),
+            Arc::new(move || n.load(std::sync::atomic::Ordering::SeqCst)),
+        )
+        .unwrap();
+        let gone = d.create_thread(None).unwrap();
+        let kept = d.create_thread(None).unwrap();
+        d.append(&gone.id, &user("удалить меня")).unwrap();
+        d.insert_turn("turn-1", &gone.id, "fake/m", 1).unwrap();
+        d.append(&kept.id, &user("оставить")).unwrap();
+        // the journal of a live thread stays append-only
+        let err = d
+            .w()
+            .execute("DELETE FROM events WHERE thread_id = ?1", [&kept.id])
+            .unwrap_err();
+        assert!(err.to_string().contains("append-only"), "{err}");
+        d.delete_thread(&gone.id).unwrap();
+        let day = 86_400_000_000i64;
+        assert!(d.purge_deleted(30 * day).unwrap().is_empty());
+        now.store(start + 31 * day, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(d.purge_deleted(30 * day).unwrap(), vec![gone.id.clone()]);
+        assert!(matches!(
+            d.get_thread(&gone.id),
+            Err(StoreError::NotFound(_))
+        ));
+        assert_eq!(d.events_after(&kept.id, 0).unwrap().len(), 1);
+    }
+
+    /// spec: thread-organization, "Telegram day threads"
+    #[test]
+    fn telegram_day_threads_are_marked() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join(DB_FILE);
+        // a database from before the change: a day thread made by the bot then
+        {
+            let mut c = open_conn(&path).unwrap();
+            for sql in &MIGRATIONS[..15] {
+                c.execute_batch(sql).unwrap();
+            }
+            c.pragma_update(None, "user_version", 15).unwrap();
+            let tx = c.transaction().unwrap();
+            for (id, title) in [("old", "Чат в Телеграме, 2026-12-01"), ("mine", "План")]
+            {
+                tx.execute(
+                    "INSERT INTO threads (id, title, status, created_at, updated_at) \
+                     VALUES (?1, ?2, 'idle', 'x', 'x')",
+                    params![id, title],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let d = Db::open(&path, system_clock()).unwrap();
+        assert_eq!(
+            d.get_thread("old").unwrap().source.as_deref(),
+            Some("telegram")
+        );
+        assert_eq!(d.get_thread("mine").unwrap().source, None);
+        let new = d.create_thread(Some("Telegram, 2026-12-03")).unwrap();
+        d.set_telegram_chat_thread("2026-12-03", &new.id).unwrap();
+        assert_eq!(
+            d.get_thread(&new.id).unwrap().source.as_deref(),
+            Some("telegram")
+        );
+    }
+
+    /// spec: thread-organization, "Search in titles and messages"
+    #[test]
+    fn search_folds_case_and_yo() {
+        let t = tempfile::tempdir().unwrap();
+        let d = Db::open(&t.path().join(DB_FILE), system_clock()).unwrap();
+        let a = d.create_thread(Some("Смета")).unwrap();
+        d.append(&a.id, &user("Сравни ЁЛКИ и сосны для кухни"))
+            .unwrap();
+        let b = d.create_thread(Some("Подарок маме")).unwrap();
+        let q = |s: &str| ThreadQuery {
+            q: Some(s.into()),
+            ..ThreadQuery::default()
+        };
+        let hits = d.query_threads(&q("елки кухни")).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, a.id);
+        assert_eq!(
+            hits[0].snippet.as_deref(),
+            Some("Сравни ЁЛКИ и сосны для кухни")
+        );
+        let hits = d.query_threads(&q("подарок")).unwrap();
+        assert_eq!(
+            (hits.len(), hits[0].id.as_str(), hits[0].snippet.as_deref()),
+            (1, b.id.as_str(), None)
+        );
+        assert!(d.query_threads(&q("елки подарок")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn snippet_cuts_around_the_match() {
+        let long = format!("{} смета {}", "слово ".repeat(40), "конец ".repeat(40));
+        let s = snippet(&long, &["смета".to_string()]);
+        assert!(s.starts_with('…') && s.ends_with('…'), "{s}");
+        assert!(s.contains("смета"), "{s}");
+        assert!(s.chars().count() <= SNIPPET_CHARS + 2, "{s}");
+    }
 
     #[test]
     fn candidates_expire() {

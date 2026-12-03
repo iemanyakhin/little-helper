@@ -104,3 +104,36 @@ pub async fn workspace_open(
     core.workspace_open(&id, &target, lh_platform::open::open)
         .await
 }
+
+/// Threads by project, archive or search (change add-chat-organization).
+#[tauri::command]
+pub async fn threads_query(
+    core: State<'_, Core>,
+    query: Option<lh_proto::ThreadQuery>,
+) -> Result<Vec<Thread>> {
+    core.threads_query(query.unwrap_or_default()).await
+}
+
+/// Rename, pin, archive or move a thread.
+#[tauri::command]
+pub async fn thread_update(
+    core: State<'_, Core>,
+    thread_id: String,
+    change: crate::core::threads::ThreadChange,
+) -> Result<Thread> {
+    core.thread_update(&thread_id, change).await
+}
+
+/// Delete a thread; `thread_restore` undoes it.
+#[tauri::command]
+pub async fn thread_delete(
+    core: State<'_, Core>,
+    thread_id: String,
+) -> Result<lh_proto::ThreadDeleted> {
+    core.thread_delete(&thread_id).await
+}
+
+#[tauri::command]
+pub async fn thread_restore(core: State<'_, Core>, thread_id: String) -> Result<Thread> {
+    core.thread_restore(&thread_id).await
+}

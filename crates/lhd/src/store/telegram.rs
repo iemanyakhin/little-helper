@@ -109,8 +109,13 @@ impl Db {
         }))
     }
 
+    /// Remember today's chat thread and mark it as a Telegram thread.
     pub fn set_telegram_chat_thread(&self, date: &str, thread_id: &str) -> Result<()> {
         let now = self.now();
+        self.w().execute(
+            "UPDATE threads SET source = ?2 WHERE id = ?1",
+            params![thread_id, lh_proto::THREAD_SOURCE_TELEGRAM],
+        )?;
         Self::tg_put(
             &self.w(),
             "chat_thread",

@@ -35,6 +35,8 @@ for (const theme of ['light', 'dark'] as const) {
 
     await page.getByTestId('project-card').first().click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Отчёт')
+    await expect(page.getByRole('table', { name: 'Разговоры' })).toBeVisible()
+    await page.getByRole('tab', { name: 'О проекте' }).click()
     await expect(page.getByTestId('outcome')).toContainText('Собрать PDF')
     await expect(page.getByText('Есть изменения').first()).toBeVisible()
     await page.screenshot({ path: `test-results/project-${theme}.png`, fullPage: true })

@@ -84,6 +84,15 @@ pub struct ThreadPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub workspace_id: Option<Option<String>>,
+    /// New title (spec: thread-organization, "Rename").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Pin or unpin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    /// Archive (`true`) or bring back from the archive (`false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
 }
 
 /// `Some(None)` for an explicit `null`, `None` when the field is absent.

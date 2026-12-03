@@ -57,6 +57,7 @@ import { DataContext, isNotRunning, type AppData, type Banner } from './data'
 import { ModeProvider, useMode, useModeSync, type Mode } from './mode'
 import { CommandPalette } from './palette'
 import { sr } from '@/lib/search'
+import { THREADS_CHANGED_EVENT } from '@/lib/chat/threads'
 import { navigate, useRoute, type Page, type Route } from './route'
 import { ThemeProvider, useTheme, type Theme } from './theme'
 
@@ -348,9 +349,14 @@ function Shell({
   }, [mode])
 
   const chatRouteRef = useRef(chatRoute)
+  const routeRef = useRef(route)
   useEffect(() => {
     chatRouteRef.current = chatRoute
+    routeRef.current = route
   })
+
+  // the daemon announced a change of the thread list (add-chat-organization)
+  useEffect(() => listen(THREADS_CHANGED_EVENT, () => void refreshThreads()), [refreshThreads])
 
   // ⌘K palette, ⌘\ sidebar, ⌘N new chat, ⌘, settings, ⌘1…⌘6 screens (prototype app.js).
   useEffect(() => {
@@ -366,7 +372,7 @@ function Shell({
         setSidebarHidden((h) => !h)
       } else if (k === 'n' || k === 'т') {
         e.preventDefault()
-        navigate({ page: 'chat' })
+        navigate(newChatFrom(routeRef.current))
       } else if (e.key === ',') {
         e.preventDefault()
         navigate({ page: 'settings' })
@@ -420,7 +426,9 @@ function Shell({
       case 'go.chat':
         return navigate(chatRoute)
       case 'new.chat':
-        return navigate({ page: 'chat' })
+        return navigate(newChatFrom(route))
+      case 'chats.archive':
+        return navigate({ page: 'chat', archive: true })
       case 'go.projects':
         return navigate({ page: 'projects' })
       case 'go.search':
@@ -626,7 +634,13 @@ function Shell({
           </StatusBar>
         }
       >
-        <ChatPage active={route.page === 'chat'} threadId={chatRoute.threadId} focusSeq={chatRoute.seq} />
+        <ChatPage
+          active={route.page === 'chat'}
+          threadId={chatRoute.threadId}
+          focusSeq={chatRoute.seq}
+          newIn={chatRoute.newIn}
+          archive={chatRoute.archive}
+        />
         {route.page === 'memory' && <MemoryPage highlight={route.factId ?? null} />}
         {route.page === 'settings' && <SettingsPage section={route.section} onUpdated={onUpdated} />}
         {route.page === 'today' && gate(t.navToday, <TodayPage />)}
@@ -656,6 +670,11 @@ function Shell({
       <ModelChoiceDialog open={choosing} onOpenChange={setChoosing} />
     </DataContext>
   )
+}
+
+/** A new chat: on a project page it starts in that project (add-chat-organization). */
+function newChatFrom(r: Route): Route {
+  return r.page === 'project' && r.workspaceId ? { page: 'chat', newIn: r.workspaceId } : { page: 'chat' }
 }
 
 /** ⌘1…⌘6 as in the prototype: Today, Inbox, Actions, (Goals), Chat, Memory. */

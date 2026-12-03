@@ -13,11 +13,9 @@ async function ask(text: string) {
   return user
 }
 
-/** The conversations menu of the chat header (prototypes v1: no thread list in the sidebar). */
+/** The thread list beside the chat (prototype v2, add-chat-organization). */
 async function threadList() {
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Разговоры' }))
-  return screen.findByRole('list', { name: 'Разговоры' })
+  return screen.findByRole('complementary', { name: 'Разговоры' })
 }
 
 describe('startup and service', () => {
@@ -114,7 +112,7 @@ describe('main window chat', () => {
       ],
     })
     const user = userEvent.setup()
-    await screen.findByRole('button', { name: 'Разговоры' })
+    await screen.findByRole('complementary', { name: 'Разговоры' })
     await user.click(await within(await threadList()).findByRole('link', { name: /Про чай/ }))
     const log = screen.getByRole('log')
     await within(log).findByText('Чай.')
@@ -410,6 +408,7 @@ describe('composer context (composer-context)', () => {
     await waitFor(() => expect(called(fake, 'send_message')).toHaveLength(1))
     const order = fake.calls.map(([c]) => c).filter((c) => c === 'set_thread_project' || c === 'send_message')
     expect(order).toEqual(['set_thread_project', 'send_message'])
-    expect(within(await threadList()).getAllByRole('link')[0]).toHaveTextContent('Проект: Запустить сайт')
+    // the outcome stays on the composer's chip; the list groups by workspace project
+    expect(within(await threadList()).getAllByRole('link')[0]).toHaveTextContent('что дальше?')
   })
 })
