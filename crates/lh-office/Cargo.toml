@@ -25,6 +25,8 @@ tracing.workspace = true
 serde_json.workspace = true
 blake3 = { version = "1.8", default-features = false, features = ["std"] }
 uuid.workspace = true
+# OCR helper files (src/ocr.rs)
+tempfile.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -323,3 +323,138 @@ fn selector_picks_blocks() {
     );
     let _ = Path::new("");
 }
+
+/// A picture with `text` (and, for `.pdf`, a two-page PDF of that picture without a text
+/// layer, like a scan), drawn by AppKit through `osascript` on macOS or ImageMagick elsewhere.
+/// `false` when neither can draw here.
+fn draw_scan(out: &std::path::Path, text: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        const JS: &str = r#"
+ObjC.import('AppKit'); ObjC.import('PDFKit');
+function run(argv) {
+  const out = argv[0], text = argv[1];
+  const img = $.NSImage.alloc.initWithSize($.NSMakeSize(1200, 300));
+  img.lockFocus;
+  $.NSColor.whiteColor.setFill; $.NSRectFill($.NSMakeRect(0, 0, 1200, 300));
+  const attrs = $.NSDictionary.dictionaryWithObjectsForKeys(
+    $([$.NSFont.systemFontOfSize(56), $.NSColor.blackColor]),
+    $([$.NSFontAttributeName, $.NSForegroundColorAttributeName]));
+  $(text).drawAtPointWithAttributes($.NSMakePoint(40, 110), attrs);
+  img.unlockFocus;
+  if (out.endsWith('.pdf')) {
+    const doc = $.PDFDocument.alloc.init;
+    doc.insertPageAtIndex($.PDFPage.alloc.initWithImage(img), 0);
+    doc.insertPageAtIndex($.PDFPage.alloc.initWithImage(img), 1);
+    doc.writeToFile(out);
+  } else {
+    const rep = $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);
+    rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({})).writeToFileAtomically(out, true);
+  }
+}
+"#;
+        let script = out.with_extension("js");
+        std::fs::write(&script, JS).unwrap();
+        return std::process::Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript"])
+            .arg(&script)
+            .arg(out)
+            .arg(text)
+            .status()
+            .is_ok_and(|s| s.success())
+            && out.exists();
+    }
+    let Some(convert) = lh_office::ocr::find_tool("convert") else {
+        return false;
+    };
+    std::process::Command::new(convert)
+        .args([
+            "-size",
+            "1200x300",
+            "xc:white",
+            "-fill",
+            "black",
+            "-pointsize",
+            "56",
+        ])
+        .args(["-annotate", "+40+170", text])
+        .arg(out)
+        .status()
+        .is_ok_and(|s| s.success())
+        && out.exists()
+}
+
+/// office-read "Scanned pages and images are read through OCR": a picture becomes one block
+/// at «стр. 1 (OCR)» and the pages of a scanned PDF get «стр. N (OCR)». Skipped when this
+/// machine has no OCR engine or cannot draw the test picture.
+#[test]
+fn ocr_reads_images_and_scanned_pdfs() {
+    let Some(engine) = lh_office::ocr::engine() else {
+        eprintln!(
+            "SKIPPED: no OCR engine ({})",
+            lh_office::ocr::no_engine_hint()
+        );
+        return;
+    };
+    let d = tmp();
+    let png = d.path().join("скан.png");
+    if !draw_scan(&png, "Invoice 4217 total") {
+        eprintln!("SKIPPED: cannot draw a test picture here");
+        return;
+    }
+    let doc = read(&png, &Limits::default()).unwrap();
+    assert_eq!(doc.format, lh_office::Format::Image);
+    let b = find(&doc, "4217");
+    assert_eq!(b.locator, Locator::OcrPage { page: 1 });
+    assert_eq!(b.locator.cite(&png, Lang::Ru), "скан.png, стр. 1 (OCR)");
+    assert!(
+        doc.warnings.iter().any(|w| w.contains("OCR")),
+        "{:?}",
+        doc.warnings
+    );
+    if !engine.reads_pdf() {
+        return;
+    }
+    let pdf = d.path().join("scan.pdf");
+    if cfg!(target_os = "macos") {
+        assert!(draw_scan(&pdf, "Invoice 4217 total"));
+    } else if lh_office::ocr::find_tool("convert").is_none()
+        || !std::process::Command::new("convert")
+            .arg(&png)
+            .arg(&png)
+            .arg(&pdf)
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return;
+    }
+    let doc = read(&pdf, &Limits::default()).unwrap();
+    let pages: Vec<&Locator> = doc
+        .blocks
+        .iter()
+        .filter(|b| b.text.contains("4217"))
+        .map(|b| &b.locator)
+        .collect();
+    assert_eq!(
+        pages,
+        [&Locator::OcrPage { page: 1 }, &Locator::OcrPage { page: 2 }],
+        "{:#?}",
+        doc.blocks
+    );
+    assert_eq!(pages[1].label(Lang::Ru), "стр. 2 (OCR)");
+}
+
+/// Pictures are their own format (kind `image`); the hint for a machine without an OCR engine
+/// names what to install.
+#[test]
+fn image_format_and_no_engine_hint() {
+    let msg = lh_office::ocr::no_engine_hint();
+    assert!(
+        msg.contains("tesseract") && msg.contains("osascript"),
+        "{msg}"
+    );
+    assert_eq!(
+        lh_office::Format::from_path(std::path::Path::new("a.JPG")),
+        Some(lh_office::Format::Image)
+    );
+    assert_eq!(lh_office::Format::Image.kind(), "image");
+}
