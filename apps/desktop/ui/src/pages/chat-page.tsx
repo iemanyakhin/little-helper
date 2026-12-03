@@ -610,7 +610,8 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
             onSend={send}
             onCommand={runCommand}
             onEscape={running ? () => void stop() : undefined}
-            bar={
+            workspaceId={chipId}
+            bar={(voice) => (
               <div className="composer-bar">
                 <span className={local ? 'dot local' : 'dot cloud'} aria-hidden />
                 <select className="select-lite" aria-label={t.model} value={model} onChange={(e) => setModel(e.target.value)}>
@@ -622,6 +623,7 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
                   ))}
                 </select>
                 <span className="push" />
+                {voice}
                 {running ? (
                   <Button type="button" onClick={stop} aria-keyshortcuts="Escape">
                     <Icon name="stop" size={12} />
@@ -636,7 +638,7 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
                   </Button>
                 )}
               </div>
-            }
+            )}
           />
         </div>
       </div>

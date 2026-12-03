@@ -981,6 +981,26 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
     ),
     // ---- lh capture, lh inbox
     (
+        "cli.listen.downloading",
+        "Скачиваю модель распознавания «{model}»: {pct}% ({done} из {total} МБ)",
+        "Downloading the speech model \"{model}\": {pct}% ({done} of {total} MB)",
+    ),
+    (
+        "cli.listen.downloaded",
+        "Модель «{model}» готова: {dir}",
+        "Model \"{model}\" is ready: {dir}",
+    ),
+    (
+        "cli.listen.empty",
+        "Речь не распознана: в записи тишина или шум.",
+        "No speech recognized: the recording is silence or noise.",
+    ),
+    (
+        "cli.listen.meta",
+        "язык: {lang}, запись {secs} с, распознано за {ms} мс",
+        "language: {lang}, {secs} s of audio, recognized in {ms} ms",
+    ),
+    (
         "cli.capture.done",
         "Сохранено во «Входящие»: {id}",
         "Captured to Inbox: {id}",

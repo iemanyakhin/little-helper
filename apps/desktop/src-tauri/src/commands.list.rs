@@ -143,5 +143,8 @@ pub const COMMANDS: &[&str] = &[
     "telegram_link",
     "telegram_unpair",
     "calendar_connect_eventkit",
+    "stt_transcribe",
+    "stt_model_status",
+    "stt_model_download",
     "save_export",
 ];
