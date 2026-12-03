@@ -1,0 +1,43 @@
+{"audio_ms":3340,"file":"p01_milena175.wav","first_ms":4034,"load_ms":254,"text":"Напомни в пятницу после обеда позвонить Ивану Петрову.","total_ms":4034}
+{"audio_ms":2831,"file":"p01_milena215.wav","first_ms":2205,"load_ms":254,"text":"Напомни, в пятницу после обеда позвонить Ивану Петрову.","total_ms":2205}
+{"audio_ms":3340,"file":"p01_noise.wav","first_ms":2012,"load_ms":254,"text":"Напомни в пятницу после обеда позвонить Ивану Петрову.","total_ms":2012}
+{"audio_ms":2884,"file":"p02_milena175.wav","first_ms":1668,"load_ms":254,"text":"Встреча с Анной Сергеевной завтра в 10 утра.","total_ms":1668}
+{"audio_ms":2434,"file":"p02_milena215.wav","first_ms":1763,"load_ms":254,"text":"Встреча с Анной Сергеевной завтра в 10 утра.","total_ms":1763}
+{"audio_ms":3582,"file":"p03_milena175.wav","first_ms":3945,"load_ms":254,"text":"Добавь задачу - подготовить отчет по ГОСТ для заказчика.","total_ms":3945}
+{"audio_ms":3027,"file":"p03_milena215.wav","first_ms":2462,"load_ms":254,"text":"Добавь задачу «Подготовить отчет по ГОСТ для заказчика».","total_ms":2462}
+{"audio_ms":2956,"file":"p04_milena175.wav","first_ms":2240,"load_ms":254,"text":"Создай изменения в OpenSpec для голосового ввода.","total_ms":2240}
+{"audio_ms":2494,"file":"p04_milena215.wav","first_ms":2102,"load_ms":254,"text":"Создай изменения в OpenSpec для голосового ввода.","total_ms":2102}
+{"audio_ms":3328,"file":"p05_milena175.wav","first_ms":2560,"load_ms":254,"text":"Перенеси созвон на следующий понедельник в 3 часа дня.","total_ms":2560}
+{"audio_ms":2814,"file":"p05_milena215.wav","first_ms":2649,"load_ms":254,"text":"Перенеси созвон на следующий понедельник в три часа дня.","total_ms":2649}
+{"audio_ms":3328,"file":"p05_noise.wav","first_ms":2329,"load_ms":254,"text":"Перенеси созвон на следующий понедельник в 3 часа дня.","total_ms":2329}
+{"audio_ms":2899,"file":"p06_milena175.wav","first_ms":2262,"load_ms":254,"text":"Купить молоко, хлеб и 2 килограмма яблок.","total_ms":2262}
+{"audio_ms":2456,"file":"p06_milena215.wav","first_ms":2217,"load_ms":254,"text":"Купить молоко, хлеб и 2 килограмма яблок.","total_ms":2217}
+{"audio_ms":2713,"file":"p07_milena175.wav","first_ms":2343,"load_ms":254,"text":"Отправь Марию презентацию до конца недели.","total_ms":2343}
+{"audio_ms":2287,"file":"p07_milena215.wav","first_ms":2303,"load_ms":254,"text":"Отправь Марию презентацию до конца недели.","total_ms":2303}
+{"audio_ms":3177,"file":"p08_milena175.wav","first_ms":1789,"load_ms":254,"text":"Сколько стоит подписка на 35 долларов в месяц?","total_ms":1789}
+{"audio_ms":2680,"file":"p08_milena215.wav","first_ms":2849,"load_ms":254,"text":"Сколько стоит подписка на 35 долларов в месяц?","total_ms":2849}
+{"audio_ms":2583,"file":"p09_milena175.wav","first_ms":2281,"load_ms":254,"text":"12 декабря у Ольги день рождения.","total_ms":2281}
+{"audio_ms":2180,"file":"p09_milena215.wav","first_ms":2500,"load_ms":254,"text":"12 декабря у Ольги день рождения.","total_ms":2500}
+{"audio_ms":3470,"file":"p10_milena175.wav","first_ms":2276,"load_ms":254,"text":"Запусти тесты в репозитории Little Helper и пришли результат.","total_ms":2276}
+{"audio_ms":2939,"file":"p10_milena215.wav","first_ms":2777,"load_ms":254,"text":"Запусти тесты в репозитории Little Helper и пришли результат.","total_ms":2777}
+{"audio_ms":3094,"file":"p11_milena175.wav","first_ms":2755,"load_ms":254,"text":"Через две недели продлить договор с компанией «Ромашка».","total_ms":2755}
+{"audio_ms":2621,"file":"p11_milena215.wav","first_ms":2599,"load_ms":254,"text":"Через две недели продлить договор с компанией «Ромашка».","total_ms":2599}
+{"audio_ms":3667,"file":"p12_milena175.wav","first_ms":2604,"load_ms":254,"text":"Позвони Дмитрию Смирнову на счет пул-реквеста №14.","total_ms":2604}
+{"audio_ms":3107,"file":"p12_milena215.wav","first_ms":2720,"load_ms":254,"text":"Позвони Дмитрию Смирнову на счет пул-реквеста номер 14.","total_ms":2720}
+{"audio_ms":3667,"file":"p12_noise.wav","first_ms":2954,"load_ms":254,"text":"Позвони Дмитрию Смирнову на счет пул-реквеста номер 14.","total_ms":2954}
+{"audio_ms":3156,"file":"p13_milena175.wav","first_ms":2731,"load_ms":254,"text":"Послезавтра в 19.30 ужин с семьей.","total_ms":2731}
+{"audio_ms":2666,"file":"p13_milena215.wav","first_ms":2396,"load_ms":254,"text":"Послезавтра в 19.30 ужин с семьей.","total_ms":2396}
+{"audio_ms":2609,"file":"p14_milena175.wav","first_ms":2128,"load_ms":254,"text":"Найди в заметках всё про Kubernetes и Docker.","total_ms":2128}
+{"audio_ms":2215,"file":"p14_milena215.wav","first_ms":2267,"load_ms":254,"text":"Найди в заметках всё про QBornets и Docker.","total_ms":2267}
+{"audio_ms":2791,"file":"p15_milena175.wav","first_ms":2092,"load_ms":254,"text":"Каждый вторник в 9 утра планерка с командой.","total_ms":2092}
+{"audio_ms":2360,"file":"p15_milena215.wav","first_ms":2191,"load_ms":254,"text":"Каждый вторник в 9 утра планерка с командой.","total_ms":2191}
+{"audio_ms":3738,"file":"p16_milena175.wav","first_ms":2483,"load_ms":254,"text":"Запиши мысль, сделать экспорт календаря в формате iCal.","total_ms":2483}
+{"audio_ms":3160,"file":"p16_milena215.wav","first_ms":2732,"load_ms":254,"text":"Запиши мысль, сделать экспорт календаря в формате iCal.","total_ms":2732}
+{"audio_ms":2902,"file":"p17_milena175.wav","first_ms":2235,"load_ms":254,"text":"Сдать налоговую декларацию до 30 апреля.","total_ms":2235}
+{"audio_ms":2451,"file":"p17_milena215.wav","first_ms":2710,"load_ms":254,"text":"Сдать налоговую декларацию до 30 апреля.","total_ms":2710}
+{"audio_ms":3305,"file":"p18_milena175.wav","first_ms":3039,"load_ms":254,"text":"Переведи 150 000 рублей на счет Сергея Иванова.","total_ms":3039}
+{"audio_ms":2802,"file":"p18_milena215.wav","first_ms":2162,"load_ms":254,"text":"Переведи 150 тысяч рублей на счет Сергея Иванова.","total_ms":2162}
+{"audio_ms":3445,"file":"p19_milena175.wav","first_ms":2394,"load_ms":254,"text":"Утром в среду проверить почту и ответить Елене Кузнецовой.","total_ms":2394}
+{"audio_ms":2913,"file":"p19_milena215.wav","first_ms":2797,"load_ms":254,"text":"Утром в среду проверить почту и ответить Елене Кузнецовой.","total_ms":2797}
+{"audio_ms":3352,"file":"p20_milena175.wav","first_ms":2347,"load_ms":254,"text":"Открой проект Telegram Bot и покажи последние задачи.","total_ms":2347}
+{"audio_ms":2844,"file":"p20_milena215.wav","first_ms":2506,"load_ms":254,"text":"Открой проект Telegram Bot и покажи последние задачи.","total_ms":2506}
