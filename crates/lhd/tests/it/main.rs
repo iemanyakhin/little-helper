@@ -45,4 +45,5 @@ mod temporal;
 mod thread_organization;
 mod threads;
 mod undo;
+mod voice;
 mod workspaces;

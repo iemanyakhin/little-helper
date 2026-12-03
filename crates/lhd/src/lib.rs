@@ -60,6 +60,8 @@ pub mod threads;
 pub mod tools;
 pub mod undo;
 pub mod undo_api;
+pub mod voice;
+pub mod voice_api;
 pub mod workspaces;
 pub mod workspaces_api;
 
@@ -108,6 +110,12 @@ pub struct Options {
     pub run_scheduler: bool,
     /// Long-poll the Telegram Bot API in the background (`lhd` sets it).
     pub run_telegram: bool,
+    /// Speech recognizer (default: whisper.cpp when built with feature `whisper`; tests: a fake).
+    pub stt_engine: Option<Arc<dyn lh_voice::Transcriber>>,
+    /// Where speech models are downloaded from (default: Hugging Face; tests: a local server).
+    pub stt_models_url: Option<String>,
+    /// Offered speech models (default: `lh_voice::models::MODELS`; tests: small fake files).
+    pub stt_catalog: Option<Vec<lh_voice::models::ModelSpec>>,
 }
 
 impl Options {
@@ -130,7 +138,21 @@ impl Options {
             open_url: None,
             run_scheduler: false,
             run_telegram: false,
+            stt_engine: None,
+            stt_models_url: None,
+            stt_catalog: None,
         }
+    }
+
+    /// Use this speech recognizer and model download URL (tests).
+    pub fn with_stt(
+        mut self,
+        engine: Arc<dyn lh_voice::Transcriber>,
+        models_url: Option<String>,
+    ) -> Options {
+        self.stt_engine = Some(engine);
+        self.stt_models_url = models_url;
+        self
     }
 
     /// Long-poll the Telegram Bot API (while `telegram.enabled` is on and a token exists).
@@ -222,6 +244,7 @@ pub struct Daemon {
     mcp: Arc<mcp_client::McpClients>,
     router: Arc<routing::Router>,
     codex: Arc<codex::Codex>,
+    voice: Arc<voice::Voice>,
     auth: auth_api::AuthState,
 }
 
@@ -516,7 +539,15 @@ impl Daemon {
             }
         };
         tools.set_source(mcp.clone());
-        let threads = Threads::new(store, o.models, tools, settings, memory, time, modules);
+        let threads = Threads::new(
+            store,
+            o.models,
+            tools,
+            settings.clone(),
+            memory,
+            time,
+            modules,
+        );
         threads.set_reverter(undo::Reverter {
             inbox: Some(inbox.clone()),
             tasks: Some(tasks.clone()),
@@ -584,7 +615,17 @@ impl Daemon {
             router.clone(),
             o.codex_auth.clone(),
         ));
+        let voice = voice::Voice::new(
+            o.cache_dir.clone(),
+            settings.clone(),
+            router.clone(),
+            o.stt_engine.clone().unwrap_or_else(voice::default_engine),
+            o.stt_models_url.clone(),
+            o.stt_catalog.clone(),
+        );
+        voice.set_vocabulary_sources(&people, &workspaces);
         Ok(Daemon {
+            voice,
             auth: auth_api::AuthState::new(o.chatgpt.clone(), o.open_url.clone()),
             codex,
             router,
@@ -791,6 +832,10 @@ impl Daemon {
             .add(
                 &[f::UNDO],
                 undo_api::routes().with_state(self.threads.clone()),
+            )
+            .add(
+                &[f::VOICE_INPUT],
+                voice_api::routes().with_state(self.voice.clone()),
             );
         let health = Router::new()
             .route("/v1/health", get(health))

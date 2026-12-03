@@ -56,6 +56,13 @@ pub const TASKS: [(&str, &str); 9] = [
     ("goals", "default"),
     ("background", "fast"),
 ];
+/// Classes of media work routed outside the chat-model chains (change add-voice-input):
+/// `stt` — speech recognition. Their chains hold engines, not chat models.
+pub const MEDIA_CLASSES: [&str; 1] = ["stt"];
+/// The on-device speech recognizer (whisper.cpp, ADR 0009); the default `stt` chain.
+pub const STT_LOCAL: &str = "local/whisper";
+/// End of the `stt` step that says only the model download is lacking.
+pub const STT_NOT_DOWNLOADED: &str = "the speech model is not downloaded";
 /// How long a spend total is reused.
 const SPEND_TTL: Duration = Duration::from_secs(30);
 /// Decisions kept for `GET /v1/routing`.
@@ -227,10 +234,11 @@ fn allows(term: &str, origin: Origin) -> bool {
 pub fn validate_policy(p: &RoutingPolicy) -> Result<(), String> {
     for (c, chain) in &p.classes {
         let c = normalize_class(c);
-        if !CLASSES.contains(&c.as_str()) {
+        if !CLASSES.contains(&c.as_str()) && !MEDIA_CLASSES.contains(&c.as_str()) {
             return Err(format!(
-                "unknown class `{c}` in classes; use {}",
-                CLASSES.join(", ")
+                "unknown class `{c}` in classes; use {}, {}",
+                CLASSES.join(", "),
+                MEDIA_CLASSES.join(", ")
             ));
         }
         for m in chain {
@@ -489,6 +497,65 @@ pub fn decide(requested: &str, i: &Inputs) -> RouteDecision {
     }
 }
 
+/// Choose the speech recognizer (class `stt`): the `classes.stt` chain of the policy, else
+/// [`STT_LOCAL`]. Each engine must pass privacy (a `local-only` project allows only the local
+/// engine) and availability (the local model is downloaded; cloud recognition is not offered
+/// yet). Nothing passes → `model: None` with a notice; there is no fallback to another class.
+pub fn decide_stt(
+    policy: &RoutingPolicy,
+    workspace: Option<&str>,
+    local_only: bool,
+    local_ready: bool,
+) -> RouteDecision {
+    let chain: Vec<String> = policy
+        .classes
+        .get("stt")
+        .filter(|c| !c.is_empty())
+        .cloned()
+        .unwrap_or_else(|| vec![STT_LOCAL.to_string()]);
+    let mut steps = vec![step("task", "task stt → class stt")];
+    let mut chosen = None;
+    for e in chain {
+        let local = e.split_once('/').is_some_and(|(p, _)| p == "local");
+        if local_only && !local {
+            steps.push(step(
+                "privacy",
+                format!("{e}: the project is local-only and this recognizer is not local"),
+            ));
+        } else if !local {
+            steps.push(step(
+                "available",
+                format!("{e}: cloud speech recognition is not available yet"),
+            ));
+        } else if !local_ready {
+            steps.push(step("available", format!("{e}: {STT_NOT_DOWNLOADED}")));
+        } else {
+            chosen = Some(e);
+            break;
+        }
+    }
+    let notice = chosen.is_none().then(|| {
+        let why: Vec<String> = steps
+            .iter()
+            .filter(|s| s.rule != "task")
+            .map(|s| s.detail.clone())
+            .collect();
+        format!("Распознавание речи недоступно: {}", why.join("; "))
+    });
+    RouteDecision {
+        model: chosen,
+        requested: "auto".into(),
+        class: Some("stt".into()),
+        task: "stt".into(),
+        origin: Origin::Interactive.as_str().into(),
+        workspace: workspace.map(str::to_string),
+        steps,
+        downgraded: false,
+        notice,
+        at: None,
+    }
+}
+
 /// The router of the daemon: inputs for [`decide`], spend, recent decisions.
 pub struct Router {
     config_dir: PathBuf,
@@ -674,6 +741,21 @@ impl Router {
         d
     }
 
+    /// Decide which speech recognizer serves a recording ([`decide_stt`]); recorded in the
+    /// recent list like model calls.
+    pub async fn decide_stt(&self, workspace: Option<&str>, local_ready: bool) -> RouteDecision {
+        let (policy, _) = self.policy();
+        let (local_only, _) = self.project(workspace).await;
+        let mut d = decide_stt(&policy, workspace, local_only, local_ready);
+        d.at = Some(crate::store::format_ts(
+            jiff::Timestamp::now().as_microsecond(),
+        ));
+        let mut r = self.recent.lock().expect("recent");
+        r.push_front(d.clone());
+        r.truncate(RECENT);
+        d
+    }
+
     /// Decide without recording (for `explain`).
     pub async fn explain(&self, requested: &str, ctx: &RouteCtx) -> RouteDecision {
         let d = self.decide(requested, ctx).await;
@@ -693,6 +775,7 @@ impl Router {
                     .keys()
                     .map(|t| (t.clone(), task_class(&policy, t))),
             )
+            .chain(std::iter::once(("stt".to_string(), "stt".to_string())))
             .collect();
         let mut key_terms: BTreeMap<String, String> = BTreeMap::new();
         key_terms.insert("kimi-code".into(), "interactive".into());
@@ -1072,5 +1155,37 @@ mod tests {
         assert!(read_policy(&f).is_err());
         std::fs::write(&f, "budget:\n  daily_usd: 2\n").unwrap();
         assert_eq!(read_policy(&f).unwrap().0.budget.daily_usd, Some(2.0));
+    }
+
+    /// Spec voice-input: "Speech recognition is routed as class stt".
+    #[test]
+    fn stt_is_local_by_default_and_local_only_refuses_cloud() {
+        let p = RoutingPolicy::default();
+        let d = decide_stt(&p, None, false, true);
+        assert_eq!(d.model.as_deref(), Some(STT_LOCAL));
+        assert_eq!(d.class.as_deref(), Some("stt"));
+        assert!(d.notice.is_none());
+
+        let d = decide_stt(&p, None, false, false);
+        assert_eq!(d.model, None);
+        assert!(d.notice.unwrap().contains("not downloaded"));
+
+        let mut p = RoutingPolicy::default();
+        p.classes.insert(
+            "stt".into(),
+            vec!["openai/whisper-1".into(), STT_LOCAL.into()],
+        );
+        validate_policy(&p).unwrap();
+        let d = decide_stt(&p, Some("w1"), true, true);
+        assert_eq!(d.model.as_deref(), Some(STT_LOCAL));
+        assert!(d.steps.iter().any(|s| s.rule == "privacy"));
+        assert_eq!(d.workspace.as_deref(), Some("w1"));
+
+        p.classes
+            .insert("stt".into(), vec!["openai/whisper-1".into()]);
+        let d = decide_stt(&p, None, false, true);
+        assert_eq!(d.model, None, "cloud recognition is not offered yet");
+        let d = decide_stt(&p, None, true, true);
+        assert!(d.notice.unwrap().contains("local-only"));
     }
 }

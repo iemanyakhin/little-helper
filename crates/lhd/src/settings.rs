@@ -83,6 +83,34 @@ pub struct SettingsFile {
     /// Conversations (spec: thread-organization, "Soft delete and purge").
     #[serde(default)]
     pub threads: ThreadsSettings,
+    /// Voice input (spec: voice-input).
+    #[serde(default)]
+    pub voice_input: VoiceInputSettings,
+}
+
+/// `voice_input:` section (change add-voice-input).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceInputSettings {
+    /// whisper.cpp model: `small` (default) or `medium-q5_0` («Точнее», ADR 0009).
+    pub model: String,
+    /// `auto` (Russian or English), `ru` or `en`.
+    pub language: String,
+    /// Longest recording accepted, seconds.
+    pub max_seconds: u32,
+    /// Unload the model after this many idle seconds.
+    pub unload_after_seconds: u32,
+}
+
+impl Default for VoiceInputSettings {
+    fn default() -> Self {
+        VoiceInputSettings {
+            model: "small".into(),
+            language: "auto".into(),
+            max_seconds: 300,
+            unload_after_seconds: 60,
+        }
+    }
 }
 
 /// `threads:` section (change add-chat-organization).
@@ -989,6 +1017,34 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
             format!(
                 "{} must be between 1 and 365 days",
                 s.threads.keep_deleted_days
+            ),
+        );
+    }
+    let v = &s.voice_input;
+    if lh_voice::models::find(&v.model).is_none() {
+        bad(
+            "voice_input.model",
+            format!("unknown model `{}`; use small or medium-q5_0", v.model),
+        );
+    }
+    if lh_voice::Language::parse(&v.language).is_none() {
+        bad(
+            "voice_input.language",
+            format!("`{}` must be auto, ru or en", v.language),
+        );
+    }
+    if !(5..=1800).contains(&v.max_seconds) {
+        bad(
+            "voice_input.max_seconds",
+            format!("{} must be between 5 and 1800 seconds", v.max_seconds),
+        );
+    }
+    if !(1..=86_400).contains(&v.unload_after_seconds) {
+        bad(
+            "voice_input.unload_after_seconds",
+            format!(
+                "{} must be between 1 and 86400 seconds",
+                v.unload_after_seconds
             ),
         );
     }

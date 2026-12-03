@@ -14,6 +14,7 @@ mod eval;
 mod goals;
 mod index;
 mod lang;
+mod listen;
 mod localtime;
 mod mcp;
 mod mcp_servers;
@@ -192,6 +193,28 @@ enum Command {
         #[arg(short, long = "file")]
         files: Vec<PathBuf>,
         /// Print the stored item as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Recognize speech in a recording: `lh listen --file x.wav` prints the text (on this Mac,
+    /// whisper.cpp); --capture sends it to the Inbox, --download fetches the speech model.
+    Listen {
+        /// The recording: WAV, WebM, Ogg/Opus, M4A/AAC, CAF, AIFF or FLAC.
+        #[arg(short, long)]
+        file: Option<PathBuf>,
+        /// auto (Russian or English), ru or en; default: voice_input.language.
+        #[arg(long)]
+        language: Option<String>,
+        /// The project the text is for (a local-only project never uses a cloud recognizer).
+        #[arg(long)]
+        project: Option<String>,
+        /// Put the text into the Inbox (dates are suggested as for `lh capture`).
+        #[arg(long)]
+        capture: bool,
+        /// Download the speech model first (about 500 MB, once), with progress.
+        #[arg(long)]
+        download: bool,
+        /// Print JSON.
         #[arg(long)]
         json: bool,
     },
@@ -952,6 +975,27 @@ async fn main() -> ExitCode {
         },
         Command::Capture { text, files, json } => {
             capture::capture(&cli.daemon, &text, &files, json).await
+        }
+        Command::Listen {
+            file,
+            language,
+            project,
+            capture,
+            download,
+            json,
+        } => {
+            listen::listen(
+                &cli.daemon,
+                listen::ListenArgs {
+                    file,
+                    language,
+                    project,
+                    capture,
+                    download,
+                    json,
+                },
+            )
+            .await
         }
         Command::Inbox { command } => match command {
             InboxCommand::List { all, status, json } => {

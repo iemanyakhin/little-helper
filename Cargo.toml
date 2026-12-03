@@ -25,6 +25,7 @@ lh-projects = { path = "crates/lh-projects" }
 lh-skills = { path = "crates/lh-skills" }
 lh-office = { path = "crates/lh-office" }
 lh-index = { path = "crates/lh-index" }
+lh-voice = { path = "crates/lh-voice", default-features = false }
 
 anyhow = "1"
 thiserror = "2"

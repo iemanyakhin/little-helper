@@ -7,7 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["relate"]
+default = ["relate", "whisper"]
+# On-device speech recognition with whisper.cpp (C++ build with CMake; ADR 0009). Without it
+# `/v1/stt` answers that no recognizer is available.
+whisper = ["lh-voice/whisper"]
 # The Relate memory engine (heavy build, ADR 0002); without it only `memory.engine: sqlite` works.
 relate = ["dep:lh-memory-relate"]
 # In-process daemon with a scripted offline model for client tests (lh-client, lh-desktop).
@@ -28,6 +31,7 @@ thiserror.workspace = true
 lh-office.workspace = true
 blake3 = { version = "1.8", default-features = false, features = ["std"] }
 lh-index.workspace = true
+lh-voice.workspace = true
 lh-memory-relate = { workspace = true, optional = true }
 anyhow.workspace = true
 axum.workspace = true
