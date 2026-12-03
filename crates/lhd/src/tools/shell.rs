@@ -79,6 +79,18 @@ fn resolve_workdir(env: &ToolEnv, wd: &str) -> Result<PathBuf, String> {
     Ok(workdir)
 }
 
+/// Folders inside the denied data folder that commands may read and run (never write): the
+/// installed skills, so a skill's `scripts/` work from where `skill_read` shows them
+/// (change fix-known-issues-2026-12). Empty when no skill is installed.
+fn read_exceptions(env: &ToolEnv) -> Vec<PathBuf> {
+    let skills = lh_platform::paths::skill_sources::installed(&env.paths);
+    if skills.is_dir() {
+        vec![skills]
+    } else {
+        Vec::new()
+    }
+}
+
 fn secret_names() -> Vec<String> {
     lh_platform::paths::SECRET_FILE_NAMES
         .iter()
@@ -148,7 +160,7 @@ impl Tool for ShellRun {
     }
 
     fn description(&self) -> &str {
-        "Run a command line with /bin/sh -c in an OS sandbox, after the user approves it. Only for commands that change files or need the network: to look into files and documents use shell_read, which needs no approval. Writes are allowed only in the working folder (inside the allowed roots) and $TMPDIR; secret folders are unreadable; network is off unless the user enabled it. Returns exit code, timeout flag, stdout and stderr (16 KiB each, beginning and end kept)."
+        "Run a command line with /bin/sh -c in an OS sandbox, after the user approves it. Only for commands that change files or need the network: to look into files and documents use shell_read, which needs no approval. Writes are allowed only in the working folder (inside the allowed roots) and $TMPDIR; secret folders are unreadable (installed skills stay readable and runnable, read-only); network is off unless the user enabled it. Returns exit code, timeout flag, stdout and stderr (16 KiB each, beginning and end kept)."
     }
 
     fn parameters(&self) -> Value {
@@ -183,6 +195,7 @@ impl Tool for ShellRun {
             let mut policy = Policy::new(&p.workdir);
             policy.deny_read = lh_platform::paths::secret_dirs(&self.env.home, &self.env.paths);
             policy.deny_names = secret_names();
+            policy.read_exceptions = read_exceptions(&self.env);
             policy.network = p.network;
             policy.env = sandbox::scrub_env(self.env.env.iter().cloned());
             policy.timeout = Duration::from_secs(p.timeout_s);
@@ -239,7 +252,7 @@ impl ShellRead {
             found.join(", ")
         };
         let description = format!(
-            "Run a read-only inspection command line with /bin/sh -c in an OS sandbox, without asking the user. Use it to look into files and documents: list, search, count, convert to text (e.g. `unzip -p book.xlsx xl/sharedStrings.xml`, `unzip -p book.xlsx xl/worksheets/sheet1.xml`, `textutil -convert txt -stdout file.docx`, `pdftotext file.pdf -`). Helpers found on this machine: {helpers}. The command can read only inside the allowed folders (secrets are unreadable), cannot write anywhere except $TMPDIR (a fresh empty folder), has no network and is stopped after {READ_TIMEOUT_S} s. Anything that changes files or needs the network goes to shell_run, which asks the user. Returns exit code, stdout and stderr (16 KiB each)."
+            "Run a read-only inspection command line with /bin/sh -c in an OS sandbox, without asking the user. Use it to look into files and documents: list, search, count, convert to text (e.g. `unzip -p book.xlsx xl/sharedStrings.xml`, `unzip -p book.xlsx xl/worksheets/sheet1.xml`, `textutil -convert txt -stdout file.docx`, `pdftotext file.pdf -`). Helpers found on this machine: {helpers}. The command can read only inside the allowed folders and the installed skills (secrets are unreadable), cannot write anywhere except $TMPDIR (a fresh empty folder), has no network and is stopped after {READ_TIMEOUT_S} s. Anything that changes files or needs the network goes to shell_run, which asks the user. Returns exit code, stdout and stderr (16 KiB each)."
         );
         ShellRead { env, description }
     }
@@ -333,6 +346,7 @@ impl Tool for ShellRead {
             policy.readable = Some(self.env.policy().roots().to_vec());
             policy.deny_read = lh_platform::paths::secret_dirs(&self.env.home, &self.env.paths);
             policy.deny_names = secret_names();
+            policy.read_exceptions = read_exceptions(&self.env);
             policy.network = false;
             let mut env = sandbox::scrub_env(self.env.env.iter().cloned());
             env.retain(|(k, _)| k != "PATH");

@@ -26,14 +26,17 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config bubblewrap
       # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor, which bwrap needs.
-      # Lift it so the sandbox tests really run; if that fails they print SKIPPED and pass.
+      # Lift it so the sandbox tests really run (LH_REQUIRE_SANDBOX=1 below fails them otherwise).
       - name: Allow unprivileged user namespaces (bwrap)
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo fmt --all --check
       # the desktop app (Tauri, WebKit) has its own job below
       - run: cargo clippy --workspace --exclude lh-desktop --all-targets -- -D warnings
+      # LH_REQUIRE_SANDBOX: the sandbox scenarios (Seatbelt, bwrap) fail instead of skipping
       - run: cargo test --workspace --exclude lh-desktop
+        env:
+          LH_REQUIRE_SANDBOX: "1"
       # temporal-ru-en: the rules must stay exact on the rule-covered subset (no model in CI)
       - run: cargo run -q -p lh-cli --bin lh -- eval temporal --rules-only
 
