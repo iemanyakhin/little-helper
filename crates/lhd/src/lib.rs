@@ -121,6 +121,9 @@ pub struct Options {
     pub stt_models_url: Option<String>,
     /// Offered speech models (default: `lh_voice::models::MODELS`; tests: small fake files).
     pub stt_catalog: Option<Vec<lh_voice::models::ModelSpec>>,
+    /// Downloadable neural voices (default: [`speech::piper::Catalog::builtin`]; tests: fake
+    /// archives on a local server).
+    pub piper_catalog: Option<speech::piper::Catalog>,
 }
 
 impl Options {
@@ -147,6 +150,7 @@ impl Options {
             stt_engine: None,
             stt_models_url: None,
             stt_catalog: None,
+            piper_catalog: None,
         }
     }
 
@@ -429,12 +433,23 @@ impl Daemon {
             o.telegram.secrets.clone(),
             workspaces.clone(),
         );
+        let piper = speech::piper::Piper::new(
+            &o.cache_dir,
+            o.piper_catalog
+                .clone()
+                .unwrap_or_else(speech::piper::Catalog::builtin),
+        );
         let speaker = speech::Speaker::new(
-            o.speech.clone().unwrap_or_else(|| {
-                Arc::new(speech::SystemEngine::new(settings.clone())) as Arc<dyn speech::Engine>
+            Arc::new(speech::LocalEngine {
+                system: o.speech.clone().unwrap_or_else(|| {
+                    Arc::new(speech::SystemEngine::new(settings.clone())) as Arc<dyn speech::Engine>
+                }),
+                piper: piper.clone(),
             }),
             settings.clone(),
         );
+        speaker.set_piper(piper);
+        speaker.set_router(&router);
         let tools = match Arc::try_unwrap(o.tools) {
             Ok(r) => {
                 for (name, module, part) in r.scoped() {
@@ -875,7 +890,9 @@ impl Daemon {
             .add(
                 &[f::VOICE_INPUT],
                 voice_api::routes().with_state(self.voice.clone()),
-            );
+            )
+            // `/v1/speech/voices/download` is routed with the speech routes above
+            .add(&[f::NEURAL_VOICES], Router::new());
         let health = Router::new()
             .route("/v1/health", get(health))
             .with_state(HealthState {

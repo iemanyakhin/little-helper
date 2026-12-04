@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Icon } from '@/components/lh/icons'
+import { VoiceInput } from '@/components/lh/voice-input'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { follow, invoke, unfollow, type StreamItem } from '@/lib/api'
@@ -50,11 +51,16 @@ export function QuickAsk() {
     }
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || !text.trim() || busy) return
     e.preventDefault()
+    await send(text)
+  }
+
+  const send = async (body: string) => {
+    if (!body.trim() || busy) return
     setBusy(true)
     setFailure(null)
     try {
       // create → follow → send: the answer streams from its first delta
-      const r = await quickSend(text.trim(), invoke, async (threadId) => {
+      const r = await quickSend(body.trim(), invoke, async (threadId) => {
         await unfollow()
         view.set(stream.initial(threadId))
         await follow(threadId, 0, onItemFor(threadId))
@@ -103,6 +109,17 @@ export function QuickAsk() {
           disabled={busy}
           autoComplete="off"
           autoFocus
+        />
+        {/* dictation: tap or ⌥Space, stops after a pause (change simplify-voice-ux) */}
+        <VoiceInput
+          field={input}
+          className="drop-down"
+          onText={(said) => setText((v) => (v.trim() ? `${v.trimEnd()} ${said}` : said))}
+          onSend={(said) => {
+            const body = text.trim() ? `${text.trimEnd()} ${said}` : said
+            setText(body)
+            void send(body)
+          }}
         />
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-5 py-3 text-body-lg whitespace-pre-wrap" data-testid="quick-answer">

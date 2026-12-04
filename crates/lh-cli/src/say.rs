@@ -57,7 +57,12 @@ pub async fn run(base: &str, a: SayArgs) -> ExitCode {
                 println!("{}", tr!(l, "cli.say.no_voices", why = why));
             } else {
                 for x in &v.voices {
-                    println!("{}\t{}", x.lang, x.name);
+                    // a Piper voice is named for people and chosen by its id (`--voice piper:…`)
+                    if x.id == x.name {
+                        println!("{}\t{}", x.lang, x.name);
+                    } else {
+                        println!("{}\t{}\t{}", x.lang, x.name, x.id);
+                    }
                 }
             }
             return Ok(ExitCode::SUCCESS);

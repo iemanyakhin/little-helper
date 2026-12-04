@@ -37,6 +37,7 @@ pub const FEATURES: &[&str] = &[
     UNDO,
     SPEECH,
     VOICE_INPUT,
+    NEURAL_VOICES,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -83,6 +84,9 @@ pub const SPEECH: &str = "speech";
 pub const SECRET_VAULT: &str = "secret_vault";
 /// Speech recognition `POST /v1/stt`, `GET|POST /v1/stt/model` (change add-voice-input).
 pub const VOICE_INPUT: &str = "voice_input";
+/// Downloadable neural voices (Piper), `POST /v1/speech/voices/download` (change
+/// simplify-voice-ux).
+pub const NEURAL_VOICES: &str = "neural_voices";
 
 /// Error code clients use when the daemon lacks what they need.
 pub const OUTDATED_CODE: &str = "service_outdated";

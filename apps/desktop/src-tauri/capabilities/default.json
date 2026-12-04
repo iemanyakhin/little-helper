@@ -153,6 +153,7 @@
     "allow-speech-speak",
     "allow-speech-control",
     "allow-speech-voices",
+    "allow-speech-voice-download",
     "allow-stt-transcribe",
     "allow-stt-model-status",
     "allow-stt-model-download",

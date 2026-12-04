@@ -58,6 +58,44 @@ pub struct VoiceInfo {
     pub name: String,
     /// `ru` or `en`.
     pub lang: String,
+    /// `piper` (downloaded neural voice, id `piper:<voice>`) or `system` (`say`, espeak-ng).
+    #[serde(default = "system_engine")]
+    pub engine: String,
+}
+
+fn system_engine() -> String {
+    "system".into()
+}
+
+/// A neural voice that can be downloaded (`GET /v1/speech/voices`, `catalog`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PiperVoiceInfo {
+    /// Voice id as the settings take it once downloaded: `piper:ru_RU-irina-medium`.
+    pub id: String,
+    /// Name to show («Ирина»).
+    pub name: String,
+    /// `ru` or `en`.
+    pub lang: String,
+    /// `female` or `male`.
+    pub gender: String,
+    /// Bytes to download for this voice (plus the speech engine once, see `engine_bytes`).
+    pub bytes: u64,
+    /// `missing`, `downloading`, `ready` or `failed`.
+    pub state: String,
+    /// Progress of a running download (all parts it needs), bytes.
+    #[serde(default)]
+    pub downloaded: u64,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `POST /v1/speech/voices/download`: download a neural voice (and the engine once).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct VoiceDownloadRequest {
+    /// `piper:ru_RU-irina-medium` or `ru_RU-irina-medium`.
+    pub voice: String,
 }
 
 /// `GET /v1/speech/voices`: Russian and English voices of this machine.
@@ -70,6 +108,19 @@ pub struct VoiceList {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
     pub voices: Vec<VoiceInfo>,
+    /// Neural voices that can be downloaded, with their state (empty where the engine has no
+    /// build for this computer).
+    #[serde(default)]
+    pub catalog: Vec<PiperVoiceInfo>,
+    /// Bytes of the neural speech engine, downloaded once with the first voice (0 when it is
+    /// already here).
+    #[serde(default)]
+    pub engine_bytes: u64,
+    /// The voices read with when the settings name none (routing class `tts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_voice_en: Option<String>,
 }
 
 /// Error code: no synthesizer or player on this machine.

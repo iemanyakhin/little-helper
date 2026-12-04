@@ -10,6 +10,8 @@ import {
   StatusBar,
 } from '@/components/lh/sidebar-layout'
 import { toast, Toaster } from '@/components/ui/toast'
+import { VoiceInput } from '@/components/lh/voice-input'
+import { captureText } from '@/lib/capture'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { inApp, invoke, type ModelList, type SettingsView, type Thread } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
@@ -70,6 +72,8 @@ export function App({ themeStore, modeStore }: { themeStore: Store<Theme>; modeS
       <ModeProvider store={modeStore}>
         <TooltipProvider>
           <Main />
+          {/* ⌥Space where no field takes dictation: a thought for the Inbox (simplify-voice-ux) */}
+          <VoiceInput global primary={false} onText={(said) => void captureText(said)} />
           <Toaster />
         </TooltipProvider>
       </ModeProvider>

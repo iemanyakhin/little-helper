@@ -30,3 +30,9 @@ pub async fn speech_control(core: State<'_, Core>, action: String) -> Result<Spe
 pub async fn speech_voices(core: State<'_, Core>) -> Result<VoiceList> {
     core.speech_voices().await
 }
+
+/// Download a neural voice (change simplify-voice-ux).
+#[tauri::command]
+pub async fn speech_voice_download(core: State<'_, Core>, voice: String) -> Result<VoiceList> {
+    core.speech_voice_download(voice).await
+}

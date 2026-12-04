@@ -12,6 +12,7 @@ pub mod audio;
 pub mod models;
 #[cfg(feature = "opus")]
 pub mod ogg_opus;
+pub mod vad;
 #[cfg(feature = "whisper")]
 pub mod whisper;
 

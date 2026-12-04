@@ -56,6 +56,7 @@ async fn health_lists_features() {
         (f::UNDO, "/v1/undo"),
         (f::SPEECH, "/v1/speech"),
         (f::VOICE_INPUT, "/v1/stt/model"),
+        (f::NEURAL_VOICES, "/v1/speech/voices/download"),
     ];
     for f in f::FEATURES.iter().filter(|x| **x != f::TELEGRAM_CHAT) {
         assert!(probes.iter().any(|(p, _)| p == f), "no probe for {f}");

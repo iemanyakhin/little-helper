@@ -38,6 +38,7 @@ pub const SETTING_KEYS: &[&str] = &[
     "speech.voice",
     "speech.voice_en",
     "speech.rate",
+    "voice_input.auto_send",
 ];
 
 /// `{"a": {"b": value}}` for `a.b`.

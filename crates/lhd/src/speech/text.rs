@@ -38,6 +38,33 @@ pub fn prepare(markdown: &str) -> Vec<Paragraph> {
     out
 }
 
+/// Shortest first piece worth splitting off (a lone «Да.» would only add a pause).
+const MIN_FIRST: usize = 24;
+
+/// Split the first sentence off the first paragraph, so the first sound comes after one
+/// sentence renders instead of a whole paragraph (first-audio latency; change
+/// simplify-voice-ux). The rest renders while the first sentence plays.
+pub fn split_first_sentence(mut paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
+    let Some(first) = paragraphs.first() else {
+        return paragraphs;
+    };
+    let parts = sentences(&first.text);
+    if parts.len() < 2 || parts[0].len() < MIN_FIRST {
+        return paragraphs;
+    }
+    let lang = first.lang;
+    let head = parts[0].to_string();
+    let tail = parts[1..].join(" ");
+    paragraphs.splice(
+        0..1,
+        [
+            Paragraph { text: head, lang },
+            Paragraph { text: tail, lang },
+        ],
+    );
+    paragraphs
+}
+
 /// Plain-text blocks of the Markdown (one per paragraph, heading or list), with code fences,
 /// tables, HTML-only lines and horizontal rules dropped and line markup removed.
 fn blocks(md: &str) -> Vec<String> {
@@ -656,5 +683,32 @@ mod tests {
                 "рублей"
             ]
         );
+    }
+
+    /// simplify-voice-ux "The first sound comes after one sentence".
+    #[test]
+    fn first_sentence_is_split_off() {
+        let p = split_first_sentence(prepare(
+            "Сегодня у тебя три встречи и один дедлайн. Первая в десять. Вторая в двенадцать.\n\nПотом свободно.",
+        ));
+        let t: Vec<&str> = p.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(
+            t,
+            [
+                "Сегодня у тебя три встречи и один дедлайн.",
+                "Первая в десять. Вторая в двенадцать.",
+                "Потом свободно."
+            ]
+        );
+        // a short first sentence or a single one stays whole
+        assert_eq!(
+            split_first_sentence(prepare("Да. Конечно, сделаю.")).len(),
+            1
+        );
+        assert_eq!(
+            split_first_sentence(prepare("Одно длинное предложение без точки")).len(),
+            1
+        );
+        assert!(split_first_sentence(vec![]).is_empty());
     }
 }

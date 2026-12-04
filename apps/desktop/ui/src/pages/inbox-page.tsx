@@ -324,7 +324,8 @@ function Card({
 
 /**
  * «Записать мысль…» (change quick-capture-field): one line at the top of the Inbox; Enter
- * stores the text as is, the toast offers «Открыть» and «Отменить».
+ * stores the text as is, the toast offers «Открыть» and «Отменить». Dictated into the empty
+ * field, the thought is stored at once with the same toast (change simplify-voice-ux).
  */
 export function CaptureField({ onChange }: { onChange: () => void }) {
   const [text, setText] = useState('')
@@ -351,7 +352,14 @@ export function CaptureField({ onChange }: { onChange: () => void }) {
       />
       <VoiceInput
         field={field}
+        className="drop-down"
         onText={(said) => {
+          // an empty field: the thought is saved at once, the toast offers «Отменить»
+          // (change simplify-voice-ux); otherwise the words join what is typed
+          if (!text.trim()) {
+            void captureText(said, onChange)
+            return
+          }
           const el = field.current
           const r = insertDictation(text, el?.selectionStart ?? text.length, said)
           setText(r.value)

@@ -335,20 +335,33 @@ export function McpSection() {
   )
 }
 
-/** Voice (change add-tts): voices for Russian and English text, the rate and a sample. */
+/** Voice (changes add-tts, simplify-voice-ux): natural voices to download, the voices for
+ * Russian and English text, the rate and a sample; «Отправлять сразу» for dictation. */
 export function VoiceSection() {
   const { settings } = useData()
   const { set, error } = useSetting()
   const [voices, setVoices] = useState<VoiceList | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  useEffect(() => {
+  const load = () =>
     invoke('speech_voices')
       .then(setVoices)
       .catch((e) => setLoadError(commandError(e)))
+  useEffect(() => {
+    void load()
   }, [])
+  const catalog = voices?.catalog ?? []
+  const downloading = catalog.some((v) => v.state === 'downloading')
+  // progress while a voice downloads
+  useEffect(() => {
+    if (!downloading) return
+    const timer = setInterval(() => void load(), 700)
+    return () => clearInterval(timer)
+  }, [downloading])
   const sp = (settings.values?.speech ?? {}) as { voice?: string | null; voice_en?: string | null; rate?: number }
+  const vi = (settings.values?.voice_input ?? {}) as { auto_send?: boolean }
   const rate = sp.rate ?? 180
   const list = voices?.voices ?? []
+  const nameOf = (id: string | null | undefined) => list.find((v) => v.id === id)?.name ?? id ?? ''
   const options = (lang: string, current: string | null | undefined) => {
     const own = list.filter((v) => v.lang === lang)
     // a saved voice that is no longer installed stays visible
@@ -359,19 +372,83 @@ export function VoiceSection() {
       </option>
     ))
   }
+  const download = (id: string) =>
+    invoke('speech_voice_download', { voice: id })
+      .then(setVoices)
+      .catch((e) => setLoadError(commandError(e)))
+  const chosen = (v: { id: string; lang: string }) =>
+    v.lang === 'ru' ? (sp.voice ?? voices?.default_voice) === v.id : (sp.voice_en ?? voices?.default_voice_en) === v.id
+  const unavailable = !voices || (Boolean(voices.unavailable) && !list.length)
   return (
     <section aria-label={t.setVoice}>
       <p className="mt-0 mb-1 text-fg-2">{t.voiceLead}</p>
       {voices?.unavailable && <ErrorLine text={voices.unavailable} />}
       {loadError && <ErrorLine text={loadError} />}
+      {catalog.length > 0 && (
+        <>
+          <h3 className="mt-2 mb-0 text-body font-semibold">{t.voiceNatural}</h3>
+          <p className="m-0 text-small text-fg-2">{t.voiceNaturalHint(Math.round((voices?.engine_bytes ?? 0) / 1_000_000))}</p>
+          <ul className="tts-voices" aria-label={t.voiceNatural}>
+            {catalog.map((v) => {
+              const pct = v.total ? Math.floor((v.downloaded * 100) / v.total) : 0
+              const label = `${v.name} — ${t.voiceKind(v.gender, v.lang)}`
+              return (
+                <li key={v.id} className="tts-voice" data-chosen={v.state === 'ready' && chosen(v)} data-testid={`tts-${v.id}`}>
+                  <span className="tts-voice-name">
+                    <b className="font-medium">{v.name}</b> <span className="text-small text-fg-2">{t.voiceKind(v.gender, v.lang)}</span>
+                  </span>
+                  {v.state === 'ready' ? (
+                    <>
+                      <Button size="sm" aria-label={t.voiceListen(v.name)} onClick={() => void speak(v.lang === 'ru' ? t.voiceSample : t.voiceSampleEn, 'settings', v.id)}>
+                        {t.voiceTry}
+                      </Button>
+                      {chosen(v) ? (
+                        <span className="text-small text-fg-2">{t.voiceChosen}</span>
+                      ) : (
+                        <Button size="sm" variant="primary" aria-label={t.voiceChooseLabel(v.name)} onClick={() => void set(v.lang === 'ru' ? 'speech.voice' : 'speech.voice_en', v.id)}>
+                          {t.voiceChoose}
+                        </Button>
+                      )}
+                    </>
+                  ) : v.state === 'downloading' ? (
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="voice-progress w-24"
+                        role="progressbar"
+                        aria-label={t.voiceDownloading(v.name)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={pct}
+                      >
+                        <span style={{ width: `${pct}%` }} />
+                      </span>
+                      <span className="text-small text-fg-2">{pct}%</span>
+                    </span>
+                  ) : (
+                    <Button size="sm" aria-label={`${v.state === 'failed' ? t.voiceRetry : t.voiceDownload} ${label}`} onClick={() => void download(v.id)}>
+                      {v.state === 'failed' ? t.voiceRetry : `${t.voiceDownload} · ${Math.round(v.bytes / 1_000_000)} МБ`}
+                    </Button>
+                  )}
+                  {v.state === 'failed' && v.error && <span className="sr-only">{v.error}</span>}
+                </li>
+              )
+            })}
+          </ul>
+          {catalog
+            .filter((v) => v.state === 'failed' && v.error)
+            .map((v) => (
+              <ErrorLine key={v.id} text={`${v.name}: ${v.error}`} />
+            ))}
+        </>
+      )}
       <Row title={t.voiceRu} hint={t.voiceRuHint}>
         <NativeSelect
           aria-label={t.voiceRu}
           value={sp.voice ?? ''}
-          disabled={!voices || Boolean(voices.unavailable)}
+          disabled={unavailable}
           onChange={(e) => void set('speech.voice', e.target.value || null)}
         >
-          <option value="">{t.voiceAuto}</option>
+          <option value="">{voices?.default_voice ? `${t.voiceAuto}: ${nameOf(voices.default_voice)}` : t.voiceAuto}</option>
           {options('ru', sp.voice)}
         </NativeSelect>
       </Row>
@@ -379,18 +456,21 @@ export function VoiceSection() {
         <NativeSelect
           aria-label={t.voiceEn}
           value={sp.voice_en ?? ''}
-          disabled={!voices || Boolean(voices.unavailable)}
+          disabled={unavailable}
           onChange={(e) => void set('speech.voice_en', e.target.value || null)}
         >
-          <option value="">{t.voiceSystem}</option>
+          <option value="">{voices?.default_voice_en ? `${t.voiceAuto}: ${nameOf(voices.default_voice_en)}` : t.voiceSystem}</option>
           {options('en', sp.voice_en)}
         </NativeSelect>
       </Row>
       <Row title={t.voiceRate} hint={t.voiceRateHint}>
         <NumberField label={t.voiceRate} value={rate} min={80} max={400} onCommit={(n) => void set('speech.rate', n)} />
-        <Button size="sm" disabled={!voices || Boolean(voices.unavailable)} onClick={() => void speak(t.voiceSample, 'settings')}>
+        <Button size="sm" disabled={unavailable} onClick={() => void speak(t.voiceSample, 'settings')}>
           {t.voiceTry}
         </Button>
+      </Row>
+      <Row title={t.voiceAutoSend} hint={t.voiceAutoSendHint}>
+        <Switch aria-label={t.voiceAutoSend} checked={vi.auto_send === true} onCheckedChange={(on) => void set('voice_input.auto_send', on)} />
       </Row>
       {error && <ErrorLine text={error} />}
       <p className="m-0 py-1 text-small text-fg-2">

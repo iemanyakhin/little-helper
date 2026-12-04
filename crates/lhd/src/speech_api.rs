@@ -4,7 +4,8 @@
 //! - `POST /v1/speech/speak {text, source?, voice?, rate?}` → `SpeechStatus` (202); 400
 //!   `nothing_to_say`, 503 `no_voice`
 //! - `POST /v1/speech/pause|resume|stop` → `SpeechStatus`
-//! - `GET /v1/speech/voices` → `VoiceList`
+//! - `GET /v1/speech/voices` → `VoiceList` (installed voices, the downloadable neural voices)
+//! - `POST /v1/speech/voices/download {voice}` → `VoiceList` (202); 400 for an unknown voice
 
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lh_proto::ApiError;
-use lh_proto::speech::{NO_VOICE, NOTHING_TO_SAY, SpeakRequest};
+use lh_proto::speech::{NO_VOICE, NOTHING_TO_SAY, SpeakRequest, VoiceDownloadRequest};
 
 use crate::speech::{SpeakError, Speaker};
 
@@ -27,6 +28,7 @@ pub fn routes() -> Router<Arc<Speaker>> {
         .route("/v1/speech/resume", post(resume))
         .route("/v1/speech/stop", post(stop))
         .route("/v1/speech/voices", get(voices))
+        .route("/v1/speech/voices/download", post(download))
 }
 
 impl IntoResponse for SpeakError {
@@ -78,4 +80,28 @@ async fn stop(State(s): State<Arc<Speaker>>) -> Response {
 
 async fn voices(State(s): State<Arc<Speaker>>) -> Response {
     Json(s.voices().await).into_response()
+}
+
+async fn download(State(s): State<Arc<Speaker>>, b: Bytes) -> Response {
+    let req: VoiceDownloadRequest = match serde_json::from_slice(&b) {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(ApiError::new(
+                    "invalid_request",
+                    format!("invalid body: {e}"),
+                )),
+            )
+                .into_response();
+        }
+    };
+    match s.download_voice(&req.voice).await {
+        Ok(v) => (StatusCode::ACCEPTED, Json(v)).into_response(),
+        Err(m) => (
+            StatusCode::BAD_REQUEST,
+            Json(ApiError::new("invalid_request", m)),
+        )
+            .into_response(),
+    }
 }

@@ -88,6 +88,17 @@ for (const theme of ['light', 'dark'] as const) {
     await ru.selectOption('Milena')
     await page.screenshot({ path: `test-results/speech-settings-${theme}.png` })
     expect(await axe(page)).toEqual([])
+
+    // natural voices (simplify-voice-ux): download with progress, sample, choose
+    const natural = page.getByRole('list', { name: 'Естественные голоса' })
+    await natural.getByRole('button', { name: 'Скачать Ирина — женский, русский' }).click()
+    await expect(natural.getByRole('progressbar', { name: 'Скачивание голоса Ирина' })).toBeVisible()
+    expect(await axe(page), 'downloading').toEqual([])
+    await natural.getByRole('button', { name: 'Прослушать голос Ирина' }).click({ timeout: 5000 })
+    await natural.getByRole('button', { name: 'Выбрать голос Ирина' }).click()
+    await expect(natural.getByText('Читает сейчас')).toBeVisible()
+    await page.screenshot({ path: `test-results/speech-natural-${theme}.png`, fullPage: true })
+    expect(await axe(page), 'natural voices').toEqual([])
     expect(problems).toEqual([])
     await context.close()
   })

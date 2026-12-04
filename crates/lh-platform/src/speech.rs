@@ -98,17 +98,51 @@ pub fn probe_with(
                 (None, Some(e)) => Synth::EspeakNg(e),
                 (None, None) => return Err(NoVoice(NO_VOICE_LINUX.into())),
             };
-            let player = if let Some(p) = find("paplay") {
-                (p, vec![])
-            } else if let Some(p) = find("pw-play") {
-                (p, vec![])
-            } else if let Some(p) = find("aplay") {
-                (p, vec!["-q".into()])
-            } else {
-                return Err(NoVoice(NO_PLAYER_LINUX.into()));
-            };
+            let player = player_with(os, &find)?;
             Ok(SystemSpeech { synth, player })
         }
+    }
+}
+
+/// The program that plays a WAV file (with its fixed leading arguments) on `os`, whatever
+/// synthesizer rendered it (the system voices or the downloaded Piper voices).
+pub fn player_with(
+    os: Os,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<(PathBuf, Vec<String>), NoVoice> {
+    match os {
+        Os::Macos => find("afplay")
+            .map(|p| (p, vec![]))
+            .ok_or_else(|| NoVoice(NO_VOICE_MACOS.into())),
+        Os::Linux => {
+            if let Some(p) = find("paplay") {
+                Ok((p, vec![]))
+            } else if let Some(p) = find("pw-play") {
+                Ok((p, vec![]))
+            } else if let Some(p) = find("aplay") {
+                Ok((p, vec!["-q".into()]))
+            } else {
+                Err(NoVoice(NO_PLAYER_LINUX.into()))
+            }
+        }
+    }
+}
+
+/// [`player_with`] on this machine.
+pub fn player() -> Result<(PathBuf, Vec<String>), NoVoice> {
+    player_with(Os::current(), find_program)
+}
+
+/// How natural a system voice sounds, best first: macOS names the voices downloaded in
+/// «System Settings → Accessibility → Spoken Content» `… (Premium)` and `… (Enhanced)`; the
+/// preinstalled ones are compact. Used to pick a voice when the settings name none.
+pub fn voice_rank(name: &str) -> u8 {
+    if name.contains("(Premium)") {
+        0
+    } else if name.contains("(Enhanced)") {
+        1
+    } else {
+        2
     }
 }
 
