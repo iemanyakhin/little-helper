@@ -396,29 +396,39 @@ impl Calendar {
                         "EventKit is only available on macOS; use CalDAV here: lh calendar connect caldav --url URL --user NAME".into(),
                     ));
                 }
-                if self
+                let existing = self
                     .store
                     .call(|db| db.calendar_accounts())
                     .await?
-                    .iter()
-                    .any(|a| a.account.kind == "eventkit")
-                {
-                    return Err(CalError::AlreadyConnected(
-                        "the macOS calendars are already connected".into(),
-                    ));
-                }
-                let access = tokio::task::spawn_blocking(move || match es.status() {
-                    Access::NotDetermined => es.request_access(),
-                    a => Ok(a),
+                    .into_iter()
+                    .find(|a| a.account.kind == "eventkit");
+                let (before, access) = tokio::task::spawn_blocking(move || {
+                    let before = es.status();
+                    let after = match before {
+                        Access::NotDetermined => es.request_access(),
+                        a => Ok(a),
+                    };
+                    after.map(|a| (before, a))
                 })
                 .await
                 .map_err(|e| CalError::Internal(e.to_string()))?
                 .map_err(lh_calendar::eventkit::map_error)?;
                 if access != Access::FullAccess {
-                    return Err(CalError::PermissionDenied(format!(
-                        "no access to calendars ({}); allow Little Helper (lhd) in System Settings → Privacy & Security → Calendars, then run lh calendar connect eventkit again",
-                        access.as_str()
-                    )));
+                    return Err(CalError::PermissionDenied(
+                        lh_platform::calendar::access_hint(access),
+                    ));
+                }
+                if let Some(a) = existing {
+                    if before == Access::FullAccess {
+                        return Err(CalError::AlreadyConnected(
+                            "the macOS calendars are already connected".into(),
+                        ));
+                    }
+                    // Access was undecided for this lhd (a new binary path: macOS keys the
+                    // permission of a bare executable by its path) and the user just allowed
+                    // it: keep the account and its calendars, read them again now
+                    // (fix-calendar-access).
+                    return self.reauthorized(a).await;
                 }
                 let src = EventKitSource::new(self.backends.event_store.clone());
                 let cals = src.calendars().await?;
@@ -507,6 +517,59 @@ impl Calendar {
             account: row.account,
             calendars: rows.into_iter().map(|r| r.info).collect(),
         })
+    }
+
+    /// The system calendar permission (`GET /v1/calendar/access`); never shows a dialog.
+    pub async fn access(&self) -> Result<lh_proto::calendar::CalendarAccess, CalError> {
+        let eventkit_connected = self
+            .store
+            .call(|db| db.calendar_accounts())
+            .await?
+            .iter()
+            .any(|a| a.account.kind == "eventkit");
+        let es = self.backends.event_store.clone();
+        let (supported, access) = tokio::task::spawn_blocking(move || {
+            let s = es.supported();
+            (s, if s { es.status() } else { Access::Restricted })
+        })
+        .await
+        .map_err(|e| CalError::Internal(e.to_string()))?;
+        Ok(lh_proto::calendar::CalendarAccess {
+            supported,
+            access: access.as_str().into(),
+            eventkit_connected,
+            hint: if supported {
+                lh_platform::calendar::access_hint(access)
+            } else {
+                "EventKit is only available on macOS".into()
+            },
+        })
+    }
+
+    /// An existing EventKit account after access was granted again: refresh its calendars,
+    /// drop the stale cache, clear the recorded error.
+    async fn reauthorized(&self, a: AccountRow) -> Result<ConnectedAccount, CalError> {
+        let r = self.refresh_calendars(&a).await;
+        self.record(&a.account.id, &r).await;
+        r?;
+        self.invalidate(&a.account.id).await?;
+        let id = a.account.id.clone();
+        let account = self
+            .store
+            .call(move |db| db.calendar_account(&id))
+            .await?
+            .map(|r| r.account)
+            .unwrap_or(a.account);
+        let id = account.id.clone();
+        let calendars = self
+            .store
+            .call(move |db| db.calendars(Some(&id)))
+            .await?
+            .into_iter()
+            .map(|r| r.info)
+            .collect();
+        tracing::info!(account = %account.id, "calendar access granted again; account kept");
+        Ok(ConnectedAccount { account, calendars })
     }
 
     /// Forget an account: its cache and its password.

@@ -171,6 +171,20 @@ pub struct CalendarWatchStatus {
     pub last_notification: Option<String>,
 }
 
+/// `GET /v1/calendar/access`: the system calendar permission of the running daemon as macOS
+/// reports it, never asking (change fix-calendar-access; `lh doctor`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarAccess {
+    /// Whether the system has a calendar store (EventKit, macOS).
+    pub supported: bool,
+    /// `not_determined` | `restricted` | `denied` | `full_access` | `write_only`.
+    pub access: String,
+    /// Whether an EventKit account is connected.
+    pub eventkit_connected: bool,
+    /// What to do about `access`.
+    pub hint: String,
+}
+
 /// SSE event name of [`CalendarChanged`] on `GET /v1/calendar/changes`.
 pub const CALENDAR_CHANGED: &str = "calendar_changed";
 

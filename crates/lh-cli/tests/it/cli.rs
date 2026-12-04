@@ -51,7 +51,8 @@ fn doctor_json_has_all_checks_and_warns_without_model_server() {
             "daemon",
             "service",
             "signing",
-            "secrets"
+            "secrets",
+            "calendar"
         ]
     );
     let model = v["checks"]

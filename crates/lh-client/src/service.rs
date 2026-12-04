@@ -96,9 +96,24 @@ pub struct Pinned {
     /// The source was ad-hoc signed or unsigned and the copy was signed with the dev identity
     /// (the source itself is not modified).
     pub signed: bool,
+    /// The program the service definition ran before, when it was another path (filled by
+    /// [`install_with`] / [`update_with`]; change fix-calendar-access).
+    pub moved_from: Option<PathBuf>,
 }
 
 impl Pinned {
+    /// macOS keys privacy permissions (calendars, microphone) of a bare executable such as
+    /// `lhd` by its path: a service that now runs another path is a new client and has to be
+    /// allowed once again (change fix-calendar-access).
+    pub fn permission_note(&self, os: Os) -> Option<String> {
+        let from = self.moved_from.as_ref().filter(|_| os == Os::Macos)?;
+        Some(format!(
+            "note: the service binary moved from {} to {}. macOS grants calendar and microphone access per binary path, so the new path has none yet, even if System Settings still shows lhd as allowed (that entry is the old path). Grant it once: `lh calendar connect eventkit` (calendars; allow in the dialog) and the first dictation (microphone).",
+            from.display(),
+            self.path.display()
+        ))
+    }
+
     /// On macOS a changed binary has a new cdhash: the next Keychain read of each item asks once.
     pub fn keychain_warning(&self, os: Os) -> Option<String> {
         (self.changed && os == Os::Macos).then(|| {
@@ -211,6 +226,7 @@ pub fn pin_with(
             new,
             changed: false,
             signed: false,
+            moved_from: None,
         });
     }
     if let Err(refused) = check_source(os, source, &new, allow_unsigned) {
@@ -227,6 +243,7 @@ pub fn pin_with(
             new,
             changed: false,
             signed: false,
+            moved_from: None,
         });
     }
     let dir = path.parent().context("pinned lhd has no directory")?;
@@ -247,6 +264,7 @@ pub fn pin_with(
         new,
         changed: true,
         signed: false,
+        moved_from: None,
     })
 }
 
@@ -301,6 +319,7 @@ fn pin_signed(
         new,
         changed: !same,
         signed: true,
+        moved_from: None,
     })
 }
 
@@ -328,7 +347,12 @@ pub fn install_with(
     allow_unsigned: bool,
     signer: Option<Signer<'_>>,
 ) -> anyhow::Result<(PathBuf, Pinned)> {
-    let pinned = pin_with(ctx, lhd, allow_unsigned, signer)?;
+    let before = autostart::status(&ctx.dir, ctx.manager.as_ref())
+        .ok()
+        .filter(|s| s.installed)
+        .and_then(|s| s.program);
+    let mut pinned = pin_with(ctx, lhd, allow_unsigned, signer)?;
+    pinned.moved_from = before.filter(|p| *p != pinned.path);
     let def = autostart::install(&ctx.dir, ctx.manager.as_ref(), &config(ctx, &pinned.path))?;
     Ok((def, pinned))
 }
@@ -351,8 +375,9 @@ pub fn update_with(
     if !s.installed {
         bail!("service is not installed. Install it with: lh service install");
     }
-    let pinned = pin_with(ctx, lhd, allow_unsigned, signer)?;
+    let mut pinned = pin_with(ctx, lhd, allow_unsigned, signer)?;
     if s.program.as_deref() != Some(pinned.path.as_path()) {
+        pinned.moved_from = s.program.clone();
         autostart::install(&ctx.dir, ctx.manager.as_ref(), &config(ctx, &pinned.path))?;
     } else if pinned.changed {
         if s.state == autostart::State::NotLoaded {

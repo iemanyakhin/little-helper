@@ -108,6 +108,11 @@ impl Daemon {
             .await
     }
 
+    /// `GET /v1/calendar/access` (change fix-calendar-access).
+    pub async fn calendar_access(&self) -> Result<lh_proto::calendar::CalendarAccess, Error> {
+        self.get("/v1/calendar/access").await
+    }
+
     /// `POST /v1/calendar/sync`.
     pub async fn calendar_sync(&self) -> Result<CalendarSynced, Error> {
         self.post("/v1/calendar/sync", &serde_json::json!({})).await
