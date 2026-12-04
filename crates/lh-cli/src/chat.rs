@@ -46,7 +46,8 @@ pub(crate) fn report(f: Failure, base: &str) -> ExitCode {
 pub struct ChatArgs {
     pub thread: Option<String>,
     pub model: Option<String>,
-    /// Task project outcome or id to link first; `none`/`-` unlinks.
+    /// Project to link first: a workspace project (folder) name or id, else a task project
+    /// outcome; `none`/`-` unlinks.
     pub project: Option<String>,
     /// `kind:id` context references.
     pub refs: Vec<String>,
@@ -87,51 +88,108 @@ async fn thread_or_new(d: &Daemon, thread: Option<String>) -> Result<String, Fai
     Ok(id)
 }
 
-/// A project id for `--project`/`/project`: `None` for `none`/`-`; an id; else an active or
-/// someday project whose outcome equals (or, when unique, contains) the text.
-async fn find_project(d: &Daemon, s: &str) -> Result<Option<String>, Failure> {
-    let s = s.trim();
-    if s.is_empty() || s == "-" || s.eq_ignore_ascii_case("none") {
-        return Ok(None);
-    }
-    let mut all = d.projects("active").await?.projects;
-    all.extend(d.projects("someday").await?.projects);
-    if let Some(p) = all.iter().find(|p| p.id == s) {
-        return Ok(Some(p.id.clone()));
-    }
+/// One match of a name among `items`: an equal id or name (case-insensitive), else the only
+/// name that contains it. `Err(names)` lists the names when several contain it.
+fn pick<'a, T>(
+    items: &'a [T],
+    s: &str,
+    id: impl Fn(&T) -> &str,
+    name: impl Fn(&T) -> &str,
+) -> Result<Option<&'a T>, Vec<String>> {
     let low = s.to_lowercase();
-    if let Some(p) = all.iter().find(|p| p.outcome.to_lowercase() == low) {
-        return Ok(Some(p.id.clone()));
-    }
-    let hits: Vec<_> = all
+    if let Some(x) = items
         .iter()
-        .filter(|p| p.outcome.to_lowercase().contains(&low))
+        .find(|x| id(x) == s || name(x).to_lowercase() == low)
+    {
+        return Ok(Some(x));
+    }
+    let hits: Vec<&T> = items
+        .iter()
+        .filter(|x| name(x).to_lowercase().contains(&low))
         .collect();
     match hits.as_slice() {
-        [p] => Ok(Some(p.id.clone())),
-        [] => Err(Failure::Other(format!(
-            "no open project matches «{s}»; see lh projects"
-        ))),
-        many => Err(Failure::Other(format!(
-            "«{s}» matches several projects: {}",
-            many.iter()
-                .map(|p| format!("«{}»", p.outcome))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
+        [] => Ok(None),
+        [x] => Ok(Some(x)),
+        many => {
+            let mut names: Vec<&str> = many.iter().map(|x| name(x)).collect();
+            names.sort();
+            Err(names.iter().map(|n| format!("«{n}»")).collect())
+        }
     }
 }
 
-async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<Thread, Failure> {
-    let pid = find_project(d, project).await?;
-    d.patch(
-        &format!("/v1/threads/{id}"),
-        &ThreadPatch {
-            project_id: Some(pid),
-            ..ThreadPatch::default()
-        },
-    )
-    .await
+/// What `--project`/`/project` links a thread to.
+enum ProjectTarget {
+    /// `none`/`-`: no project at all.
+    None,
+    /// A workspace project (a folder; «Проекты» in the app).
+    Workspace(lh_proto::workspaces::Workspace),
+    /// A task project (an outcome; «Результаты» in the app).
+    Outcome(lh_proto::Project),
+}
+
+/// Resolve `--project`/`/project` as the app's project picker does: workspace projects (folders)
+/// first; open task projects (outcomes) only when no workspace project matches (#28).
+async fn find_project(d: &Daemon, s: &str) -> Result<ProjectTarget, Failure> {
+    let s = s.trim();
+    if s.is_empty() || s == "-" || s.eq_ignore_ascii_case("none") {
+        return Ok(ProjectTarget::None);
+    }
+    let several = |names: Vec<String>| {
+        Failure::Other(format!(
+            "«{s}» matches several projects: {}; type more of the name",
+            names.join(", ")
+        ))
+    };
+    let ws = d
+        .get::<lh_proto::workspaces::WorkspaceList>("/v1/workspaces")
+        .await?
+        .workspaces;
+    match pick(&ws, s, |w| &w.id, |w| &w.name) {
+        Ok(Some(w)) => return Ok(ProjectTarget::Workspace(w.clone())),
+        Ok(None) => {}
+        Err(names) => return Err(several(names)),
+    }
+    // task projects need the productivity module; without it there are none to match
+    let mut all = match d.projects("active").await {
+        Ok(l) => l.projects,
+        Err(Failure::Api(e)) if e.error.code != "unauthorized" => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    if let Ok(l) = d.projects("someday").await {
+        all.extend(l.projects);
+    }
+    match pick(&all, s, |p| &p.id, |p| &p.outcome) {
+        Ok(Some(p)) => Ok(ProjectTarget::Outcome(p.clone())),
+        Ok(None) => Err(Failure::Other(format!(
+            "no project matches «{s}»; see lh project list (folders) and lh projects (outcomes)"
+        ))),
+        Err(names) => Err(several(names)),
+    }
+}
+
+/// Link thread `id` to `project` and say what it is linked to now.
+async fn link_project(d: &Daemon, id: &str, project: &str) -> Result<(Thread, String), Failure> {
+    let mut patch = ThreadPatch::default();
+    match find_project(d, project).await? {
+        ProjectTarget::Workspace(w) => patch.workspace_id = Some(Some(w.id)),
+        ProjectTarget::Outcome(p) => patch.project_id = Some(Some(p.id)),
+        ProjectTarget::None => {
+            let t: Thread = d.get(&format!("/v1/threads/{id}")).await?;
+            patch.workspace_id = Some(None);
+            if t.project_id.is_some() {
+                patch.project_id = Some(None);
+            }
+        }
+    }
+    let t: Thread = d.patch(&format!("/v1/threads/{id}"), &patch).await?;
+    let said = match (&t.workspace, &t.project) {
+        (Some(w), Some(p)) => format!("{w} (outcome: {p})"),
+        (Some(w), None) => w.clone(),
+        (None, Some(p)) => format!("{p} (outcome, not a folder)"),
+        (None, None) => "none".into(),
+    };
+    Ok((t, said))
 }
 
 /// The text of the thread's latest assistant message.
@@ -230,8 +288,8 @@ async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
                     return Ok(need_args("<название | ->"));
                 }
                 let id = thread_or_new(&d, a.thread).await?;
-                let t = link_project(&d, &id, &cmd.args).await?;
-                println!("project: {}", t.project.as_deref().unwrap_or("none"));
+                let (_, said) = link_project(&d, &id, &cmd.args).await?;
+                println!("project: {said}");
                 Ok(ExitCode::SUCCESS)
             }
             "say" => {
@@ -262,8 +320,8 @@ async fn command(base: &str, a: ChatArgs, cmd: SlashCommand) -> ExitCode {
 async fn chat_inner(d: &Daemon, a: ChatArgs, refs: Vec<ContextRef>) -> Result<ExitCode, Failure> {
     let id = thread_or_new(d, a.thread).await?;
     if let Some(p) = &a.project {
-        let t = link_project(d, &id, p).await?;
-        eprintln!("project: {}", t.project.as_deref().unwrap_or("none"));
+        let (_, said) = link_project(d, &id, p).await?;
+        eprintln!("project: {said}");
     }
     let posted: MessagePosted = d
         .post(

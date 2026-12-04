@@ -24,7 +24,7 @@ import { ErrorNotice } from '@/components/lh/error-notice'
 import { startThread } from '@/lib/chat/quickask'
 import * as stream from '@/lib/chat/stream'
 import { approval, toolCall, wireDecision } from '@/lib/chat/view-models'
-import { findProject } from '@/lib/chat/composer'
+import { findProjectTarget } from '@/lib/chat/composer'
 import type { Decision } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/strings'
@@ -349,13 +349,22 @@ export function ChatPage({ active, threadId, focusSeq, newIn, archive = false }:
           break
         }
         case 'project': {
-          const r = findProject(args, await invoke('projects_list'))
+          // a workspace project (folder) first, as the project picker; outcomes after (#28)
+          const r = findProjectTarget(args, workspaces, await invoke('projects_list').catch(() => []))
           if ('error' in r) {
-            note(r.error === 'many' ? t.projectMany(args) : t.projectNotFound(args))
+            note(r.error === 'many' ? t.projectMany(args, r.names) : t.projectNotFound(args))
             break
           }
-          await setProject({ outcome: r.project })
-          note(t.projectSet(r.project?.outcome ?? null))
+          if ('none' in r) {
+            await setProject({ workspace: null, outcome: null })
+            note(t.projectSet(null))
+          } else if ('workspace' in r) {
+            await setProject({ workspace: { id: r.workspace.id, name: r.workspace.name } })
+            note(t.projectSet(r.workspace.name))
+          } else {
+            await setProject({ outcome: r.outcome })
+            note(t.projectSet(r.outcome.outcome))
+          }
           break
         }
         default:

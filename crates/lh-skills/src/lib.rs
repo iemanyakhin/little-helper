@@ -393,17 +393,74 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>, total: &mut u64) -> Resu
 
 /// Folders under `root` (itself included) that hold a `SKILL.md`, up to [`MAX_SCAN_DEPTH`]
 /// levels; a skill's own subfolders are not searched. Symlinked folders are followed (users
-/// link skills into `~/.claude/skills`), bounded by the depth.
+/// link skills into `~/.claude/skills`), bounded by the depth. A folder reached twice (a link
+/// to a skill found elsewhere in the tree, as `.claude/skills/x` → `.agents/skills/x`) is
+/// listed once, by its path without links.
 pub fn find(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    find_in(root, 0, &mut out);
-    out.sort();
-    out
+    find_within(root, None).0
 }
 
-fn find_in(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if dir.join(SKILL_FILE).is_file() {
-        out.push(dir.to_path_buf());
+/// [`find`], and with `boundary` (a source such as a git clone) links that lead outside it are
+/// not followed but reported as problems.
+pub fn find_within(root: &Path, boundary: Option<&Path>) -> (Vec<PathBuf>, Vec<SkillProblem>) {
+    let boundary = boundary.map(|b| std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf()));
+    let mut found: Vec<(PathBuf, bool)> = Vec::new();
+    let mut bad = Vec::new();
+    find_in(
+        root,
+        root,
+        boundary.as_deref(),
+        0,
+        false,
+        &mut found,
+        &mut bad,
+    );
+    // one entry per real folder; prefer the path reached without links, then the first in order
+    found.sort();
+    let mut by_real: BTreeMap<PathBuf, (PathBuf, bool)> = BTreeMap::new();
+    for (path, via_link) in found {
+        let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        match by_real.get(&real) {
+            Some((_, false)) => {}
+            Some((_, true)) if via_link => {}
+            _ => {
+                by_real.insert(real, (path, via_link));
+            }
+        }
+    }
+    let mut out: Vec<PathBuf> = by_real.into_values().map(|(p, _)| p).collect();
+    out.sort();
+    bad.sort_by(|a: &SkillProblem, b| a.path.cmp(&b.path));
+    (out, bad)
+}
+
+/// Whether `path` (which may be a link) leads inside `boundary`.
+fn inside(path: &Path, boundary: &Path) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|real| real.starts_with(boundary))
+}
+
+fn find_in(
+    root: &Path,
+    dir: &Path,
+    boundary: Option<&Path>,
+    depth: usize,
+    via_link: bool,
+    out: &mut Vec<(PathBuf, bool)>,
+    bad: &mut Vec<SkillProblem>,
+) {
+    let md = dir.join(SKILL_FILE);
+    if md.is_file() {
+        if let Some(b) = boundary
+            && !inside(&md, b)
+        {
+            bad.push(SkillProblem {
+                path: rel_display(root, dir),
+                name: None,
+                reason: "SKILL.md is a link to outside the source; not followed".into(),
+            });
+            return;
+        }
+        out.push((dir.to_path_buf(), via_link));
         return;
     }
     if depth >= MAX_SCAN_DEPTH {
@@ -412,26 +469,46 @@ fn find_in(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut dirs: Vec<PathBuf> = rd
-        .flatten()
-        .filter(|e| {
-            let n = e.file_name();
-            !SKIP_DIRS.contains(&n.to_string_lossy().as_ref())
-        })
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
+    let mut dirs: Vec<(PathBuf, bool)> = Vec::new();
+    for e in rd.flatten() {
+        let n = e.file_name();
+        if SKIP_DIRS.contains(&n.to_string_lossy().as_ref()) {
+            continue;
+        }
+        let p = e.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let link = e.file_type().is_ok_and(|t| t.is_symlink());
+        if link
+            && let Some(b) = boundary
+            && !inside(&p, b)
+        {
+            bad.push(SkillProblem {
+                path: rel_display(root, &p),
+                name: None,
+                reason: "a link to outside the source; not followed".into(),
+            });
+            continue;
+        }
+        dirs.push((p, link));
+    }
     dirs.sort();
-    for d in dirs {
-        find_in(&d, depth + 1, out);
+    for (d, link) in dirs {
+        find_in(root, &d, boundary, depth + 1, via_link || link, out, bad);
     }
 }
 
 /// Skills found under `root`, and folders with a `SKILL.md` that are not valid skills.
 pub fn scan(root: &Path) -> (Vec<Skill>, Vec<SkillProblem>) {
+    scan_within(root, None)
+}
+
+/// [`scan`] with the link rules of [`find_within`].
+pub fn scan_within(root: &Path, boundary: Option<&Path>) -> (Vec<Skill>, Vec<SkillProblem>) {
     let mut ok = Vec::new();
-    let mut bad = Vec::new();
-    for dir in find(root) {
+    let (dirs, mut bad) = find_within(root, boundary);
+    for dir in dirs {
         match Skill::load(&dir) {
             Ok(s) => ok.push(s),
             Err(e) => bad.push(SkillProblem {

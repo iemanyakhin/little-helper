@@ -290,6 +290,43 @@ async fn declined_command_and_read_only_sandbox() {
     );
 }
 
+/// Scenario: Streamed text reaches pollers that follow with `after` (#25).
+#[tokio::test]
+async fn streamed_text_reaches_pollers_that_follow_with_after() {
+    let h = start(true).await;
+    project(&h, "app", "code").await;
+    let j: CodeJob =
+        ok(job_start(&h, json!({"workspace": "app", "task": "ответь по частям"})).await).await;
+    // follow as `lh code` does: only events after the last seq seen
+    let mut after = 0u64;
+    let mut latest = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let p: CodeJob = ok(h
+            .get(&format!("/v1/code/jobs/{}?after={after}", j.id))
+            .send()
+            .await
+            .unwrap())
+        .await;
+        for e in &p.events {
+            assert!(e.seq > after, "{:#?}", p.events);
+            after = after.max(e.seq);
+            if e.kind == "message" {
+                latest = e.text.clone();
+            }
+        }
+        if p.finished_at.is_some() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never finished");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        latest,
+        "Смотрю проект. Добавил в README раздел «Назначение». В нём описал проект до самого конца."
+    );
+}
+
 /// Scenario: Token refresh and stopping a task.
 #[tokio::test]
 async fn token_refresh_and_stop() {
