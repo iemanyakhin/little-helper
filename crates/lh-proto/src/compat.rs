@@ -38,6 +38,8 @@ pub const FEATURES: &[&str] = &[
     SPEECH,
     VOICE_INPUT,
     NEURAL_VOICES,
+    PLAN,
+    FLOWS,
 ];
 
 pub const BACKUP: &str = "backup";
@@ -87,6 +89,11 @@ pub const VOICE_INPUT: &str = "voice_input";
 /// Downloadable neural voices (Piper), `POST /v1/speech/voices/download` (change
 /// simplify-voice-ux).
 pub const NEURAL_VOICES: &str = "neural_voices";
+
+/// The plan of a project or goal, `/v1/plan*` (change add-gantt).
+pub const PLAN: &str = "plan";
+/// Flows of a period for reflection, `/v1/flows*` (change add-reflection-sankey).
+pub const FLOWS: &str = "flows";
 
 /// Error code clients use when the daemon lacks what they need.
 pub const OUTDATED_CODE: &str = "service_outdated";

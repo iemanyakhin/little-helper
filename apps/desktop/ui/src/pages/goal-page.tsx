@@ -16,6 +16,10 @@ import { commandError } from '@/lib/chat/format'
 import { dayText, g, krValue, shortDay, type Analysis, type GoalDetail, type KeyResultProgress } from '@/lib/goals'
 import { plural, t } from '@/strings'
 import { Progress, toneOf } from './goals-page'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { PlanPanel } from '@/components/lh/gantt'
+import { FlowsPanel } from '@/components/lh/sankey'
+import { fl, pl } from '@/lib/plan'
 
 /**
  * Progress chart card (prototype goal.html): the metric key result with the longest history as
@@ -370,6 +374,7 @@ export function GoalPage({ id }: { id: string }) {
   const [analysisError, setAnalysisError] = useState<string | null>(null)
   const [reflecting, setReflecting] = useState(false)
   const [doneError, setDoneError] = useState<string | null>(null)
+  const [tab, setTab] = useState('overview')
 
   const analyze = async () => {
     setAnalyzing(true)
@@ -430,6 +435,13 @@ export function GoalPage({ id }: { id: string }) {
         </div>
       </div>
       <GoalNudgesControl goalId={s.goal.id} />
+      <Tabs value={tab} onValueChange={setTab} className="mt-4">
+        <TabsList>
+          <TabsTrigger value="overview">{g.tabOverview}</TabsTrigger>
+          <TabsTrigger value="plan">{pl.tab}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="plan">{tab === 'plan' && <PlanPanel scope="goal" id={s.goal.id} />}</TabsContent>
+        <TabsContent value="overview">
       <div className="goal-feed">
         <section aria-label={g.analysis}>
           <h2 className="t-section">
@@ -561,6 +573,7 @@ export function GoalPage({ id }: { id: string }) {
             {g.reflectionTitle}
           </h2>
           <div className="stack mt-3">
+            <FlowsPanel goal={s.goal.id} initialPeriod="month" title={fl.goalTitle} lead={fl.goalLead} />
             {!s.reflections.length && <p className="m-0 text-fg-2">{g.noReflections}</p>}
             {s.reflections.slice(0, 5).map((r) => (
               <div key={r.id} className="stack" data-testid="reflection">
@@ -602,6 +615,8 @@ export function GoalPage({ id }: { id: string }) {
           </section>
         </Extended>
       </div>
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

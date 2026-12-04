@@ -890,6 +890,8 @@ mod tests {
             created_at: format!("2026-11-2{id}T10:00:00.000000Z"),
             updated_at: "2026-11-20T10:00:00.000000Z".into(),
             completed_at: None,
+            planned_start: None,
+            blocked_by: Vec::new(),
         }
     }
 

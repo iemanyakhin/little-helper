@@ -487,6 +487,8 @@ pub struct NudgeSettings {
     pub daily_limit: u32,
     pub when_ignored: WhenIgnored,
     pub reflection: Reflection,
+    /// Hours a week for planned work; the plan marks weeks above it (change add-gantt).
+    pub weekly_capacity_h: u32,
 }
 
 impl Default for NudgeSettings {
@@ -503,6 +505,7 @@ impl Default for NudgeSettings {
             daily_limit: 3,
             when_ignored: WhenIgnored::Nothing,
             reflection: Reflection::default(),
+            weekly_capacity_h: 30,
         }
     }
 }
@@ -984,6 +987,12 @@ pub fn validate(s: &SettingsFile) -> Vec<(String, String)> {
     }
     if n.daily_limit > 50 {
         bad("nudges.daily_limit", "must be between 0 and 50".into());
+    }
+    if !range(n.weekly_capacity_h.into(), 1, 120) {
+        bad(
+            "nudges.weekly_capacity_h",
+            "must be between 1 and 120".into(),
+        );
     }
     for (k, v) in [
         ("nudges.quiet_hours.from", &n.quiet_hours.from),
@@ -1581,7 +1590,8 @@ mod tests {
                 "quiet_days": ["sat", "sun"],
                 "daily_limit": 3,
                 "when_ignored": "nothing",
-                "reflection": {"cadence": "framework", "format": "short"}
+                "reflection": {"cadence": "framework", "format": "short"},
+                "weekly_capacity_h": 30
             })
         );
         std::fs::write(t.path().join(FILE_NAME), "nudges:\n  tone: coach\n").unwrap();

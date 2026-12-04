@@ -1491,3 +1491,58 @@ fn lh_desktop_test_wav() -> Vec<u8> {
     v.extend(std::iter::repeat_n(0u8, (n * 2) as usize));
     v
 }
+
+/// plan-gantt and reflection-flows through the app commands: a goal's plan (its span and the
+/// key result on the goal's target), the flows of an empty week and its plain observation.
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_and_flow_commands() {
+    let e = Env::running().await;
+    e.core.set_module("productivity", None, true).await.unwrap();
+    let g = e
+        .core
+        .goal_create(&lh_proto::goals::NewGoal {
+            title: "Кухня".into(),
+            target: Some("2030-05-01".into()),
+            key_results: vec![lh_proto::goals::NewKeyResult {
+                title: "Плитка".into(),
+                kind: Some("milestone".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let v = e.core.plan_get("goal", &g.goal.id).await.unwrap();
+    assert_eq!(v.bars[0].kind, "goal");
+    let kr = v
+        .milestones
+        .iter()
+        .find(|m| m.kind == "key_result")
+        .unwrap();
+    assert_eq!(kr.date, "2030-05-01");
+    let ch = e.core.plan_kr_date(&kr.id, "2030-04-01").await.unwrap();
+    assert!(ch.undo_id.is_some());
+    assert_eq!(
+        e.core.plan_get("planet", "x").await.unwrap_err().code,
+        "invalid_request"
+    );
+    assert_eq!(
+        e.core
+            .plan_link("jump", "a", "b", None)
+            .await
+            .unwrap_err()
+            .code,
+        "invalid_request"
+    );
+    let q = lh_desktop::core::plan::FlowQuery {
+        period: "week".into(),
+        measure: "count".into(),
+        compare: true,
+        ..Default::default()
+    };
+    let f = e.core.flows_get(&q).await.unwrap();
+    assert_eq!(f.current.total, 0.0);
+    assert!(f.previous.is_some());
+    let o = e.core.flows_observe(&q).await.unwrap();
+    assert_eq!(o.source, "template");
+}

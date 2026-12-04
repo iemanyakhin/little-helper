@@ -161,6 +161,13 @@ export interface FakeOptions {
   micExplained?: boolean
   /** «Отправлять сразу» (`voice_input.auto_send`) on. */
   voiceAutoSend?: boolean
+  /**
+   * Plans (change add-gantt) by `<scope>:<id>` as `GET /v1/plan` returns them; a missing one is
+   * empty. Changes edit the stored view (a move shifts start, end and due) and are undoable.
+   */
+  plans?: Record<string, Record<string, unknown>>
+  /** `flows_get` (change add-reflection-sankey) as `GET /v1/flows` returns it. */
+  flows?: Record<string, unknown>
 }
 
 export interface FakeHandle {
@@ -1116,7 +1123,30 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     [/^backup_/, 'backup'],
     [/^(people_|person_|interaction_)/, 'people'],
     [/^speech_/, 'speech'],
+    [/^plan_/, 'plan'],
+    [/^flow/, 'flows'],
   ]
+  // the plan and the flows (add-gantt, add-reflection-sankey)
+  const plans = new Map<string, Record<string, any>>(Object.entries(structuredClone(opts.plans ?? {})) as [string, Record<string, any>][]) // eslint-disable-line @typescript-eslint/no-explicit-any
+  const planUndo = new Map<string, { key: string; before: string }>()
+  const shiftDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+  const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000)
+  const planOf = (key: string) => {
+    let p = plans.get(key)
+    if (!p) {
+      const [scope, pid] = key.split(':')
+      p = { scope, id: pid, title: 'План', today: '2026-12-01', from: '2026-12-01', to: '2026-12-14', bars: [], milestones: [], links: [], weeks: [], capacity_h: 30, critical: [], projects: [] }
+      plans.set(key, p)
+    }
+    return p
+  }
+  const planWith = (pred: (p: Record<string, any>) => boolean) => [...plans.entries()].find(([, p]) => pred(p)) // eslint-disable-line @typescript-eslint/no-explicit-any
+  const planChanged = (key: string, before: string, summary: string, task?: unknown) => {
+    const undoId = id('u-plan-')
+    planUndo.set(undoId, { key, before })
+    return { summary, undo_id: undoId, task, warnings: [] }
+  }
+  const flowsView: Record<string, any> | null = opts.flows ? (structuredClone(opts.flows) as Record<string, any>) : null // eslint-disable-line @typescript-eslint/no-explicit-any
 
   // the daemon's speaker without sound (add-tts)
   const speech: Rec = { state: 'idle', source: null, paragraph: 0, paragraphs: 0, progress: 0 }
@@ -1777,6 +1807,12 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         if (!inbox.delete(a.id as string)) throw err('not_found', 'no such item')
         return { id: a.id }
       case 'undo_action': {
+        const pu = planUndo.get(String(a.id))
+        if (pu) {
+          planUndo.delete(String(a.id))
+          plans.set(pu.key, JSON.parse(pu.before))
+          return { id: a.id, thread_id: '', turn_id: '', call_id: '', tool: 'plan_move', summary: '', created_at: now(), expires_at: now(), undone_at: now() }
+        }
         for (const [tid, list] of events) {
           const done = list.find((e) => e.type === 'action_done' && e.undo_id === a.id)
           if (!done) continue
@@ -2586,6 +2622,103 @@ export function installFakeTauri(opts: FakeOptions = {}) {
           route: { model: 'local/whisper', class: 'stt' },
         }
       }
+      // ---- plan (add-gantt) ----
+      case 'plan_get':
+        return structuredClone(planOf(`${String(a.scope)}:${String(a.id)}`))
+      case 'plan_task_change': {
+        const found = planWith((p) => p.bars.some((b: Rec) => b.id === a.id))
+        if (!found) throw err('not_found', `task ${String(a.id)}`)
+        const [key, p] = found
+        const before = JSON.stringify(p)
+        const b = p.bars.find((x: Rec) => x.id === a.id)
+        const ch = a.change as Rec
+        if (ch.planned_start) {
+          const d = dayDiff(b.start, ch.planned_start)
+          b.start = ch.planned_start
+          b.end = shiftDay(b.end, d)
+          b.start_from = 'planned'
+        }
+        if (ch.due) {
+          if (!ch.planned_start) b.end = ch.due < b.start ? b.start : ch.due
+          b.due = ch.due
+        }
+        return planChanged(key, before, `Перенёс «${b.title}»`, { id: b.id, title: b.title })
+      }
+      case 'plan_link': {
+        const found = planWith((p) => p.bars.some((b: Rec) => b.id === a.taskId))
+        if (!found) throw err('not_found', `task ${String(a.taskId)}`)
+        const [key, p] = found
+        const before = JSON.stringify(p)
+        const same = (l: Rec) => l.to === a.taskId && l.from === a.blockedBy
+        if (a.action === 'add' || a.action === 'confirm') {
+          if (p.links.some((l: Rec) => l.from === a.taskId && l.to === a.blockedBy && l.status === 'confirmed'))
+            throw err('dependency_cycle', 'that closes a loop')
+          p.links = p.links.filter((l: Rec) => !same(l))
+          p.links.push({ from: a.blockedBy, to: a.taskId, status: 'confirmed' })
+          const b = p.bars.find((x: Rec) => x.id === a.taskId)
+          b.blocked_by = [...(b.blocked_by ?? []), a.blockedBy]
+          return planChanged(key, before, `«${b.title}» ждёт`)
+        }
+        if (a.action === 'reject') {
+          p.links = p.links.filter((l: Rec) => !(same(l) && l.status === 'proposed'))
+          return { rejected: true }
+        }
+        if (a.action === 'remove') {
+          p.links = p.links.filter((l: Rec) => !same(l))
+          return planChanged(key, before, 'Убрал зависимость')
+        }
+        throw err('invalid_request', `unknown link action ${String(a.action)}`)
+      }
+      case 'plan_milestone_add': {
+        const m = a.milestone as Rec
+        const found = planWith((p) => p.projects.some((x: Rec) => x.id === m.project_id))
+        if (!found) throw err('invalid_request', 'unknown outcome')
+        const ms = { id: id('ms'), kind: 'milestone', title: m.title, date: m.date, done: false, editable: true, owner_id: m.project_id }
+        found[1].milestones.push(ms)
+        return ms
+      }
+      case 'plan_milestone_change':
+      case 'plan_kr_date': {
+        const found = planWith((p) => p.milestones.some((x: Rec) => x.id === a.id))
+        if (!found) throw err('not_found', `milestone ${String(a.id)}`)
+        const [key, p] = found
+        const before = JSON.stringify(p)
+        const m = p.milestones.find((x: Rec) => x.id === a.id)
+        m.date = cmd === 'plan_kr_date' ? a.dueDate : ((a.patch as Rec).date ?? m.date)
+        return planChanged(key, before, `Веха «${m.title}»: ${m.date}`)
+      }
+      case 'plan_milestone_delete': {
+        const found = planWith((p) => p.milestones.some((x: Rec) => x.id === a.id))
+        if (!found) throw err('not_found', `milestone ${String(a.id)}`)
+        const [key, p] = found
+        const before = JSON.stringify(p)
+        p.milestones = p.milestones.filter((x: Rec) => x.id !== a.id)
+        return planChanged(key, before, 'Удалил веху')
+      }
+      // ---- flows (add-reflection-sankey) ----
+      case 'flows_get': {
+        const q = a.query as Rec
+        const empty = { period: q.period, from: '2026-11-30', to: '2026-12-06', label: '30 ноя – 6 дек 2026', measure: q.measure, view: q.view, nodes: [], links: [], totals: [], total: 0 }
+        const v = flowsView ? structuredClone(flowsView) : { current: empty, unassigned: [], projects: [] }
+        v.current.measure = q.measure
+        v.current.view = q.view
+        if (!q.compare) delete v.previous
+        else if (!v.previous) v.previous = { ...empty, from: '2026-11-23', to: '2026-11-29', label: '23–29 ноя 2026' }
+        return v
+      }
+      case 'flows_observe': {
+        const v = flowsView?.current as Rec | undefined
+        return { text: v && v.total > 0 ? `Всего за ${String(v.label)}: ${String(v.total)} ч.` : 'За этот период нет отмеченных активностей.', source: 'template' }
+      }
+      case 'flow_rules':
+        return { rules: [] }
+      case 'flow_rule_add': {
+        const r = a.rule as Rec
+        if (flowsView) flowsView.unassigned = (flowsView.unassigned as Rec[]).filter((m) => m.title !== r.value)
+        return { id: id('rule'), ...r, created_at: now() }
+      }
+      case 'flow_rule_delete':
+        return null
       default:
         throw err('failed', `fake: unknown command ${cmd}`)
     }

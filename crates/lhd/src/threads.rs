@@ -337,17 +337,20 @@ impl Threads {
                 ));
             }
         }
-        let runner = self.runner(&entry.thread_id);
-        self.append(
-            &runner,
-            &entry.thread_id,
-            EventKind::ActionUndone {
-                undo_id: entry.id.clone(),
-                call_id: entry.call_id.clone(),
-                summary: entry.summary.clone(),
-            },
-        )
-        .await?;
+        // actions from a screen (the plan, change add-gantt) belong to no conversation
+        if !entry.thread_id.is_empty() {
+            let runner = self.runner(&entry.thread_id);
+            self.append(
+                &runner,
+                &entry.thread_id,
+                EventKind::ActionUndone {
+                    undo_id: entry.id.clone(),
+                    call_id: entry.call_id.clone(),
+                    summary: entry.summary.clone(),
+                },
+            )
+            .await?;
+        }
         Ok(entry)
     }
 

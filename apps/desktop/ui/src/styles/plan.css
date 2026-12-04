@@ -1,0 +1,70 @@
+/* The plan (change add-gantt) and the flows (change add-reflection-sankey): own SVG drawn with
+   the design tokens, so both themes follow the token values. */
+@layer components {
+  .plan-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--lh-space-2); }
+  .seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--lh-border-subtle); border-radius: var(--lh-radius-sm); background: var(--lh-bg-app); }
+
+  .gantt { display: flex; border: 1px solid var(--lh-border-subtle); border-radius: var(--lh-radius-md); background: var(--lh-bg-surface); overflow: hidden; }
+  .gantt-labels { flex: none; display: block; max-width: none; border-right: 1px solid var(--lh-border-subtle); background: var(--lh-bg-surface); }
+  .gantt-label { font-size: 12px; fill: var(--lh-text-primary); }
+  .gantt-label.section { font-weight: var(--lh-font-weight-semibold); fill: var(--lh-text-secondary); }
+  .gantt-scroll { flex: 1; overflow-x: auto; }
+  .gantt-svg { display: block; max-width: none; touch-action: none; user-select: none; }
+  .gantt-grid { stroke: var(--lh-border-subtle); stroke-width: 1; }
+  .gantt-tick { font-size: 11px; fill: var(--lh-text-secondary); }
+  .gantt-section { fill: var(--lh-bg-app); }
+  .gantt-over { fill: var(--lh-status-danger-bg); opacity: 0.55; }
+  .gantt-over-mark { fill: var(--lh-status-danger-solid); }
+  .gantt-today { stroke: var(--lh-accent-solid); stroke-width: 2; }
+  .gantt-today-text { font-size: 11px; font-weight: var(--lh-font-weight-semibold); fill: var(--lh-accent-text); }
+
+  .gantt-bar { outline: none; }
+  .gantt-bar-body { fill: var(--lh-accent-subtle); stroke: var(--lh-accent-subtle-border); stroke-width: 1; }
+  .gantt-bar.active .gantt-bar-body { fill: var(--lh-accent-solid); stroke: var(--lh-accent-solid); }
+  .gantt-bar.waiting .gantt-bar-body { fill: var(--lh-status-warning-bg); stroke: var(--lh-status-warning-border); }
+  .gantt-bar.overdue .gantt-bar-body { fill: var(--lh-status-danger-bg); stroke: var(--lh-status-danger-solid); }
+  .gantt-bar.done .gantt-bar-body { fill: var(--lh-status-success-bg); stroke: var(--lh-status-success-border); }
+  .gantt-bar.blocked .gantt-bar-body { stroke-dasharray: 4 2; stroke: var(--lh-status-warning-solid); stroke-width: 1.5; }
+  .gantt-bar.crit .gantt-bar-body { stroke: var(--lh-status-danger-fg); stroke-width: 2.5; }
+  .gantt-bar.editable .gantt-bar-body { cursor: grab; }
+  .gantt-bar.dragging .gantt-bar-body { cursor: grabbing; opacity: 0.85; }
+  .gantt-bar:focus-visible .gantt-bar-body { stroke: var(--lh-focus-ring); stroke-width: 3; }
+  .gantt-handle { fill: transparent; cursor: ew-resize; }
+  .gantt-bar.editable:hover .gantt-handle, .gantt-bar:focus-visible .gantt-handle { fill: var(--lh-border-strong); }
+  .gantt-lag-stripe { fill: var(--lh-status-danger-solid); opacity: 0.6; }
+  .gantt-lag-text { font-size: 11px; fill: var(--lh-status-danger-fg); }
+  .gantt-link { fill: none; stroke: var(--lh-text-secondary); stroke-width: 1.5; }
+  .gantt-link.proposed { stroke-dasharray: 5 4; stroke: var(--lh-text-tertiary); }
+  .gantt-link.crit { stroke: var(--lh-status-danger-fg); stroke-width: 2; }
+  .gantt-arrowhead { fill: var(--lh-text-secondary); }
+
+  .gantt-ms { outline: none; fill: var(--lh-accent-solid); stroke: var(--lh-bg-surface); stroke-width: 1.5; }
+  .gantt-ms.key_result { fill: var(--lh-status-info-solid); }
+  .gantt-ms.goal_target { fill: var(--lh-status-danger-solid); }
+  .gantt-ms.meeting { fill: var(--lh-text-secondary); }
+  .gantt-ms.done { fill: var(--lh-status-success-solid); }
+  .gantt-ms.editable { cursor: grab; }
+  .gantt-ms:focus-visible { stroke: var(--lh-focus-ring); stroke-width: 3; }
+
+  .week-load { display: flex; align-items: center; gap: var(--lh-space-2); color: var(--lh-text-primary); }
+  .week-load.over { color: var(--lh-status-danger-fg); }
+  .week-load-bar { flex: none; width: 80px; height: 6px; border-radius: var(--lh-radius-full); background: var(--lh-bg-inset); overflow: hidden; }
+  .week-load-bar > span { display: block; height: 100%; background: var(--lh-accent-solid); }
+  .week-load.over .week-load-bar > span { background: var(--lh-status-danger-solid); }
+  .proposed-link .title { font-style: italic; }
+
+  .sankey { display: block; width: 100%; height: auto; max-height: 360px; }
+  .sankey-link { fill: none; stroke-opacity: 0.35; stroke: var(--lh-accent-solid); }
+  .sankey-link.k-activity { stroke: var(--lh-status-info-solid); }
+  .sankey-link.k-goal { stroke: var(--lh-status-success-solid); }
+  .sankey-link.k-area { stroke: var(--lh-text-tertiary); }
+  .sankey-link.focus { stroke-opacity: 0.7; stroke: var(--lh-status-success-solid); }
+  .sankey-link.dim { stroke-opacity: 0.15; }
+  .sankey-link:hover { stroke-opacity: 0.6; }
+  .sankey-node rect { fill: var(--lh-accent-solid); }
+  .sankey-node.k-period rect { fill: var(--lh-text-primary); }
+  .sankey-node.k-area rect { fill: var(--lh-text-secondary); }
+  .sankey-node.k-activity rect { fill: var(--lh-status-info-solid); }
+  .sankey-node.k-goal rect { fill: var(--lh-status-success-solid); }
+  .sankey-label { font-size: 11px; fill: var(--lh-text-primary); }
+}

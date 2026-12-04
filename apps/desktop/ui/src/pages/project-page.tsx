@@ -11,6 +11,8 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ch } from '@/lib/chat/threads'
 import { ProjectThreads } from './project-threads'
+import { PlanPanel } from '@/components/lh/gantt'
+import { pl } from '@/lib/plan'
 import { NativeSelect } from '@/components/ui/native-select'
 import { toast } from '@/components/ui/toast'
 import { invoke, type Project } from '@/lib/api'
@@ -171,8 +173,10 @@ export function ProjectPage({ id }: { id: string }) {
       <Tabs value={tab} onValueChange={setTab} className="mt-5">
         <TabsList>
           <TabsTrigger value="chats">{ch.tabChats}</TabsTrigger>
+          <TabsTrigger value="plan">{pl.tab}</TabsTrigger>
           <TabsTrigger value="about">{ch.tabAbout}</TabsTrigger>
         </TabsList>
+        <TabsContent value="plan">{tab === 'plan' && <PlanPanel scope="workspace" id={w.id} />}</TabsContent>
         <TabsContent value="chats">
           <ProjectThreads workspaceId={w.id} name={w.name} />
         </TabsContent>

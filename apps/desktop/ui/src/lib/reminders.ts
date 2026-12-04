@@ -107,6 +107,8 @@ export interface Nudges {
   quiet_hours: { from: string; to: string }
   quiet_days: string[]
   daily_limit: number
+  /** Hours a week for planned work (change add-gantt). */
+  weekly_capacity_h: number
 }
 
 export function nudgesOf(s: SettingsView): Nudges {
@@ -121,6 +123,7 @@ export function nudgesOf(s: SettingsView): Nudges {
     quiet_hours: { from: n.quiet_hours?.from ?? '21:00', to: n.quiet_hours?.to ?? '09:00' },
     quiet_days: n.quiet_days ?? ['sat', 'sun'],
     daily_limit: n.daily_limit ?? 3,
+    weekly_capacity_h: n.weekly_capacity_h ?? 30,
   }
 }
 

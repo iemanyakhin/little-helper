@@ -12,6 +12,7 @@ import { FILES, Q4_WORKSPACE } from '../src/testing/search-fixtures.ts'
 import { APP, OUTCOME_Q4, OUTCOME_SITE, REPORT } from '../src/testing/projects-fixtures.ts'
 import { ROUTING, SERVERS, SKILLS } from '../src/testing/extensions-fixtures.ts'
 import { PEOPLE } from '../src/testing/people-fixtures.ts'
+import { FLOWS, PLAN } from '../src/testing/plan-fixtures.ts'
 
 const OUT = path.resolve(import.meta.dirname, '../test-results/showcase')
 const VIEW = { width: 1440, height: 900 }
@@ -217,6 +218,31 @@ const SHOTS: Shot[] = [
     },
   ],
   ['goals', '#/goals', { goals: [RUN, ENGLISH, READING], proposal: PROPOSAL }],
+  // add-gantt: the «План» tab of a goal with the critical chain (Extended)
+  [
+    'goal-plan',
+    '#/goals/g-run',
+    { goals: [RUN, ENGLISH, READING], plans: { 'goal:g-run': PLAN } },
+    async (p) => {
+      await p.getByRole('tab', { name: 'План' }).click()
+      await p.getByRole('checkbox', { name: 'Критическая цепочка' }).check()
+      await p.getByTestId('gantt-bar').first().waitFor()
+      await p.waitForTimeout(300)
+    },
+    'extended',
+  ],
+  // add-reflection-sankey: «Куда ушло время» in the weekly review, compared with the week before
+  [
+    'review-flows',
+    '#/review',
+    { flows: FLOWS },
+    async (p) => {
+      const panel = p.getByTestId('flows')
+      await panel.scrollIntoViewIfNeeded()
+      await p.getByRole('img', { name: /Потоки за/ }).first().waitFor()
+      await p.waitForTimeout(300)
+    },
+  ],
   [
     'search',
     '#/search/' + encodeURIComponent('итоговый бюджет'),
@@ -267,7 +293,7 @@ async function shoot(page: Page, theme: 'light' | 'dark', [name, route, extra, s
 }
 
 const only = process.env.ONLY?.split(',')
-const DARK = new Set(['chat-done'])
+const DARK = new Set(['chat-done', 'goal-plan', 'review-flows'])
 
 mkdirSync(OUT, { recursive: true })
 for (const shot of SHOTS) {

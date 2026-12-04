@@ -9,7 +9,7 @@ use super::{Db, Result, StoreError};
 /// Correction examples kept (oldest removed first).
 pub const MAX_EXAMPLES: usize = 200;
 
-const ITEM_COLS: &str = "id, title, notes, status, contexts, project_id, energy, estimate_min, due, waiting_on, inbox_id, created_at, updated_at, completed_at, defer_until, waiting_person_id";
+const ITEM_COLS: &str = "id, title, notes, status, contexts, project_id, energy, estimate_min, due, waiting_on, inbox_id, created_at, updated_at, completed_at, defer_until, waiting_person_id, planned_start, blocked_by";
 const PROJECT_COLS: &str = "id, outcome, status, created_at, updated_at, completed_at";
 
 fn json_err(i: usize, e: serde_json::Error) -> rusqlite::Error {
@@ -48,6 +48,11 @@ fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskItem> {
         created_at: r.get(11)?,
         updated_at: r.get(12)?,
         completed_at: r.get(13)?,
+        planned_start: r.get(16)?,
+        blocked_by: {
+            let b: String = r.get(17)?;
+            serde_json::from_str(&b).map_err(|e| json_err(17, e))?
+        },
     })
 }
 
@@ -116,13 +121,14 @@ fn put_item(c: &rusqlite::Connection, it: &TaskItem) -> Result<()> {
     let defer = it.defer_until.as_ref().map(to_json).transpose()?;
     c.execute(
         &format!(
-            "INSERT INTO task_items ({ITEM_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            "INSERT INTO task_items ({ITEM_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
              ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes,
              status = excluded.status, contexts = excluded.contexts, project_id = excluded.project_id,
              energy = excluded.energy, estimate_min = excluded.estimate_min, due = excluded.due,
              waiting_on = excluded.waiting_on, updated_at = excluded.updated_at,
              completed_at = excluded.completed_at, defer_until = excluded.defer_until,
-             waiting_person_id = excluded.waiting_person_id"
+             waiting_person_id = excluded.waiting_person_id,
+             planned_start = excluded.planned_start, blocked_by = excluded.blocked_by"
         ),
         params![
             it.id,
@@ -140,7 +146,9 @@ fn put_item(c: &rusqlite::Connection, it: &TaskItem) -> Result<()> {
             it.updated_at,
             it.completed_at,
             defer,
-            it.waiting_person_id
+            it.waiting_person_id,
+            it.planned_start,
+            to_json(&it.blocked_by)?
         ],
     )?;
     Ok(())
@@ -464,6 +472,8 @@ mod tests {
             created_at: now.clone(),
             updated_at: now.clone(),
             completed_at: None,
+            planned_start: None,
+            blocked_by: Vec::new(),
         };
         let plan = AcceptPlan {
             inbox_id: "a".into(),

@@ -7,6 +7,7 @@ import { toast } from '@/components/ui/toast'
 import { invoke } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
 import { shortDay } from '@/lib/goals'
+import { FlowsPanel } from '@/components/lh/sankey'
 import { dayMonth, pendingIn, rv, startedEarlier, type Review, type ReviewEntry, type ReviewProposal } from '@/lib/review'
 
 /**
@@ -80,6 +81,7 @@ export function ReviewPage() {
       )}
       {data && data.status === 'open' && <Wizard review={data} onChange={setData} />}
       {data && data.status !== 'open' && <Finished review={data} onStart={() => void start(false)} />}
+      <FlowsPanel initialPeriod="week" />
     </div>
   )
 }

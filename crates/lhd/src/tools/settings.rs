@@ -223,7 +223,7 @@ impl Tool for SettingsChange {
     }
 
     fn description(&self) -> &str {
-        "Change the user's Little Helper settings when the user asks (\"включи модуль продуктивности\", \"напоминай реже\"). The user sees each key with its old and new value and confirms before anything changes. Keys are dotted, e.g. modules.productivity.enabled (true/false), modules.productivity.goals, modules.productivity.weekly_review, nudges.tone (neutral|supportive|business|coach), nudges.stalled_frequency (review_only|weekly|every_3_days|daily), nudges.daily_limit, default_model. A null value restores the default. Tool, MCP and backup settings cannot be changed here."
+        "Change the user's Little Helper settings when the user asks (\"включи модуль продуктивности\", \"напоминай реже\"). The user sees each key with its old and new value and confirms before anything changes. Keys are dotted, e.g. modules.productivity.enabled (true/false), modules.productivity.goals, modules.productivity.weekly_review, nudges.tone (neutral|supportive|business|coach), nudges.stalled_frequency (review_only|weekly|every_3_days|daily), nudges.daily_limit, nudges.weekly_capacity_h (hours a week for planned work, 1-120), default_model. A null value restores the default. Tool, MCP and backup settings cannot be changed here."
     }
 
     fn parameters(&self) -> Value {

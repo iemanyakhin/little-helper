@@ -19,6 +19,7 @@ pub mod composer;
 pub mod diagrams;
 pub mod files;
 pub mod files_api;
+pub mod flows;
 pub mod goals;
 pub mod goals_api;
 pub mod hints;
@@ -36,6 +37,9 @@ pub mod models;
 pub mod modules;
 pub mod people;
 pub mod people_api;
+pub mod plan;
+pub mod plan_api;
+pub mod plans;
 pub mod reminders;
 pub mod reminders_api;
 pub mod review;
@@ -263,6 +267,7 @@ pub struct Daemon {
     voice: Arc<voice::Voice>,
     auth: auth_api::AuthState,
     speaker: Arc<speech::Speaker>,
+    plans: Arc<plans::Plans>,
 }
 
 impl Daemon {
@@ -380,6 +385,14 @@ impl Daemon {
                 goals: goals.clone(),
                 telegram: channel.clone(),
             },
+        ));
+        let plans = Arc::new(plans::Plans::new(
+            store.clone(),
+            time.clone(),
+            tasks.clone(),
+            goals.clone(),
+            calendar.clone(),
+            people.clone(),
         ));
         let scheduler = Arc::new(scheduler::Scheduler::new(
             store.clone(),
@@ -552,6 +565,11 @@ impl Daemon {
                             }),
                         )
                         .with_in(
+                            inbox::MODULE,
+                            None,
+                            Arc::new(tools::plan::PlanLinkPropose(plans.clone())),
+                        )
+                        .with_in(
                             goals::MODULE,
                             Some(goals::PART),
                             Arc::new(tools::goals::GoalsList(goals.clone())),
@@ -599,6 +617,7 @@ impl Daemon {
             people: Some(people.clone()),
             memory: Some(threads.memory().clone()),
             office_versions: Some(lh_office::edit::versions_dir(&o.data_dir)),
+            plans: Some(plans.clone()),
         });
         people.set_threads(&threads);
         briefs.set_people(&people);
@@ -671,6 +690,7 @@ impl Daemon {
             o.codex_auth.clone(),
         ));
         Ok(Daemon {
+            plans,
             voice,
             auth: auth_api::AuthState::new(o.chatgpt.clone(), o.open_url.clone()),
             codex,
@@ -893,7 +913,15 @@ impl Daemon {
                 voice_api::routes().with_state(self.voice.clone()),
             )
             // `/v1/speech/voices/download` is routed with the speech routes above
-            .add(&[f::NEURAL_VOICES], Router::new());
+            .add(&[f::NEURAL_VOICES], Router::new())
+            .add(
+                &[f::PLAN],
+                plan_api::plan_routes().with_state(self.plans.clone()),
+            )
+            .add(
+                &[f::FLOWS],
+                plan_api::flow_routes().with_state(self.plans.clone()),
+            );
         let health = Router::new()
             .route("/v1/health", get(health))
             .with_state(HealthState {

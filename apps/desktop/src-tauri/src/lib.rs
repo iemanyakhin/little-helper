@@ -8,6 +8,7 @@ mod extensions_cmd;
 mod goals_cmd;
 mod onboarding_cmd;
 mod people_cmd;
+mod plan_cmd;
 mod productivity_cmd;
 mod search_cmd;
 mod speech_cmd;
@@ -685,6 +686,18 @@ pub fn run() {
             speech_cmd::speech_control,
             speech_cmd::speech_voices,
             speech_cmd::speech_voice_download,
+            plan_cmd::plan_get,
+            plan_cmd::plan_task_change,
+            plan_cmd::plan_link,
+            plan_cmd::plan_milestone_add,
+            plan_cmd::plan_milestone_change,
+            plan_cmd::plan_milestone_delete,
+            plan_cmd::plan_kr_date,
+            plan_cmd::flows_get,
+            plan_cmd::flows_observe,
+            plan_cmd::flow_rules,
+            plan_cmd::flow_rule_add,
+            plan_cmd::flow_rule_delete,
             undo_cmd::undo_action,
             undo_cmd::undo_list,
             undo_cmd::project_grants,

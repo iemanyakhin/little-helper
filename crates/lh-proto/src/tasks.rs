@@ -248,6 +248,12 @@ pub struct TaskItem {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
+    /// Planned start `YYYY-MM-DD` on the plan (change add-gantt); the due date stays the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_start: Option<String>,
+    /// Confirmed dependencies: ids of items that must be done first (change add-gantt).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_by: Vec<String>,
 }
 
 /// A multi-step outcome.

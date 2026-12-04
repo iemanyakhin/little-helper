@@ -1230,6 +1230,8 @@ impl Clarify {
                     created_at: stamp.clone(),
                     updated_at: stamp.clone(),
                     completed_at: (status == "done").then(|| stamp.clone()),
+                    planned_start: None,
+                    blocked_by: Vec::new(),
                 });
             }
             part_projects.push(project);

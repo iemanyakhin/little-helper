@@ -69,6 +69,7 @@ mod extensions;
 mod goals;
 pub mod onboarding;
 mod people;
+pub mod plan;
 pub mod productivity;
 mod search;
 mod speech;

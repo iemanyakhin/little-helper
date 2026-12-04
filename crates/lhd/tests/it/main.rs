@@ -34,6 +34,7 @@ mod models;
 mod office_edit;
 mod people;
 mod people_delete;
+mod plan;
 mod reminders;
 mod restart;
 mod retrieval;

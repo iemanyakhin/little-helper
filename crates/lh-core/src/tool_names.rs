@@ -222,6 +222,13 @@ pub const TOOLS: &[ToolName] = &[
         "What is known about a person: facts, meetings, what we wait for.",
     ),
     n(
+        "plan_link_propose",
+        "Предложил зависимость задач",
+        "Suggested a task dependency",
+        "Предлагает, что одна задача ждёт другую; на плане связь пунктиром, пока вы её не подтвердите.",
+        "Suggests that one task waits for another; the plan shows it dashed until you confirm it.",
+    ),
+    n(
         "project_create",
         "Создать проект",
         "Create a project",

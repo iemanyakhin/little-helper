@@ -1569,6 +1569,7 @@ impl Goals {
             created_at: now.clone(),
             updated_at: now,
             done_at: None,
+            due_date: None,
         })
     }
 
@@ -1831,6 +1832,10 @@ impl Goals {
         }
         if let Some(u) = &p.unit {
             k.unit = clean(u, 40);
+        }
+        if let Some(d) = &p.due_date {
+            k.due_date = crate::tasks::plan_day(d, "due_date")
+                .map_err(|e| GoalsError::Invalid(e.to_string()))?;
         }
         if k.kind == "metric" {
             if let Some(s) = finite(p.start, "start")? {
@@ -2411,6 +2416,7 @@ mod tests {
             created_at: "x".into(),
             updated_at: "x".into(),
             done_at: None,
+            due_date: None,
         }
     }
 
@@ -2521,6 +2527,8 @@ mod tests {
             created_at: "x".into(),
             updated_at: "x".into(),
             completed_at: (status == "done").then(|| "2026-12-02T08:00:00Z".to_string()),
+            planned_start: None,
+            blocked_by: Vec::new(),
         };
         let acts = [
             item("1", "done"),
