@@ -368,7 +368,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Read text aloud with a local system voice: `lh say "текст"`, `--voices`, `--stop`.
+    /// Read text aloud with a local voice (a downloaded Piper voice or the system's): `lh say "текст"`, `--voices`, `--stop`.
     Say(say::SayArgs),
     /// Set a reminder: `lh remind завтра в 10 позвонить Олегу`, or the text with --at.
     Remind {
