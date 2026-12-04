@@ -65,8 +65,18 @@ pub enum ProjectCommand {
     Open { project: String },
     /// Rename (writes only .lh/project.yaml).
     Rename { project: String, name: String },
-    /// Remove from the list of projects; the folder and its files stay.
-    Rm { project: String },
+    /// Remove from the list of projects; the folder and its files stay. Asks whether to erase
+    /// the project's memory facts too (in a terminal), or give the answer as a flag.
+    Rm {
+        project: String,
+        /// Also erase the project's memory facts (every version; `.lh/memory/` in the folder
+        /// stays).
+        #[arg(long, conflicts_with = "keep_memory")]
+        forget_memory: bool,
+        /// Keep the project's memory facts without asking.
+        #[arg(long)]
+        keep_memory: bool,
+    },
     /// Link a task project (outcome, see `lh projects`) to the project.
     Link { project: String, outcome: String },
     /// Unlink a task project.
@@ -105,6 +115,19 @@ fn json_out<T: serde::Serialize>(v: &T) {
 /// Percent-encode one path segment (names may hold spaces and Cyrillic).
 fn seg(s: &str) -> String {
     lh_client::encode(s)
+}
+
+/// «1 факт», «3 факта», «5 фактов».
+fn facts_ru(n: usize) -> String {
+    let (m10, m100) = (n % 10, n % 100);
+    let w = if m10 == 1 && m100 != 11 {
+        "факт"
+    } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) {
+        "факта"
+    } else {
+        "фактов"
+    };
+    format!("{n} {w}")
 }
 
 fn ask(question: &str) -> bool {
@@ -365,21 +388,43 @@ pub async fn run(base: &str, cmd: ProjectCommand) -> ExitCode {
                 Err(e) => report(e, base),
             }
         }
-        ProjectCommand::Rm { project } => {
+        ProjectCommand::Rm {
+            project,
+            forget_memory,
+            keep_memory,
+        } => {
             let detail: WorkspaceDetail =
                 match d.get(&format!("/v1/workspaces/{}", seg(&project))).await {
                     Ok(x) => x,
                     Err(e) => return report(e, base),
                 };
+            let n = detail.facts.len();
+            let forget = forget_memory
+                || (!keep_memory
+                    && n > 0
+                    && ask(&format!(
+                        "Стереть и память проекта ({})? Иначе факты останутся в «Памяти».",
+                        facts_ru(n)
+                    )));
+            let path = format!(
+                "/v1/workspaces/{}{}",
+                seg(&detail.workspace.id),
+                if forget { "?forget_memory=true" } else { "" }
+            );
             match d
-                .delete::<Value>(&format!("/v1/workspaces/{}", seg(&detail.workspace.id)))
+                .delete::<lh_proto::workspaces::WorkspaceRemoved>(&path)
                 .await
             {
-                Ok(_) => {
+                Ok(r) => {
                     println!(
                         "«{}» убран из списка проектов. Папка и файлы остались: {}",
                         detail.workspace.name, detail.workspace.path
                     );
+                    if forget {
+                        println!("Память проекта стёрта: {}.", facts_ru(r.forgotten_facts));
+                    } else if n > 0 {
+                        println!("Память проекта осталась ({}): lh memory list.", facts_ru(n));
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(e) => report(e, base),

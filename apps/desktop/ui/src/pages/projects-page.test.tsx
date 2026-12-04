@@ -115,7 +115,23 @@ describe('Projects screens', () => {
     expect(dialog).toHaveTextContent('Папка и все файлы в ней останутся на месте')
     await user.click(within(dialog).getByRole('button', { name: 'Убрать из списка' }))
     expect(await screen.findByRole('heading', { name: 'Проекты', level: 1 })).toBeInTheDocument()
-    expect(called(fake, 'workspace_remove')).toEqual([{ id: 'ws-report' }])
+    expect(called(fake, 'workspace_remove')).toEqual([{ id: 'ws-report', forgetMemory: false }])
+  })
+
+  // desktop-projects "Remove asks about the project's memory" (change project-rm-memory)
+  it('remove asks whether to erase the project memory', async () => {
+    const { fake } = renderApp({ workspaces: [REPORT] }, { hash: '#/projects/ws-report' })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Убрать из списка' }))
+    const dialog = await screen.findByRole('dialog')
+    const sw = within(dialog).getByRole('switch', { name: 'Стереть и память проекта (1 факт)' })
+    expect(sw).not.toBeChecked()
+    expect(dialog).toHaveTextContent('Иначе факты останутся в «Памяти»')
+    await user.click(sw)
+    await user.click(within(dialog).getByRole('button', { name: 'Убрать из списка' }))
+    expect(await screen.findByRole('heading', { name: 'Проекты', level: 1 })).toBeInTheDocument()
+    expect(called(fake, 'workspace_remove')).toEqual([{ id: 'ws-report', forgetMemory: true }])
+    expect(await screen.findByText('Память проекта стёрта: 1 факт.')).toBeInTheDocument()
   })
 
   it('links and unlinks an outcome', async () => {

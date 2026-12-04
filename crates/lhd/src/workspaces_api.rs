@@ -12,7 +12,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -117,11 +117,26 @@ async fn rename(State(w): State<Arc<Workspaces>>, Path(id): Path<String>, b: Byt
     }
 }
 
-async fn remove(State(w): State<Arc<Workspaces>>, Path(id): Path<String>) -> Response {
+async fn remove(
+    State(w): State<Arc<Workspaces>>,
+    Path(id): Path<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let forget = match q.get("forget_memory").map(String::as_str) {
+        None | Some("false") | Some("0") => false,
+        Some("true") | Some("1") => true,
+        Some(v) => {
+            return WorkspaceError::Invalid(format!("`forget_memory` is true or false, not `{v}`"))
+                .into_response();
+        }
+    };
     reply(
-        w.remove(&id)
+        w.remove(&id, forget)
             .await
-            .map(|id| serde_json::json!({ "id": id })),
+            .map(|(id, n)| lh_proto::workspaces::WorkspaceRemoved {
+                id,
+                forgotten_facts: n,
+            }),
     )
 }
 

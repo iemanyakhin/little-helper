@@ -140,6 +140,16 @@ async fn people_commands_against_the_daemon() {
     assert_eq!(split.person.id, ivan2.person.id);
     assert!(core.person_get(&id).await.unwrap().merged.is_empty());
 
+    // delete with undo (change people-delete)
+    let d = core.person_delete(&ivan2.person.id, false).await.unwrap();
+    assert!(d.restore_until.is_some());
+    assert_eq!(
+        core.person_get(&ivan2.person.id).await.unwrap_err().code,
+        "not_found"
+    );
+    let back = core.person_restore(&ivan2.person.id).await.unwrap();
+    assert_eq!(back.person.id, ivan2.person.id);
+
     // proposals: none pending; an unknown one is not found
     assert!(core.people_proposals().await.unwrap().proposals.is_empty());
     assert_eq!(

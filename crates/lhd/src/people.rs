@@ -16,9 +16,10 @@ use lh_memory::{Fact, Filter, Kind, NewFact, Source};
 use lh_models::{ChatRequest, Message};
 use lh_proto::calendar::CalendarEvent;
 use lh_proto::people::{
-    AcceptProposal, AliasChange, InteractionSource, InteractionView, MergedEntity, NewInteraction,
-    NewPerson, PeopleList, PeopleProposal, PersonDetail, PersonPatch, PersonPrep, PersonRef,
-    PersonSummary, ProposalAccepted, ProposedFact, ProposedPerson, Resolved,
+    AcceptProposal, AliasChange, DayMeetings, DeletedPeople, DeletedPerson, InteractionSource,
+    InteractionView, MeetingPeople, MergedEntity, NewInteraction, NewPerson, PeopleList,
+    PeopleProposal, PersonDeleted, PersonDetail, PersonPatch, PersonPrep, PersonRef, PersonSummary,
+    ProposalAccepted, ProposedFact, ProposedPerson, Resolved,
 };
 use lh_proto::{MemoryFact, TaskItem};
 use serde_json::{Value, json};
@@ -32,6 +33,10 @@ use crate::threads::Threads;
 
 /// Upcoming meetings shown on a person page: the next this many days.
 pub const UPCOMING_DAYS: i64 = 30;
+/// How long a deleted person can be restored (change people-delete); then the trash entry
+/// is purged. Short on purpose: deleting a person is usually about privacy.
+pub const KEEP_DELETED_DAYS: i64 = 7;
+const DAY_US: i64 = 86_400_000_000;
 /// Past calendar meetings count as contacts this far back.
 pub const PAST_DAYS: i64 = 365;
 /// Longest wait for a capture answer.
@@ -389,6 +394,20 @@ pub struct People {
     /// Bumped on every change (SSE `people_changed`).
     version: Arc<watch::Sender<u64>>,
     write: tokio::sync::Mutex<()>,
+}
+
+/// A deleted person's data in `people_trash` (change people-delete).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Trash {
+    entities: Vec<Entity>,
+    /// Every version of every erased chain.
+    facts: Vec<Fact>,
+    /// Interactions with only this person.
+    removed: Vec<Interaction>,
+    /// Interactions with others too, as they were.
+    detached: Vec<Interaction>,
+    /// `(task item id, entity id)` of unlinked waiting items.
+    waiting: Vec<(String, String)>,
 }
 
 /// The JSON schema of a capture answer.
@@ -1070,6 +1089,269 @@ impl People {
         Ok(())
     }
 
+    /// `GET /v1/people/meetings` (change today-meeting-prep): the meetings of `date` (default
+    /// today) with known persons among the attendees, in start order.
+    pub async fn meetings_of_day(&self, date: Option<&str>) -> Result<DayMeetings> {
+        let date = match date.map(str::trim).filter(|d| !d.is_empty()) {
+            Some(d) => d
+                .parse::<Date>()
+                .map_err(|_| PeopleError::Invalid(format!("date `{d}` is not YYYY-MM-DD")))?
+                .to_string(),
+            None => self.today().to_string(),
+        };
+        let snap = self.snapshot().await?;
+        let persons = snap.dir.roots(Some(EntityKind::Person));
+        let mut meetings = Vec::new();
+        for e in snap
+            .events
+            .iter()
+            .filter(|e| e.status != "cancelled" && event_date(e) == date)
+        {
+            let people: Vec<PersonRef> = persons
+                .iter()
+                .filter(|p| snap.attends(&p.id, e))
+                .map(|p| PersonRef {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                })
+                .collect();
+            if !people.is_empty() {
+                meetings.push(MeetingPeople {
+                    calendar_id: e.calendar_id.clone(),
+                    uid: e.uid.clone(),
+                    instance: e.instance.clone(),
+                    title: e.title.clone(),
+                    start: e.start.clone(),
+                    people,
+                });
+            }
+        }
+        Ok(DayMeetings { date, meetings })
+    }
+
+    /// `DELETE /v1/people/{ref}` (change people-delete). The person and every entity merged
+    /// into it leave people, memory and model context at once: facts about them are erased
+    /// (every version, any scope), memory suggestions about them rejected, interactions with
+    /// only them removed, interactions with other people kept without them, waiting items
+    /// unlinked (the items stay). Unless `now`, the data waits in the local trash for
+    /// [`KEEP_DELETED_DAYS`] for [`People::restore`].
+    pub async fn delete(&self, r: &str, now: bool) -> Result<PersonDeleted> {
+        let _w = self.write.lock().await;
+        let dir = self.directory().await?;
+        let picked = Self::pick(&dir, r, None)?;
+        let root = dir
+            .root(&picked)
+            .cloned()
+            .ok_or_else(|| PeopleError::NotFound(format!("entity {r} not found")))?;
+        let entities: Vec<Entity> = dir.group(&root.id).into_iter().cloned().collect();
+        let ids: Vec<String> = entities.iter().map(|e| e.id.clone()).collect();
+        let group: BTreeSet<String> = ids.iter().cloned().collect();
+
+        // facts: every chain with a version about the person
+        let all = self
+            .memory
+            .list(Filter {
+                include_history: true,
+                ..Filter::default()
+            })
+            .await?;
+        let mut chains: Vec<Vec<Fact>> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for f in all.iter().filter(|f| dir.fact_is_about(&root.id, f)) {
+            if seen.contains(&f.id) {
+                continue;
+            }
+            let chain = self.memory.history(&f.id).await?;
+            seen.extend(chain.iter().map(|c| c.id.clone()));
+            chains.push(chain);
+        }
+
+        // interactions
+        let (_, all_i) = self.memory.people_all().await?;
+        let mut removed = Vec::new();
+        let mut detached = Vec::new();
+        let mut kept = Vec::new();
+        for i in dir.interactions_of(&root.id, &all_i) {
+            let rest: Vec<String> = i
+                .people
+                .iter()
+                .filter(|p| !group.contains(*p))
+                .cloned()
+                .collect();
+            if rest.is_empty() {
+                removed.push(i.clone());
+            } else {
+                detached.push(i.clone());
+                kept.push(Interaction {
+                    people: rest,
+                    ..i.clone()
+                });
+            }
+        }
+
+        // the trash first: a failure below leaves something to restore
+        let waiting_ids = ids.clone();
+        let waiting = self
+            .store
+            .call(move |db| db.unlink_waiting_person(&waiting_ids))
+            .await?;
+        let trash = Trash {
+            entities: entities.clone(),
+            facts: chains.iter().flatten().cloned().collect(),
+            removed: removed.clone(),
+            detached: detached.clone(),
+            waiting,
+        };
+        let (deleted_at, restore_until) = if now {
+            (self.now_ts(), None)
+        } else {
+            let body = serde_json::to_string(&trash)
+                .map_err(|e| PeopleError::Internal(format!("people trash: {e}")))?;
+            let (id, name) = (root.id.clone(), root.name.clone());
+            let (us, at) = self
+                .store
+                .call(move |db| db.insert_people_trash(&id, &name, &body))
+                .await?;
+            (
+                at,
+                Some(crate::store::format_ts(us + KEEP_DELETED_DAYS * DAY_US)),
+            )
+        };
+
+        for chain in &chains {
+            if let Some(f) = chain.first() {
+                match self.memory.erase(&f.id).await {
+                    Ok(()) | Err(MemoryError::NotFound(_)) => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        let candidates = self.memory.candidates().await.unwrap_or_default();
+        for c in candidates.iter().filter(|c| {
+            c.entities.iter().any(|e| {
+                group.contains(e) || dir.resolve_exact(e, None).one() == Some(root.id.as_str())
+            })
+        }) {
+            let _ = self.memory.reject(&c.id).await;
+        }
+        let gone: Vec<String> = removed.iter().map(|i| i.id.clone()).collect();
+        let del_ids = ids.clone();
+        self.memory
+            .people_write(move |g| {
+                g.delete_interactions(&gone)?;
+                g.put_interactions(&kept)?;
+                g.delete_entities(&del_ids)
+            })
+            .await?;
+        self.bump();
+        tracing::info!(
+            facts = chains.len(),
+            interactions_removed = removed.len(),
+            interactions_detached = detached.len(),
+            restorable = !now,
+            "people: person deleted"
+        );
+        Ok(PersonDeleted {
+            id: root.id.clone(),
+            name: root.name.clone(),
+            deleted_at,
+            restore_until,
+            facts: chains.len(),
+            interactions_removed: removed.len(),
+            interactions_detached: detached.len(),
+        })
+    }
+
+    /// `POST /v1/people/{id}/restore`: undo a delete within the window (404 after it, after a
+    /// delete with `now`, or after a restore).
+    pub async fn restore(&self, id: &str) -> Result<PersonDetail> {
+        let _w = self.write.lock().await;
+        let key = id.trim().to_string();
+        let k2 = key.clone();
+        let row = self.store.call(move |db| db.take_people_trash(&k2)).await?;
+        let gone = || PeopleError::NotFound(format!("no deleted person {key} to restore"));
+        let Some((body, deleted_us)) = row else {
+            return Err(gone());
+        };
+        if self.store.db().clock_us() - deleted_us > KEEP_DELETED_DAYS * DAY_US {
+            return Err(gone());
+        }
+        let t: Trash = serde_json::from_str(&body)
+            .map_err(|e| PeopleError::Internal(format!("people trash: {e}")))?;
+        let Trash {
+            entities,
+            facts,
+            removed,
+            detached,
+            waiting,
+        } = t;
+        self.memory
+            .people_write(move |g| {
+                g.put_entities(&entities)?;
+                g.put_interactions(&removed)?;
+                // detached ones get their people back if they still exist
+                let now: std::collections::HashMap<String, Interaction> = g
+                    .interactions()?
+                    .into_iter()
+                    .map(|i| (i.id.clone(), i))
+                    .collect();
+                let back: Vec<Interaction> = detached
+                    .into_iter()
+                    .filter_map(|orig| {
+                        let cur = now.get(&orig.id)?;
+                        let mut people = orig.people.clone();
+                        for p in &cur.people {
+                            if !people.contains(p) {
+                                people.push(p.clone());
+                            }
+                        }
+                        Some(Interaction {
+                            people,
+                            ..cur.clone()
+                        })
+                    })
+                    .collect();
+                g.put_interactions(&back)
+            })
+            .await?;
+        self.memory.import_missing(facts).await?;
+        self.store
+            .call(move |db| db.relink_waiting_person(&waiting))
+            .await?;
+        self.bump();
+        self.detail_of(&key).await
+    }
+
+    /// `GET /v1/people/deleted`: what can still be restored, newest first.
+    pub async fn deleted(&self) -> Result<DeletedPeople> {
+        let rows = self.store.call(|db| db.people_trash()).await?;
+        let now = self.store.db().clock_us();
+        Ok(DeletedPeople {
+            people: rows
+                .into_iter()
+                .filter(|(_, _, us, _)| now - us <= KEEP_DELETED_DAYS * DAY_US)
+                .map(|(id, name, us, at)| DeletedPerson {
+                    id,
+                    name,
+                    deleted_at: at,
+                    restore_until: crate::store::format_ts(us + KEEP_DELETED_DAYS * DAY_US),
+                })
+                .collect(),
+        })
+    }
+
+    /// Drop trash entries past [`KEEP_DELETED_DAYS`]; how many.
+    pub async fn purge_deleted(&self) -> Result<usize> {
+        let ids = self
+            .store
+            .call(|db| db.purge_people_trash(KEEP_DELETED_DAYS * DAY_US))
+            .await?;
+        if !ids.is_empty() {
+            tracing::info!("people: purged {} deleted person(s)", ids.len());
+        }
+        Ok(ids.len())
+    }
+
     /// `GET /v1/people/resolve`.
     pub async fn resolve(&self, name: &str, kind: Option<&str>) -> Result<Resolved> {
         let kind = kind
@@ -1404,6 +1686,23 @@ impl People {
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         v
     }
+}
+
+/// Purge the people trash past [`KEEP_DELETED_DAYS`] on the threads' schedule
+/// ([`crate::threads::PURGE_FIRST_AFTER`], then every [`crate::threads::PURGE_EVERY`]).
+pub fn spawn_purge(people: &Arc<People>) {
+    let weak = Arc::downgrade(people);
+    tokio::spawn(async move {
+        tokio::time::sleep(crate::threads::PURGE_FIRST_AFTER).await;
+        loop {
+            let Some(p) = weak.upgrade() else { return };
+            if let Err(e) = p.purge_deleted().await {
+                tracing::warn!("purging deleted people failed: {e}");
+            }
+            drop(p);
+            tokio::time::sleep(crate::threads::PURGE_EVERY).await;
+        }
+    });
 }
 
 #[cfg(test)]

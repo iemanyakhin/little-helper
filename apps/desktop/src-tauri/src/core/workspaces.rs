@@ -64,12 +64,22 @@ impl Core {
             .await?)
     }
 
-    /// Remove from the list only: the folder and its files stay.
-    pub async fn workspace_remove(&self, id: &str) -> Result<serde_json::Value> {
+    /// Remove from the list: the folder and its files stay. With `forget_memory` the
+    /// project's memory facts are erased too (change project-rm-memory).
+    pub async fn workspace_remove(
+        &self,
+        id: &str,
+        forget_memory: bool,
+    ) -> Result<lh_proto::workspaces::WorkspaceRemoved> {
         let id = path_segment(id)?;
+        let q = if forget_memory {
+            "?forget_memory=true"
+        } else {
+            ""
+        };
         Ok(self
             .daemon()
-            .delete(&format!("/v1/workspaces/{id}"))
+            .delete(&format!("/v1/workspaces/{id}{q}"))
             .await?)
     }
 

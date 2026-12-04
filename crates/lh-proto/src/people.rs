@@ -344,3 +344,61 @@ pub struct PersonPrep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+
+/// `DELETE /v1/people/{ref}?now=true|false` (change people-delete): the person (with every
+/// entity merged into it) is gone from people, memory and model context at once. Unless
+/// `now`, the deleted data waits in a local trash until `restore_until` for
+/// `POST /v1/people/{id}/restore`, then it is purged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonDeleted {
+    /// The root entity id (restore by it).
+    pub id: String,
+    pub name: String,
+    pub deleted_at: String,
+    /// When the trash entry is purged; absent with `now` (nothing to restore).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_until: Option<String>,
+    /// Facts about the person that were erased (every version).
+    pub facts: usize,
+    /// Interactions with only this person, removed.
+    pub interactions_removed: usize,
+    /// Interactions with other people too, kept without this person.
+    pub interactions_detached: usize,
+}
+
+/// One entry of `GET /v1/people/deleted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedPerson {
+    pub id: String,
+    pub name: String,
+    pub deleted_at: String,
+    pub restore_until: String,
+}
+
+/// `GET /v1/people/deleted`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DeletedPeople {
+    pub people: Vec<DeletedPerson>,
+}
+
+/// One calendar meeting of a day with the known persons among its attendees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingPeople {
+    /// The calendar event (`calendar_id`, `uid`, `instance` identify it).
+    pub calendar_id: String,
+    pub uid: String,
+    pub instance: String,
+    pub title: String,
+    pub start: String,
+    /// Known persons attending (root entities), by name.
+    pub people: Vec<PersonRef>,
+}
+
+/// `GET /v1/people/meetings?date=YYYY-MM-DD` (change today-meeting-prep): the day's meetings
+/// (default today) that have at least one known person, matched by code (attendee email of
+/// the person, or a name that resolves to exactly that person).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DayMeetings {
+    pub date: String,
+    pub meetings: Vec<MeetingPeople>,
+}

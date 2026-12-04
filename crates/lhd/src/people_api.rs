@@ -6,6 +6,9 @@
 //! - `POST /v1/people/capture`, `GET /v1/people/proposals`,
 //!   `POST /v1/people/proposals/{id}/accept|reject`
 //! - `POST /v1/people/{ref}/prepare` (change people-ux-p1)
+//! - `DELETE /v1/people/{ref}[?now=true]`, `POST /v1/people/{id}/restore`,
+//!   `GET /v1/people/deleted` (change people-delete)
+//! - `GET /v1/people/meetings[?date=YYYY-MM-DD]` (change today-meeting-prep)
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -40,7 +43,13 @@ pub fn routes() -> Router<Arc<People>> {
         .route("/v1/people/proposals/{id}/reject", post(reject))
         .route("/v1/people/interactions", post(add_interaction))
         .route("/v1/people/interactions/{id}", delete(delete_interaction))
-        .route("/v1/people/{id}", get(detail).patch(patch))
+        .route("/v1/people/deleted", get(deleted))
+        .route("/v1/people/meetings", get(meetings))
+        .route(
+            "/v1/people/{id}",
+            get(detail).patch(patch).delete(delete_person),
+        )
+        .route("/v1/people/{id}/restore", post(restore))
         .route("/v1/people/{id}/aliases", post(aliases))
         .route("/v1/people/{id}/merge", post(merge))
         .route("/v1/people/{id}/split", post(split))
@@ -107,6 +116,37 @@ async fn resolve(
 
 async fn detail(State(p): State<Arc<People>>, Path(id): Path<String>) -> Response {
     reply(p.detail(&id).await)
+}
+
+async fn delete_person(
+    State(p): State<Arc<People>>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let now = match q.get("now").map(String::as_str) {
+        None | Some("false") | Some("0") => false,
+        Some("true") | Some("1") => true,
+        Some(v) => {
+            return PeopleError::Invalid(format!("`now` is true or false, not `{v}`"))
+                .into_response();
+        }
+    };
+    reply(p.delete(&id, now).await)
+}
+
+async fn restore(State(p): State<Arc<People>>, Path(id): Path<String>) -> Response {
+    reply(p.restore(&id).await)
+}
+
+async fn meetings(
+    State(p): State<Arc<People>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    reply(p.meetings_of_day(q.get("date").map(String::as_str)).await)
+}
+
+async fn deleted(State(p): State<Arc<People>>) -> Response {
+    reply(p.deleted().await)
 }
 
 async fn prepare(State(p): State<Arc<People>>, Path(id): Path<String>) -> Response {

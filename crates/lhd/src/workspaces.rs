@@ -525,12 +525,41 @@ impl Workspaces {
     }
 
     /// Remove from the registry; files are never deleted.
-    pub async fn remove(&self, key: &str) -> Result<String> {
+    /// `DELETE /v1/workspaces/{id}[?forget_memory=true]`: the project leaves the list (its
+    /// folder and files stay). With `forget_memory` its memory facts are erased too, every
+    /// version (change project-rm-memory); returns the id and how many facts were erased. The
+    /// project goes first, so the memory export never rewrites the folder's `.lh/memory/`.
+    pub async fn remove(&self, key: &str, forget_memory: bool) -> Result<(String, usize)> {
         let row = self.row(key).await?;
         let id = row.id.clone();
         self.store.call(move |db| db.delete_workspace(&id)).await?;
         self.emit("removed", &row.id);
-        Ok(row.id)
+        let mut erased = 0;
+        if forget_memory {
+            let facts = self
+                .memory
+                .list(Filter {
+                    scopes: Some(vec![lh_projects::scope_of(&row.id)]),
+                    include_history: true,
+                    ..Filter::default()
+                })
+                .await?;
+            let mut gone = std::collections::HashSet::new();
+            for f in facts {
+                if gone.contains(&f.id) {
+                    continue;
+                }
+                let chain = self.memory.history(&f.id).await?;
+                match self.memory.erase(&f.id).await {
+                    Ok(()) => erased += 1,
+                    Err(crate::memory::MemoryError::NotFound(_)) => {}
+                    Err(e) => return Err(e.into()),
+                }
+                gone.extend(chain.into_iter().map(|c| c.id));
+            }
+            tracing::info!(facts = erased, "workspace removed with its memory");
+        }
+        Ok((row.id, erased))
     }
 
     pub async fn open(&self, key: &str) -> Result<Workspace> {

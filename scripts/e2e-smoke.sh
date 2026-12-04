@@ -238,6 +238,12 @@ step "people capture" '"name": "Марина Соколова"' '"when": "вче
 PROPOSAL="$(json_id "$OUT")"
 step "people accept" "Новый человек: Марина Соколова" -- lh people accept "$PROPOSAL"
 step "people show" "последний контакт 1 день назад" "ищет дизайнера для лендинга" -- lh people show "Марина Соколова"
+step "people rm (restorable)" "Удалён: Марина Соколова" "lh people restore" -- lh people rm "Марина Соколова"
+check "the person's facts left memory" "a fact about the deleted person is still listed" sh -c "! '$LH_BIN' memory list | grep -q 'ищет дизайнера'"
+step "people deleted" "Марина Соколова" -- lh people deleted
+PERSON="$(printf '%s\n' "$OUT" | awk '{print $1; exit}')"
+step "people restore (undo delete)" "Восстановлен: Марина Соколова" -- lh people restore "$PERSON"
+step "restored person page" "ищет дизайнера для лендинга" -- lh people show "Марина Соколова"
 
 # goals: progress computed by code, check-in, reflection
 step "goal add" '"title": "Пробежать полумарафон"' -- lh goals add "Пробежать полумарафон" --framework smart --target "к маю" --metric "Км в неделю:5:30:км" --json

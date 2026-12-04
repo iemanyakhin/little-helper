@@ -783,3 +783,117 @@ async fn prepare_for_a_meeting() {
     assert!(p.summary.is_none() && p.model.is_none());
     assert!(p.note.unwrap().contains("личный"));
 }
+
+/// today-meeting-prep "Today's meetings name the known people": by attendee email or an exact
+/// name, persons only, today only, cancelled meetings left out.
+#[tokio::test]
+async fn todays_meetings_name_the_known_people() {
+    let ts = |s: &str| s.parse::<jiff::Timestamp>().unwrap();
+    let ev = |title: &str, start: &str, who: Attendee, status: Status| Event {
+        calendar: "work".into(),
+        uid: format!("{title}@x"),
+        instance: start.into(),
+        title: title.into(),
+        location: None,
+        when: When::Timed {
+            start: ts(start),
+            end: ts(start),
+        },
+        tz: None,
+        status,
+        transparency: None,
+        recurring: false,
+        attendees: vec![who],
+    };
+    let mail = |m: &str| Attendee {
+        name: None,
+        email: Some(m.into()),
+    };
+    let named = |n: &str| Attendee {
+        name: Some(n.into()),
+        email: None,
+    };
+    let h = start_with_calendar(
+        SQLITE,
+        Some(vec![
+            ev(
+                "Созвон",
+                "2026-12-03T10:00:00Z",
+                mail("anna@example.com"),
+                Status::Confirmed,
+            ),
+            ev(
+                "Обед",
+                "2026-12-03T11:00:00Z",
+                named("Олег"),
+                Status::Confirmed,
+            ),
+            ev(
+                "Чужая",
+                "2026-12-03T12:00:00Z",
+                mail("bob@example.com"),
+                Status::Confirmed,
+            ),
+            ev(
+                "Отменили",
+                "2026-12-03T13:00:00Z",
+                mail("anna@example.com"),
+                Status::Cancelled,
+            ),
+            ev(
+                "Завтра",
+                "2026-12-04T10:00:00Z",
+                mail("anna@example.com"),
+                Status::Confirmed,
+            ),
+            ev(
+                "Совет",
+                "2026-12-03T14:00:00Z",
+                named("Acme"),
+                Status::Confirmed,
+            ),
+        ]),
+    )
+    .await;
+    ok::<Value>(post(&h, "/v1/calendar/accounts", json!({"kind": "caldav", "url": "https://dav.example.com/", "username": "me", "password": "pw"})).await).await;
+    ok::<Value>(
+        h.get("/v1/calendar/events?from=2026-11-01&to=2026-12-31")
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    let anna = person(&h, json!({"name": "Анна", "emails": ["anna@example.com"]})).await;
+    let oleg = person(&h, json!({"name": "Олег"})).await;
+    person(&h, json!({"name": "Acme", "kind": "org"})).await;
+    let d: lh_proto::people::DayMeetings = get(&h, "/v1/people/meetings").await;
+    assert_eq!(d.date, "2026-12-03");
+    let got: Vec<(&str, Vec<&str>)> = d
+        .meetings
+        .iter()
+        .map(|m| {
+            (
+                m.title.as_str(),
+                m.people.iter().map(|p| p.id.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Созвон", vec![anna.person.id.as_str()]),
+            ("Обед", vec![oleg.person.id.as_str()])
+        ]
+    );
+    assert_eq!(d.meetings[0].uid, "Созвон@x");
+    let d: lh_proto::people::DayMeetings = get(&h, "/v1/people/meetings?date=2026-12-04").await;
+    assert_eq!(d.meetings.len(), 1);
+    let (s, _, _) = error_code(
+        h.get("/v1/people/meetings?date=завтра")
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(s, 400);
+}

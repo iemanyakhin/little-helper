@@ -116,3 +116,41 @@ fn people_cli_round_trip() {
         .failure()
         .stderr(contains("not found"));
 }
+
+/// cli-people "Delete and restore a person" (change people-delete).
+#[test]
+fn people_rm_and_restore() {
+    let e = Env::start();
+    e.run(&["people", "add", "Марина Соколова"]);
+    e.run(&["people", "note", "Марина Соколова", "Ищет дизайнера"]);
+    let s = e.run(&["people", "rm", "Марина Соколова", "--json"]);
+    let d: lh_proto::people::PersonDeleted = serde_json::from_str(&s).unwrap();
+    assert_eq!(d.facts, 1);
+    assert!(!e.run(&["memory", "list"]).contains("Ищет дизайнера"));
+    let s = e.run(&["people", "deleted"]);
+    assert!(s.contains(&d.id) && s.contains("Марина Соколова"), "{s}");
+    let s = e.run(&["people", "restore", &d.id]);
+    assert!(s.contains("Восстановлен: Марина Соколова"), "{s}");
+    assert!(
+        e.run(&["people", "show", "Марина Соколова"])
+            .contains("Ищет дизайнера")
+    );
+    let s = e.run(&["people", "rm", "Марина Соколова"]);
+    assert!(
+        s.contains("Удалён: Марина Соколова") && s.contains("lh people restore"),
+        "{s}"
+    );
+    assert!(e.run(&["people", "deleted"]).contains("Марина Соколова"));
+
+    // --now cannot be undone: refused without a terminal unless --yes
+    e.run(&["people", "add", "Олег"]);
+    e.lh()
+        .args(["people", "rm", "Олег", "--now"])
+        .assert()
+        .code(1)
+        .stderr(contains("--yes"));
+    assert!(e.run(&["people", "list"]).contains("Олег"));
+    let s = e.run(&["people", "rm", "Олег", "--now", "--yes"]);
+    assert!(s.contains("Восстановить нельзя"), "{s}");
+    assert!(!e.run(&["people", "deleted"]).contains("Олег"));
+}

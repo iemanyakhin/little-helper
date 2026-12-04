@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FakeOptions } from '@/testing/fake-tauri'
 import type { CalendarEvent } from '@/lib/api'
 import { called, renderApp } from '@/test-utils'
+import { PEOPLE } from '@/testing/people-fixtures'
 import { calendarView, eventTime, oneLine } from './today-calendar'
 
 const p2 = (k: number) => String(k).padStart(2, '0')
@@ -88,6 +89,32 @@ describe('today: calendar block', () => {
     ])
     expect(within(cal).getByText('3 события')).toBeInTheDocument()
     expect(within(cal).queryByTestId('calendar-stale')).toBeNull()
+  })
+
+  // today-meeting-prep "Prepare from Today": a meeting with a known person has «Подготовиться»
+  it('a meeting with a known person offers «Подготовиться»', async () => {
+    const { fake } = renderApp(
+      {
+        ...BASE,
+        people: PEOPLE,
+        calendar: {
+          events: [
+            { title: 'Созвон с Иваном', start: at(23, 30), end: at(23, 59), people: ['p-ivan'] },
+            { title: 'Обед', start: at(23, 0), end: at(23, 20) },
+            { title: 'Прошла', start: at(0, 0), end: at(0, 1), people: ['p-ivan'] },
+          ],
+        },
+      },
+      { hash: '#/today' },
+    )
+    const cal = await screen.findByTestId('today-calendar')
+    const btn = await within(cal).findByRole('button', { name: 'Подготовиться к встрече: Иван Петров' })
+    expect(btn).toHaveTextContent('Подготовиться')
+    expect(within(cal).getAllByTestId('meeting-prep')).toHaveLength(1)
+    await userEvent.setup().click(btn)
+    const card = await screen.findByTestId('person-prep')
+    expect(card).toHaveTextContent('Иван Петров')
+    expect(called(fake, 'person_prepare')).toEqual([{ id: 'p-ivan' }])
   })
 
   it('stale with cached events: the events and a small note', async () => {
