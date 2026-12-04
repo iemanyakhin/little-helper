@@ -680,6 +680,7 @@ impl FileIndex {
             }
             i.writer.commit().map_err(err("commit"))?;
             drop(i);
+            self.reader.reload().map_err(err("reload"))?;
             let db = self.db.lock().expect("manifest");
             for p in &gone {
                 db.execute("DELETE FROM files WHERE path = ?1", [p.to_string_lossy()])
@@ -735,8 +736,10 @@ impl FileIndex {
                     .flat_map(|h| h.join().unwrap_or_default())
                     .collect()
             });
+            // the manifest rows (what `status` counts) are written only once the batch is
+            // committed and the reader sees it: a counted file is a searchable file
             let mut i = self.inner.lock().expect("index writer");
-            let db = self.db.lock().expect("manifest");
+            let mut rows_out = Vec::with_capacity(read.len());
             for (idx, doc, hash) in read {
                 let (f, _) = &batch[idx];
                 let path_s = f.path.to_string_lossy().into_owned();
@@ -764,29 +767,39 @@ impl FileIndex {
                         (0, "error", Some(e))
                     }
                 };
+                rows_out.push((
+                    path_s,
+                    root,
+                    f.size as i64,
+                    f.mtime,
+                    hash,
+                    format.as_str(),
+                    projects.join(","),
+                    n_chunks,
+                    status,
+                    error,
+                ));
+                report.indexed += 1;
+                done += 1;
+            }
+            i.writer.commit().map_err(err("commit"))?;
+            drop(i);
+            self.reader.reload().map_err(err("reload"))?;
+            let db = self.db.lock().expect("manifest");
+            let at = now_s();
+            for (path_s, root, size, mtime, hash, format, projects, n_chunks, status, error) in
+                rows_out
+            {
                 db.execute(
                     "INSERT OR REPLACE INTO files (path, root, size, mtime, hash, format, projects, chunks, status, error, indexed_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     rusqlite::params![
-                        path_s,
-                        root,
-                        f.size as i64,
-                        f.mtime,
-                        hash,
-                        format.as_str(),
-                        projects.join(","),
-                        n_chunks,
-                        status,
-                        error,
-                        now_s()
+                        path_s, root, size, mtime, hash, format, projects, n_chunks, status,
+                        error, at
                     ],
                 )
                 .map_err(db_err)?;
-                report.indexed += 1;
-                done += 1;
             }
-            drop(db);
-            i.writer.commit().map_err(err("commit"))?;
         }
         self.reader.reload().map_err(err("reload"))?;
         Ok(report)

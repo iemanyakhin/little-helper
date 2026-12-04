@@ -1,5 +1,5 @@
 import { Code, Copy, Download } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/toast'
 import { pngDataUrl, saveFile, svgFile } from '@/lib/diagram/export'
@@ -53,7 +53,9 @@ export function MermaidDiagram({ source }: { source: string }) {
     }
   }, [source, scheme])
 
-  useEffect(() => {
+  // a layout effect: the SVG is in the canvas in the same commit that shows it (a passive
+  // effect left an empty role="img" visible for a moment — and to tests polling the DOM)
+  useLayoutEffect(() => {
     if (state.kind === 'ok' && host.current) host.current.innerHTML = state.svg
   }, [state, showCode])
 

@@ -162,6 +162,26 @@ wait_for() {
   return 1
 }
 
+# wait_index_ready <files>: poll the index status API (`lh index status --json`, up to 30 s)
+# until no sync runs ("state": "idle") and <files> files are counted. A file is counted only
+# once its batch is committed and visible to search, so search right after this sees it — no
+# fixed sleep (CI on 2026-12-04 searched while the sync still ran and found nothing).
+wait_index_ready() {
+  local want="$1" out
+  for _ in $(seq 1 150); do
+    out="$(lh index status --json 2>&1)"
+    case "$out" in
+      *'"state": "idle"'*'"files": '"$want",*|*'"files": '"$want",*'"state": "idle"'*)
+        printf '%s\n' "$out"
+        return 0
+        ;;
+    esac
+    sleep 0.2
+  done
+  printf '%s\n' "$out"
+  return 1
+}
+
 echo "== flows"
 
 # daemon
@@ -198,7 +218,7 @@ step "project list" "Отчёт Q4" "(documents)" -- lh project list
 
 # office read/search on generated fixtures (index follows the project folder)
 step "fixtures" "Бюджет.xlsx" -- "$DAEMON_BIN" fixtures "$DOCS"
-step "index picks the files up" "Файлов: 8" -- wait_for "Файлов: 8" lh index status
+step "index picks the files up" '"state": "idle"' '"files": 8' -- wait_index_ready 8
 step "search with a cell locator" "Бюджет.xlsx" "Лист1!A4" -- lh search "итоговый бюджет"
 step "search in project with a paragraph locator" "Отчёт.docx" "абзац" -- lh search "выручка" --project "Отчёт Q4"
 
