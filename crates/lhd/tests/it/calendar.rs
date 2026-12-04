@@ -234,6 +234,65 @@ async fn connect_asks_once() {
     assert_eq!(e.ek.requests(), 1);
 }
 
+/// calendar-read "Reconnect asks again when undecided" (fix-calendar-access): the service now
+/// runs another lhd path, macOS reports `not_determined`, and connecting again asks once and
+/// keeps the account.
+#[tokio::test]
+async fn reconnect_asks_again_when_undecided() {
+    let e = env_with(
+        FakeEventStore::new(Access::FullAccess, Access::FullAccess)
+            .with_calendar("ek-home", "Home")
+            .with_event(ek_event(
+                "Стоматолог",
+                "2026-12-02T07:00:00Z",
+                "2026-12-02T08:00:00Z",
+            )),
+    )
+    .await;
+    let first: ConnectedAccount = connect(&e.h, json!({"kind": "eventkit"}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(e.ek.requests(), 0);
+    e.ek.set_status(Access::NotDetermined);
+    let v = events(&e.h, "?from=2026-12-02").await;
+    assert_eq!(v.issues[0].code, "permission_denied");
+    assert!(
+        v.issues[0].message.contains("lh calendar connect eventkit"),
+        "{}",
+        v.issues[0].message
+    );
+    let acc: lh_proto::calendar::CalendarAccess =
+        e.h.get("/v1/calendar/access")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    assert_eq!(
+        (acc.supported, acc.access.as_str(), acc.eventkit_connected),
+        (true, "not_determined", true)
+    );
+    assert_eq!(e.ek.requests(), 0, "the access check never asks");
+
+    let r = connect(&e.h, json!({"kind": "eventkit"})).await;
+    assert_eq!(r.status(), 201);
+    let again: ConnectedAccount = r.json().await.unwrap();
+    assert_eq!(e.ek.requests(), 1);
+    assert_eq!(again.account.id, first.account.id, "the account is kept");
+    assert_eq!(again.account.last_error, None);
+    assert_eq!(again.calendars.len(), 1);
+    let v = events(&e.h, "?from=2026-12-02").await;
+    assert!(!v.stale, "{:?}", v.issues);
+    assert_eq!(v.events.len(), 1);
+    // with access granted a further connect is refused and does not ask
+    let (s, code, _) = error_code(connect(&e.h, json!({"kind": "eventkit"})).await).await;
+    assert_eq!((s, code.as_str()), (409, "already_connected"));
+    assert_eq!(e.ek.requests(), 1);
+}
+
 /// calendar-read "Denied access".
 #[tokio::test]
 async fn denied_access() {

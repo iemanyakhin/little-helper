@@ -33,6 +33,15 @@ pub fn routes() -> Router<Arc<Calendar>> {
         .route("/v1/calendar/sync", post(sync))
         .route("/v1/calendar/changes", get(changes))
         .route("/v1/calendar/watch", get(watch))
+        .route("/v1/calendar/access", get(access))
+}
+
+/// `GET /v1/calendar/access` (change fix-calendar-access): never asks.
+async fn access(State(c): State<Arc<Calendar>>) -> Response {
+    match c.access().await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => e.into_response(),
+    }
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {

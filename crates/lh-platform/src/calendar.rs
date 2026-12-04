@@ -101,6 +101,22 @@ pub fn mailto(url: &str) -> Option<String> {
     (addr.contains('@')).then(|| addr.to_lowercase())
 }
 
+/// What to do about calendar access `a` (error texts, `lh doctor`; fix-calendar-access).
+///
+/// macOS keys the permission of a bare executable such as `lhd` by its path (and code
+/// requirement). A grant shown in System Settings may belong to another path (an older
+/// service binary), so the new `lhd` is `not_determined` although the switch looks on; the
+/// daemon never asks on its own, only `lh calendar connect eventkit` does.
+pub fn access_hint(a: Access) -> String {
+    match a {
+        Access::FullAccess => "full access to calendars".into(),
+        Access::NotDetermined => "no access to calendars (not_determined): macOS has not asked yet for this lhd binary (permissions follow the binary path, so an entry in System Settings may belong to an older lhd); run `lh calendar connect eventkit` and allow access in the dialog".into(),
+        Access::Denied => "no access to calendars (denied); turn on lhd in System Settings → Privacy & Security → Calendars (if it is already on, turn it off and on again or remove it and run `lh calendar connect eventkit`)".into(),
+        Access::Restricted => "no access to calendars (restricted): a device policy blocks it, or the calendar helper could not run (see `lh service logs`)".into(),
+        Access::WriteOnly => "no access to calendars (write_only): Little Helper needs full access; switch lhd to «Full Access» in System Settings → Privacy & Security → Calendars".into(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventStoreError {
     /// No EventKit on this system.
@@ -119,11 +135,7 @@ impl std::fmt::Display for EventStoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             EventStoreError::Unsupported => write!(f, "EventKit is only available on macOS"),
-            EventStoreError::PermissionDenied(a) => write!(
-                f,
-                "no access to calendars ({}); allow it in System Settings → Privacy & Security → Calendars",
-                a.as_str()
-            ),
+            EventStoreError::PermissionDenied(a) => write!(f, "{}", access_hint(*a)),
             EventStoreError::Timeout => write!(f, "the calendar access request got no answer"),
             EventStoreError::NoCalendarsVisible(m) | EventStoreError::Other(m) => write!(f, "{m}"),
         }

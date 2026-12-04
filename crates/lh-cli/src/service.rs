@@ -115,6 +115,10 @@ pub fn pinned_text(p: &Pinned, os: Os) -> String {
             p.path.display(),
             p.new.summary()
         ));
+        if let Some(n) = p.permission_note(os) {
+            out.push_str(&n);
+            out.push('\n');
+        }
         return out;
     }
     if let Some(old) = &p.old {
@@ -134,6 +138,10 @@ pub fn pinned_text(p: &Pinned, os: Os) -> String {
     ));
     if let Some(w) = p.keychain_warning(os) {
         out.push_str(&w);
+        out.push('\n');
+    }
+    if let Some(n) = p.permission_note(os) {
+        out.push_str(&n);
         out.push('\n');
     }
     out
@@ -815,8 +823,18 @@ mod tests {
         let r = binary_report(&e.ctx, &s, None).unwrap();
         assert!(!r.pinned);
         assert!(binary_text(&r).contains("lh service install"));
-        update(&e.ctx, None, &lh, false).unwrap();
+        let p = update(&e.ctx, None, &lh, false).unwrap();
         assert_eq!(status(&e.ctx).unwrap().program, Some(e.pinned()));
+        // fix-calendar-access "Update names a moved service binary"
+        assert_eq!(p.moved_from, Some(e.lhd("target")));
+        let mac = pinned_text(&p, paths::Os::Macos);
+        assert!(mac.contains("moved from"), "{mac}");
+        assert!(mac.contains("lh calendar connect eventkit"), "{mac}");
+        assert!(!pinned_text(&p, paths::Os::Linux).contains("moved from"));
+        // the next update keeps the path: no note
+        let again = update(&e.ctx, None, &lh, false).unwrap();
+        assert_eq!(again.moved_from, None);
+        assert!(!pinned_text(&again, paths::Os::Macos).contains("moved from"));
     }
 
     /// service-autostart "Status shows a newer build".

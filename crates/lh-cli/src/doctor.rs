@@ -15,10 +15,11 @@ fn check(id: &str, status: CheckStatus, message: impl Into<String>) -> Check {
 
 pub async fn run(daemon: &str, json: bool) -> ExitCode {
     let ollama = std::env::var("LH_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let (model, daemon_check, vault) = tokio::join!(
+    let (model, daemon_check, vault, calendar) = tokio::join!(
         local_model(&ollama),
         daemon_reachable(daemon),
-        secret_vault(daemon)
+        secret_vault(daemon),
+        calendar_access(daemon)
     );
     let ctx = crate::service::Ctx::system();
     let service_status = crate::service::status(&ctx);
@@ -38,6 +39,7 @@ pub async fn run(daemon: &str, json: bool) -> ExitCode {
         service_check(service_status.as_ref(), binary.as_ref()),
         signing(service_status.as_ref().ok()),
         vault,
+        calendar,
     ]);
     if json {
         println!(
@@ -261,6 +263,69 @@ pub(crate) fn vault_check(info: Result<&lh_proto::secrets::SecretStoreInfo, &str
     }
 }
 
+/// The calendar permission as the daemon sees it (`lh` itself never asks EventKit: its own
+/// permission would be a different TCC client; change fix-calendar-access).
+async fn calendar_access(base: &str) -> Check {
+    let d = lh_client::Daemon::from_env(base);
+    if !d.has_token() {
+        return calendar_check(Err("the daemon has not run in this data directory"));
+    }
+    match tokio::time::timeout(std::time::Duration::from_secs(25), d.calendar_access()).await {
+        Ok(Ok(a)) => calendar_check(Ok(&a)),
+        Ok(Err(lh_client::Error::Api(e))) if lh_proto::compat::is_unknown_route(&e) => {
+            calendar_check(Err(
+                "the running lhd predates this check; update it with `lh service update`",
+            ))
+        }
+        Ok(Err(lh_client::Error::Api(e))) => calendar_check(Err(&e.error.message)),
+        Ok(Err(_)) | Err(_) => calendar_check(Err("the daemon is not running")),
+    }
+}
+
+/// spec: cli-doctor, "Doctor shows calendar access" (change fix-calendar-access).
+pub(crate) fn calendar_check(a: Result<&lh_proto::calendar::CalendarAccess, &str>) -> Check {
+    const ID: &str = "calendar";
+    let a = match a {
+        Ok(a) => a,
+        Err(why) => {
+            return check(
+                ID,
+                CheckStatus::Ok,
+                format!("calendar access unknown: {why}"),
+            );
+        }
+    };
+    if !a.supported {
+        return check(
+            ID,
+            CheckStatus::Ok,
+            "no system calendar store here (CalDAV only)",
+        );
+    }
+    match (a.access.as_str(), a.eventkit_connected) {
+        ("full_access", true) => check(
+            ID,
+            CheckStatus::Ok,
+            "lhd has full access to the macOS calendars; connected",
+        ),
+        ("full_access", false) => check(
+            ID,
+            CheckStatus::Ok,
+            "lhd has full access to the macOS calendars; not connected (lh calendar connect eventkit)",
+        ),
+        (_, true) => check(
+            ID,
+            CheckStatus::Warn,
+            format!("macOS calendars connected, but {}", a.hint),
+        ),
+        (access, false) => check(
+            ID,
+            CheckStatus::Ok,
+            format!("macOS calendars not connected (lhd access: {access})"),
+        ),
+    }
+}
+
 async fn daemon_reachable(base: &str) -> Check {
     daemon_check(base, crate::fetch_health(base).await.ok().as_ref())
 }
@@ -451,6 +516,41 @@ mod tests {
             program: installed.then(|| "/x/lhd".into()),
             state,
         }
+    }
+
+    /// cli-doctor "Doctor shows calendar access" (fix-calendar-access).
+    #[test]
+    fn doctor_shows_calendar_access() {
+        use lh_platform::calendar::{Access, access_hint};
+        let a = |access: Access, connected: bool| lh_proto::calendar::CalendarAccess {
+            supported: true,
+            access: access.as_str().into(),
+            eventkit_connected: connected,
+            hint: access_hint(access),
+        };
+        let c = calendar_check(Ok(&a(Access::NotDetermined, true)));
+        assert_eq!((c.id.as_str(), c.status), ("calendar", CheckStatus::Warn));
+        assert!(c.message.contains("not_determined"), "{}", c.message);
+        assert!(
+            c.message.contains("lh calendar connect eventkit"),
+            "{}",
+            c.message
+        );
+        let c = calendar_check(Ok(&a(Access::Denied, true)));
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.message.contains("Privacy & Security"), "{}", c.message);
+        let c = calendar_check(Ok(&a(Access::FullAccess, true)));
+        assert_eq!(c.status, CheckStatus::Ok);
+        assert!(c.message.contains("full access"), "{}", c.message);
+        // nothing connected: no warning
+        assert_eq!(
+            calendar_check(Ok(&a(Access::NotDetermined, false))).status,
+            CheckStatus::Ok
+        );
+        assert_eq!(
+            calendar_check(Err("the daemon is not running")).status,
+            CheckStatus::Ok
+        );
     }
 
     /// cli-doctor "Doctor shows the secret vault".
