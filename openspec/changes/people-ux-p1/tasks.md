@@ -11,5 +11,5 @@
 - [x] 2.3 Person page read-first; «…» → Изменить / Объединить с…; «+ Факт»; recording form on demand
 - [x] 2.4 `PrepCard` (`pages/person-prep.tsx`)
 - [x] 2.5 Tests: people-page.test (banner, edit mode, menu), ux-p1.test (`prepare_for_meeting`, `prepare_private_person`, `person_page_read_first`)
-- [ ] 2.6 «Подготовиться» next to a meeting on Today (needs attendee → person on the calendar card)
+- [x] 2.6 «Подготовиться» next to a meeting on Today — done in change today-meeting-prep
 - [ ] 2.7 Live check by the user after `lh service update`

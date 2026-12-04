@@ -258,3 +258,12 @@ pub struct SaveTemplate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
+
+/// `DELETE /v1/workspaces/{id}[?forget_memory=true]` (change project-rm-memory).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRemoved {
+    pub id: String,
+    /// Memory facts of the project erased (0 without `forget_memory`).
+    #[serde(default)]
+    pub forgotten_facts: usize,
+}

@@ -643,6 +643,7 @@ impl Daemon {
         if tokio::runtime::Handle::try_current().is_ok() {
             calendar_live::spawn(&calendar);
             threads::spawn_purge(&threads);
+            people::spawn_purge(&people);
         }
         if o.run_scheduler {
             if tokio::runtime::Handle::try_current().is_ok() {

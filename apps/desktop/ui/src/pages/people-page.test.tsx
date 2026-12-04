@@ -174,6 +174,29 @@ describe('People screen', () => {
     expect(await screen.findByText('Отделено: Иван П.')).toBeInTheDocument()
   })
 
+  // desktop-people "Delete a person with undo" (change people-delete)
+  it('Delete a person with undo', async () => {
+    const { fake } = list('#/people/p-ivan')
+    const user = userEvent.setup()
+    await screen.findByRole('heading', { name: /Иван Петров/, level: 1 })
+    await menu(user, 'Удалить')
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить «Иван Петров»?' })
+    expect(dialog).toHaveTextContent('факты о нём сотрутся')
+    expect(dialog).toHaveTextContent('в течение 7 дней')
+    // cancel leaves everything
+    await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+    expect(called(fake, 'person_delete')).toEqual([])
+    await menu(user, 'Удалить')
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Удалить' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/people'))
+    expect(called(fake, 'person_delete')).toEqual([{ id: 'p-ivan' }])
+    expect(await screen.findByText('Удалён: Иван Петров')).toBeInTheDocument()
+    expect(await names()).not.toContain('Иван Петров')
+    await user.click(screen.getByRole('button', { name: 'Отменить' }))
+    expect(await screen.findByRole('heading', { name: /Иван Петров/, level: 1 })).toBeInTheDocument()
+    expect(called(fake, 'person_restore')).toEqual([{ id: 'p-ivan' }])
+  }, 15_000)
+
   it('Capture review: an ambiguous name needs a choice; edits go with accept', async () => {
     const { fake } = list('#/people', { peopleProposals: PROPOSALS })
     const user = userEvent.setup()

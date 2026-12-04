@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Extended } from '@/app/mode'
 import { Section } from '@/components/lh/page'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { invoke, type Brief, type CalendarEvent, type TodayCalendar } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
+import { meetingKey, pe, PEOPLE_CHANGED_EVENT, type PersonRef } from '@/lib/people'
 import { listen } from '@/lib/tauri'
 import { t } from '@/strings'
 
@@ -58,6 +60,27 @@ export function useTodayCalendar() {
   return { result, refresh, refreshing }
 }
 
+/**
+ * Known persons of today's meetings (change today-meeting-prep), keyed by [`meetingKey`];
+ * reloaded with the calendar and on `people-changed`. An older service (no route) gives none.
+ */
+export function useMeetingPeople(calendarResult: CalendarResult | null) {
+  const [people, setPeople] = useState<Map<string, PersonRef[]>>(new Map())
+  const load = useCallback(
+    () =>
+      invoke('people_meetings', undefined).then(
+        (d) => setPeople(new Map(d.meetings.map((m) => [meetingKey(m), m.people]))),
+        () => setPeople(new Map()),
+      ),
+    [],
+  )
+  useEffect(() => {
+    void load()
+  }, [load, calendarResult])
+  useEffect(() => listen(PEOPLE_CHANGED_EVENT, () => void load()), [load])
+  return people
+}
+
 /** What the calendar block shows: one of the honest states of desktop-shell "Today calendar". */
 export type CalendarView =
   | { kind: 'not_connected' }
@@ -104,9 +127,14 @@ export function CalendarSection({
   now = new Date(),
   onRefresh,
   refreshing = false,
+  people,
+  onPrepare,
 }: {
   view: CalendarView
   now?: Date
+  /** Known persons per event ([`meetingKey`]), for «Подготовиться» (change today-meeting-prep). */
+  people?: Map<string, PersonRef[]>
+  onPrepare?: (p: PersonRef) => void
   /** «Обновить»: shown when an account is connected. */
   onRefresh?: () => void
   refreshing?: boolean
@@ -156,7 +184,7 @@ export function CalendarSection({
           {!view.events.length ? (
             <p className="m-0 text-fg-2">{t.calEmpty}</p>
           ) : (
-            <EventList events={view.events} day={view.day} now={now} />
+            <EventList events={view.events} day={view.day} now={now} people={people} onPrepare={onPrepare} />
           )}
           {view.stale && (
             <p className="mt-2 mb-0 text-small text-fg-2" data-testid="calendar-stale">
@@ -174,7 +202,19 @@ export function CalendarSection({
   )
 }
 
-function EventList({ events, day, now }: { events: CalendarEvent[]; day: string; now: Date }) {
+function EventList({
+  events,
+  day,
+  now,
+  people,
+  onPrepare,
+}: {
+  events: CalendarEvent[]
+  day: string
+  now: Date
+  people?: Map<string, PersonRef[]>
+  onPrepare?: (p: PersonRef) => void
+}) {
   const at = now.getTime()
   // the now line goes before the first timed event that has not started, between two events
   const next = events.findIndex((e) => !e.all_day && Date.parse(e.start) > at)
@@ -207,6 +247,15 @@ function EventList({ events, day, now }: { events: CalendarEvent[]; day: string;
                 <span />
               )}
             </div>
+            {!past && !cancelled && onPrepare && (people?.get(meetingKey(e))?.length ?? 0) > 0 && (
+              <div className="event-prep flex flex-wrap gap-1" data-testid="meeting-prep">
+                {people!.get(meetingKey(e))!.map((p, _, all) => (
+                  <Button key={p.id} size="sm" variant="ghost" aria-label={pe.prepWith(p.name)} onClick={() => onPrepare(p)}>
+                    {all.length > 1 ? `${pe.prepShort}: ${p.name}` : pe.prepShort}
+                  </Button>
+                ))}
+              </div>
+            )}
           </li>
         )
       })}

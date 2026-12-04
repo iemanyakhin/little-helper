@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ch } from '@/lib/chat/threads'
 import { ProjectThreads } from './project-threads'
@@ -33,6 +34,7 @@ export function ProjectPage({ id }: { id: string }) {
   const [renaming, setRenaming] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [forgetMemory, setForgetMemory] = useState(false)
   const [tab, setTab] = useState('chats')
 
   const refresh = async () => setData(await invoke('workspace_get', { id }))
@@ -222,6 +224,19 @@ export function ProjectPage({ id }: { id: string }) {
             <DialogTitle>{pj.removeTitle(w.name)}</DialogTitle>
             <DialogDescription>{pj.removeText}</DialogDescription>
           </DialogHeader>
+          {d.facts.length > 0 && (
+            <div className="my-3 flex items-start gap-3">
+              <Switch id="forget-memory" checked={forgetMemory} onCheckedChange={setForgetMemory} aria-describedby="forget-memory-hint" />
+              <div>
+                <label htmlFor="forget-memory" className="text-body">
+                  {pj.forgetMemory(d.facts.length)}
+                </label>
+                <p id="forget-memory-hint" className="m-0 text-small text-fg-2">
+                  {pj.forgetMemoryHint}
+                </p>
+              </div>
+            </div>
+          )}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setRemoving(false)}>
               {pj.cancel}
@@ -231,9 +246,10 @@ export function ProjectPage({ id }: { id: string }) {
               disabled={busy}
               onClick={() =>
                 void act(async () => {
-                  await invoke('workspace_remove', { id: w.id })
+                  const forget = forgetMemory && d.facts.length > 0
+                  const r = await invoke('workspace_remove', { id: w.id, forgetMemory: forget })
                   setRemoving(false)
-                  toast({ title: pj.removed(w.name) })
+                  toast({ title: pj.removed(w.name), description: forget ? pj.memoryErased(r.forgotten_facts) : undefined })
                   navigate({ page: 'projects' })
                 })
               }

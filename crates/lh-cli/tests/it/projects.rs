@@ -157,3 +157,40 @@ fn template_cli() {
 }
 
 use predicates::prelude::PredicateBooleanExt;
+
+/// cli-projects "Remove a project with its memory" (change project-rm-memory): without a
+/// terminal and without a flag the memory stays (and the output says so); `--forget-memory`
+/// erases it.
+#[test]
+fn project_rm_offers_to_forget_memory() {
+    let e = Env::start();
+    let loc = e.root.join("tmp-projects");
+    for name in ["Отчёт", "Сайт"] {
+        e.lh()
+            .args(["new", "--template", "documents", name, "--in"])
+            .arg(&loc)
+            .assert()
+            .success();
+    }
+    let facts = |e: &Env| {
+        let out = e.lh().args(["memory", "list"]).assert().success();
+        String::from_utf8(out.get_output().stdout.clone())
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before = facts(&e);
+    e.lh()
+        .args(["project", "rm", "Отчёт"])
+        .assert()
+        .success()
+        .stdout(contains("Память проекта осталась (1 факт)"));
+    assert_eq!(facts(&e), before);
+    e.lh()
+        .args(["project", "rm", "Сайт", "--forget-memory"])
+        .assert()
+        .success()
+        .stdout(contains("Папка и файлы остались").and(contains("Память проекта стёрта: 1 факт.")));
+    assert!(facts(&e) < before);
+    assert!(loc.join("Сайт/README.md").is_file());
+}

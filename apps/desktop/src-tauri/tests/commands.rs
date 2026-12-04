@@ -1303,7 +1303,7 @@ async fn workspace_commands() {
     e.core.workspace_post_create(&ws.id, false).await.unwrap();
 
     // remove: the files stay
-    e.core.workspace_remove(&site.id).await.unwrap();
+    e.core.workspace_remove(&site.id, false).await.unwrap();
     assert!(folder.join(".lh/project.yaml").exists());
     assert_eq!(e.core.workspaces_list().await.unwrap().len(), 1);
 }
