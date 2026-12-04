@@ -127,10 +127,13 @@ async fn run(weak: std::sync::Weak<Calendar>, timing: Timing) {
         tokio::select! {
             _ = tokio::time::sleep(timing.tick) => {
                 let Some(cal) = weak.upgrade() else { return };
+                // the fallback schedule first: once the observer is up, a new account's next
+                // check is already set from the clock before it (watching first left a window
+                // where a clock step landed before the schedule and pushed the check out)
+                poll_due(&cal, &mut due).await;
                 if !watching {
                     watching = start_watch(&cal, &tx).await;
                 }
-                poll_due(&cal, &mut due).await;
             }
             Some(()) = rx.recv() => {
                 debounce(&mut rx, timing).await;
