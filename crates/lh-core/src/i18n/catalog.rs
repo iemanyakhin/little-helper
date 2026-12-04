@@ -839,6 +839,11 @@ pub const MESSAGES: &[(&str, &str, &str)] = &[
         "Accept: lh review accept <number> [--title …] [--date …]   Skip: lh review skip <number>   Step gone through: lh review step <step>   Finish: lh review finish",
     ),
     (
+        "cli.review.continued",
+        "Продолжаю обзор, начатый {date}: списки в нём на тот день. Начать заново со свежими данными: lh review --fresh (начатый обзор закроется).",
+        "Continuing the review started on {date}: its lists are as of that day. Start over with fresh data: lh review --fresh (the started review is closed).",
+    ),
+    (
         "cli.review.none",
         "Открытого обзора нет. Начать: lh review",
         "No open review. Start one: lh review",

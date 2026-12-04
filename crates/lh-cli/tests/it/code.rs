@@ -89,6 +89,22 @@ fn code_task_from_the_command_line() {
         .stdout(contains("Готово, токены 120/30."))
         .stdout(contains("+hello"));
     assert!(root.join("Projects/app/hello.txt").is_file());
+    // a message streamed over several polls is printed whole, once (#25)
+    let out = lh()
+        .args(["code", "app", "ответь по частям"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.contains(
+            "Смотрю проект. Добавил в README раздел «Назначение». В нём описал проект до самого конца."
+        ),
+        "{out}"
+    );
+    assert_eq!(out.matches("Смотрю проект.").count(), 1, "{out}");
     // without a terminal and without --yes, approvals are declined
     lh().args(["code", "app", "запусти команду"])
         .assert()

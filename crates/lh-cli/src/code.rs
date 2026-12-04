@@ -34,6 +34,12 @@ pub struct CodeArgs {
     pub json: bool,
 }
 
+/// The part of a streamed message from byte `start` on; all of it when `start` is past the
+/// end or not on a character boundary (the text was replaced, not grown).
+fn unprinted(text: &str, start: usize) -> &str {
+    text.get(start..).unwrap_or(text)
+}
+
 fn ask(question: &str) -> &'static str {
     if !std::io::stdin().is_terminal() {
         return "decline";
@@ -81,6 +87,7 @@ pub async fn run(base: &str, a: CodeArgs) -> ExitCode {
     let mut after = 0u64;
     let mut answered: Vec<String> = Vec::new();
     let mut in_message = false;
+    let mut printed = 0usize;
     loop {
         let j: CodeJob = match d
             .get(&format!("/v1/code/jobs/{}?after={after}", job.id))
@@ -96,7 +103,11 @@ pub async fn run(base: &str, a: CodeArgs) -> ExitCode {
             }
             match e.kind.as_str() {
                 "message" => {
-                    print!("{}", e.text);
+                    // a message event comes again with its grown text and a new seq
+                    // while Codex streams it: print only the part not printed yet
+                    let start = if in_message { printed } else { 0 };
+                    print!("{}", unprinted(&e.text, start));
+                    printed = e.text.len();
                     in_message = true;
                 }
                 k => {

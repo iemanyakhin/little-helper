@@ -120,7 +120,8 @@ export const t = {
   projectNoProjects: 'Нет активных проектов',
   projectSet: (p: string | null) => (p ? `Разговор привязан к проекту «${p}».` : 'Разговор отвязан от проекта.'),
   projectNotFound: (q: string) => `Нет открытого проекта «${q}».`,
-  projectMany: (q: string) => `«${q}» подходит нескольким проектам — уточните название.`,
+  projectMany: (q: string, names: string[] = []) =>
+    `«${q}» подходит нескольким проектам${names.length ? `: ${names.map((n) => `«${n}»`).join(', ')}` : ''} — уточните название.`,
   cmdUsage: (u: string) => `Использование: ${u}`,
   cmdCaptured: (text: string) => `Записано во Входящие: «${text}».`,
   cmdNoBrief: 'Сводки на сегодня ещё нет.',

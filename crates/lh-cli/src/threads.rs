@@ -14,7 +14,8 @@ use crate::chat::report;
 /// Filters of `lh threads`.
 #[derive(Args, Debug, Default)]
 pub struct ListArgs {
-    /// Only threads of this project (name or id), or `none` for threads without a project.
+    /// Only threads of this project: a workspace project (folder) name or id, else a task
+    /// project outcome; `none` for threads without a project.
     #[arg(long)]
     pub project: Option<String>,
     /// The archive instead of the current threads.
@@ -54,6 +55,35 @@ async fn project_id(d: &Daemon, project: &str) -> Result<String, Failure> {
     Ok(w.workspace.id)
 }
 
+/// The id of the open task project (outcome) `name` names: its id, its outcome, or the only
+/// outcome containing it; `None` when there is none (or the productivity module is off).
+async fn outcome_id(d: &Daemon, name: &str) -> Result<Option<String>, Failure> {
+    let name = name.trim();
+    let mut all = match d.projects("active").await {
+        Ok(l) => l.projects,
+        Err(Failure::Api(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if let Ok(l) = d.projects("someday").await {
+        all.extend(l.projects);
+    }
+    let low = name.to_lowercase();
+    if let Some(p) = all
+        .iter()
+        .find(|p| p.id == name || p.outcome.to_lowercase() == low)
+    {
+        return Ok(Some(p.id.clone()));
+    }
+    let hits: Vec<_> = all
+        .iter()
+        .filter(|p| p.outcome.to_lowercase().contains(&low))
+        .collect();
+    Ok(match hits.as_slice() {
+        [p] => Some(p.id.clone()),
+        _ => None,
+    })
+}
+
 /// One line of the list: id, pin/source marks, last update, title, project.
 pub fn line(t: &Thread, when: &str) -> String {
     let mut marks = String::new();
@@ -89,9 +119,20 @@ pub fn line(t: &Thread, when: &str) -> String {
 pub async fn list(base: &str, a: ListArgs) -> ExitCode {
     let d = Daemon::from_env(base);
     let res = async {
-        let project = match a.project.as_deref() {
-            Some(p) => Some(project_id(&d, p).await?),
-            None => None,
+        // a workspace project (folder) first; else a task project (outcome), whose threads
+        // are those linked to it (#28)
+        let (project, outcome) = match a.project.as_deref() {
+            Some(p) => match project_id(&d, p).await {
+                Ok(id) => (Some(id), None),
+                Err(Failure::Api(e)) if e.error.code == "not_found" => {
+                    match outcome_id(&d, p).await? {
+                        Some(o) => (None, Some(o)),
+                        None => return Err(Failure::Api(e)),
+                    }
+                }
+                Err(e) => return Err(e),
+            },
+            None => (None, None),
         };
         let q = ThreadQuery {
             project,
@@ -99,7 +140,11 @@ pub async fn list(base: &str, a: ListArgs) -> ExitCode {
             deleted: a.deleted,
             q: a.search.clone(),
         };
-        d.query_threads(&q).await
+        let mut l = d.query_threads(&q).await?;
+        if let Some(o) = outcome {
+            l.retain(|t| t.project_id.as_deref() == Some(o.as_str()));
+        }
+        Ok::<_, Failure>(l)
     }
     .await;
     match res {

@@ -153,15 +153,17 @@ impl Job {
     fn event(&self, kind: &str, text: impl Into<String>) {
         let text = text.into();
         let mut s = self.state.lock().expect("job");
-        // streamed agent text joins the previous message event
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        // streamed agent text joins the previous message event, which moves to the
+        // new seq so that pollers with `?after=` receive the grown text again (#25)
         if kind == "message"
             && let Some(last) = s.events.last_mut()
             && last.kind == "message"
         {
             last.text.push_str(&text);
+            last.seq = seq;
             return;
         }
-        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         s.events.push(CodeEvent {
             seq,
             kind: kind.into(),

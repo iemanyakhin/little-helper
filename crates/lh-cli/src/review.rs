@@ -54,6 +54,21 @@ fn json_out<T: serde::Serialize>(v: &T) {
 }
 
 /// The review as text: the intro, then each step with its entries and numbered proposals.
+/// `2026-12-02T…` → «2 декабря» / «2 December»; the text itself when it is not a date.
+fn day_month(stamp: &str, l: Lang) -> String {
+    let Some(d) = stamp
+        .get(..10)
+        .and_then(|s| s.parse::<jiff::civil::Date>().ok())
+    else {
+        return stamp.to_string();
+    };
+    let m = d.month() as usize - 1;
+    match l {
+        Lang::Ru => format!("{} {}", d.day(), lh_time::cal::RU_MON_GEN[m]),
+        Lang::En => format!("{} {}", d.day(), lh_time::cal::EN_MON[m]),
+    }
+}
+
 pub fn render(r: &Review, l: Lang) -> String {
     let mut out = vec![r.intro.clone()];
     if let Some(why) = &r.fallback {
@@ -130,10 +145,18 @@ pub async fn run(base: &str, cmd: Option<ReviewCommand>, fresh: bool, json: bool
     let l = crate::lang::get(&d).await;
     let r: Result<(), Failure> = async {
         let Some(cmd) = cmd else {
+            let before = if fresh { None } else { open(&d).await? };
             let r: Review = d.post("/v1/reviews", &NewReview { fresh }).await?;
             if json {
                 json_out(&r);
             } else {
+                if before.is_some_and(|b| b.id == r.id) {
+                    // continued, not new: say from when its facts are and how to start over
+                    println!(
+                        "{}\n",
+                        tr!(l, "cli.review.continued", date = day_month(&r.as_of, l))
+                    );
+                }
                 println!("{}", render(&r, l));
             }
             return Ok(());

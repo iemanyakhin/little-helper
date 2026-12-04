@@ -6,7 +6,7 @@ use std::process::Command;
 
 use lh_proto::skills::{ImportReport, SkillOrigin, SkillProblem};
 
-use crate::{Error, Library, Result, rel_display, scan};
+use crate::{Error, Library, Result, rel_display, scan_within};
 
 /// Where skills are imported from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +139,7 @@ pub fn import(lib: &Library, source: &Source, opts: &ImportOptions) -> Result<Im
                 )));
             }
             let display = path.display().to_string();
-            import_tree(lib, path, path, &display, kind, None, opts)
+            import_tree(lib, path, path, None, &display, kind, None, opts)
         }
         Source::Git { url, subdir } => {
             std::fs::create_dir_all(lib.root()).map_err(|e| crate::io(lib.root(), e))?;
@@ -160,7 +160,16 @@ pub fn import(lib: &Library, source: &Source, opts: &ImportOptions) -> Result<Im
                         subdir.as_deref().unwrap_or("")
                     )));
                 }
-                import_tree(lib, &tmp, &root, &source.display(), "git", commit, opts)
+                import_tree(
+                    lib,
+                    &tmp,
+                    &root,
+                    Some(&tmp),
+                    &source.display(),
+                    "git",
+                    commit,
+                    opts,
+                )
             })();
             let _ = std::fs::remove_dir_all(&tmp);
             res
@@ -186,16 +195,18 @@ fn head(dir: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_tree(
     lib: &Library,
     base: &Path,
     root: &Path,
+    boundary: Option<&Path>,
     display: &str,
     kind: &str,
     commit: Option<String>,
     opts: &ImportOptions,
 ) -> Result<ImportReport> {
-    let (found, mut skipped) = scan(root);
+    let (found, mut skipped) = scan_within(root, boundary);
     for p in &mut skipped {
         p.path = rel_display(base, &root.join(&p.path));
     }
@@ -404,5 +415,95 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(left, vec!["coach"]);
+    }
+
+    /// skills-registry «Links inside a source are followed once, links out are refused» (#27).
+    #[cfg(unix)]
+    #[test]
+    fn links_inside_a_git_source_are_followed_once_and_links_out_are_refused() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path().join("repo");
+        for name in ["coach", "review"] {
+            write_skill(&repo.join(".agents/skills").join(name), name, "Skill.");
+        }
+        std::fs::create_dir_all(repo.join(".claude/skills")).unwrap();
+        for name in ["coach", "review"] {
+            symlink(
+                format!("../../.agents/skills/{name}"),
+                repo.join(".claude/skills").join(name),
+            )
+            .unwrap();
+        }
+        // a link to a skill outside the repository, and a SKILL.md linked to an outside file
+        write_skill(&t.path().join("outside/secret"), "secret", "Outside.");
+        symlink(
+            t.path().join("outside/secret"),
+            repo.join(".claude/skills/secret"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.join("leak")).unwrap();
+        symlink(
+            t.path().join("outside/secret/SKILL.md"),
+            repo.join("leak/SKILL.md"),
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+        let lib = Library::new(t.path().join("lib"));
+        let src = Source::parse(&format!("file://{}", repo.display()), &[], t.path()).unwrap();
+        let r = import(&lib, &src, &ImportOptions::default()).unwrap();
+        let names: Vec<_> = r.installed.iter().map(|s| s.name.clone()).collect();
+        assert_eq!(names, vec!["coach", "review"], "{r:?}");
+        let o = lib.get("coach").unwrap().origin.unwrap();
+        assert_eq!(o.path.as_deref(), Some(".agents/skills/coach"));
+        let skipped: Vec<_> = r
+            .skipped
+            .iter()
+            .map(|p| (p.path.as_str(), p.reason.contains("outside the source")))
+            .collect();
+        assert_eq!(
+            skipped,
+            vec![(".claude/skills/secret", true), ("leak", true)],
+            "{r:?}"
+        );
+        assert!(lib.get("secret").is_err());
+    }
+
+    /// skills-registry «Links inside a source are followed once, links out are refused»: a local
+    /// folder may link skills from anywhere (`~/.claude/skills`), each is imported once.
+    #[cfg(unix)]
+    #[test]
+    fn a_local_folder_with_links_to_the_same_skill_imports_it_once() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        write_skill(&t.path().join("elsewhere/pdf"), "pdf", "PDF.");
+        let dir = t.path().join("claude");
+        std::fs::create_dir_all(&dir).unwrap();
+        symlink(t.path().join("elsewhere/pdf"), dir.join("pdf")).unwrap();
+        symlink(t.path().join("elsewhere/pdf"), dir.join("pdf-again")).unwrap();
+        let lib = Library::new(t.path().join("lib"));
+        let src = Source::Dir {
+            path: dir,
+            kind: "claude".into(),
+        };
+        let r = import(&lib, &src, &ImportOptions::default()).unwrap();
+        assert_eq!(r.installed.len(), 1, "{r:?}");
+        assert!(r.skipped.is_empty(), "{r:?}");
     }
 }

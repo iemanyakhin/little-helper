@@ -8,6 +8,7 @@ use futures::stream::BoxStream;
 use lh_models::{ChatRequest, Event};
 use lh_proto::NewTask;
 use lh_proto::review::Review;
+use predicates::prelude::*;
 use predicates::str::contains;
 
 struct NoModel;
@@ -96,6 +97,28 @@ fn start_and_print() {
             "[1] Сделано  [2] Перенести на 13 декабря  [3] Снять",
         ))
         .stdout(contains("lh review accept"));
+}
+
+/// cli-review "Continued review says so" (#26).
+#[test]
+fn continued_review_says_so() {
+    let e = Env::start(ON);
+    e.lh()
+        .arg("review")
+        .assert()
+        .success()
+        .stdout(contains("Продолжаю обзор").not());
+    e.lh()
+        .arg("review")
+        .assert()
+        .success()
+        .stdout(contains("Продолжаю обзор, начатый 6 декабря"))
+        .stdout(contains("lh review --fresh"));
+    e.lh()
+        .args(["review", "--fresh"])
+        .assert()
+        .success()
+        .stdout(contains("Продолжаю обзор").not());
 }
 
 /// cli-review "Accept, skip, step and finish".

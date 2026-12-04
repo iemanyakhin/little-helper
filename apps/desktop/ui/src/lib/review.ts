@@ -94,6 +94,9 @@ export const rv = {
   start: 'Начать обзор',
   starting: 'Готовлю обзор…',
   restart: 'Начать заново',
+  keep: 'Продолжить',
+  continued: (day: string) =>
+    `Этот обзор начат ${day}: списки в нём на тот день. Продолжить его или начать заново со свежими данными? Начатый обзор тогда закроется.`,
   noneOpen: 'Открытого обзора нет. Обзор собирает входящие, действия, ожидание, проекты, «когда-нибудь», календарь следующей недели и цели.',
   stepOf: (i: number, n: number) => `Шаг ${i} из ${n}`,
   steps: 'Шаги обзора',
@@ -127,4 +130,21 @@ export const rv = {
   ready: 'Пора еженедельного обзора',
   open: 'Открыть',
   past: 'Прошлые обзоры',
+}
+
+/** The local day (`YYYY-MM-DD`) of an RFC 3339 time with its offset, as the daemon wrote it. */
+export function localDay(stamp: string): string {
+  return stamp.slice(0, 10)
+}
+
+/** An open review prepared on an earlier day than `today` (`YYYY-MM-DD`) has old lists. */
+export function startedEarlier(r: Review, today: string): boolean {
+  return r.status === 'open' && localDay(r.as_of) < today
+}
+
+/** `2026-12-02…` → «2 декабря». */
+export function dayMonth(stamp: string): string {
+  const [y, m, d] = localDay(stamp).split('-').map(Number)
+  if (!y || !m || !d) return stamp
+  return new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 }
