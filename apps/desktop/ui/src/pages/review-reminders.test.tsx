@@ -75,6 +75,55 @@ describe('weekly review screen', () => {
     expect(await screen.findByTestId('review-done')).toHaveTextContent('закрыто 1 · перенесено 1 · новых действий 1 · пропущено 1')
   })
 
+  it('review_continue_or_restart: an open review from an earlier day asks to continue or start over', async () => {
+    const old = {
+      id: 'rv-old',
+      status: 'open',
+      trigger: 'manual',
+      created_at: '2026-12-02T09:00:00Z',
+      updated_at: '2026-12-02T09:00:00Z',
+      as_of: '2026-12-02T12:00:00+03:00',
+      tone: 'neutral',
+      intro: 'Еженедельный обзор, 2 декабря.',
+      source: 'template',
+      steps: [{ id: 'inbox', title: 'Входящие', question: 'Разберём?', entries: [], done: false }],
+      outcome: { accepted: 0, skipped: 0, failed: 0, completed: 0, deferred: 0, dropped: 0, next_actions: 0 },
+      deliveries: [],
+    }
+    const { fake } = renderApp({ productivity: true, review: old }, { hash: '#/review' })
+    const user = userEvent.setup()
+    const ask = await screen.findByTestId('review-continued')
+    expect(ask).toHaveTextContent('Этот обзор начат 2 декабря')
+    // «Продолжить» keeps it and hides the question
+    await user.click(within(ask).getByRole('button', { name: 'Продолжить' }))
+    expect(screen.queryByTestId('review-continued')).not.toBeInTheDocument()
+    expect(screen.getByTestId('review-intro')).toHaveTextContent('2 декабря')
+    expect(called(fake, 'review_start')).toHaveLength(0)
+  })
+
+  it('review_continue_or_restart: «Начать заново» starts a fresh review', async () => {
+    const old = {
+      id: 'rv-old',
+      status: 'open',
+      trigger: 'manual',
+      created_at: '2026-12-02T09:00:00Z',
+      updated_at: '2026-12-02T09:00:00Z',
+      as_of: '2026-12-02T12:00:00+03:00',
+      tone: 'neutral',
+      intro: 'Еженедельный обзор, 2 декабря.',
+      source: 'template',
+      steps: [{ id: 'inbox', title: 'Входящие', question: 'Разберём?', entries: [], done: false }],
+      outcome: { accepted: 0, skipped: 0, failed: 0, completed: 0, deferred: 0, dropped: 0, next_actions: 0 },
+      deliveries: [],
+    }
+    const { fake } = renderApp({ productivity: true, review: old }, { hash: '#/review' })
+    const user = userEvent.setup()
+    const ask = await screen.findByTestId('review-continued')
+    await user.click(within(ask).getByRole('button', { name: 'Начать заново' }))
+    await waitFor(() => expect(called(fake, 'review_start')).toEqual([{ fresh: true }]))
+    await waitFor(() => expect(screen.getByTestId('review-intro')).not.toHaveTextContent('2 декабря'))
+  })
+
   it('an open review is continued; the module off shows the daemon error', async () => {
     renderApp({ productivity: false }, { hash: '#/review' })
     const user = userEvent.setup()

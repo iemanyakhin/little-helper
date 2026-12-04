@@ -110,3 +110,30 @@ export function findProject<P extends { id: string; outcome: string }>(
   if (hits.length === 1) return { project: hits[0] }
   return { error: hits.length ? 'many' : 'none' }
 }
+
+/**
+ * What `/project <name>` links (#28), as the project picker orders it: a workspace project
+ * (folder) first; a task project (outcome) only when no workspace project matches. `-`/`none`
+ * unlinks both. `many` lists the names that match.
+ */
+export function findProjectTarget<W extends { id: string; name: string }, P extends { id: string; outcome: string }>(
+  name: string,
+  workspaces: W[],
+  outcomes: P[],
+): { none: true } | { workspace: W } | { outcome: P } | { error: 'none' } | { error: 'many'; names: string[] } {
+  const s = name.trim().toLowerCase()
+  if (!s || s === '-' || s === 'none') return { none: true }
+  const pick = <T,>(items: T[], id: (x: T) => string, label: (x: T) => string) => {
+    const exact = items.find((x) => id(x) === name.trim() || label(x).toLowerCase() === s)
+    if (exact) return { hit: exact }
+    const hits = items.filter((x) => label(x).toLowerCase().includes(s))
+    return hits.length === 1 ? { hit: hits[0] } : { names: hits.map(label) }
+  }
+  const w = pick(workspaces, (x) => x.id, (x) => x.name)
+  if ('hit' in w && w.hit) return { workspace: w.hit }
+  if (w.names?.length) return { error: 'many', names: w.names }
+  const o = pick(outcomes, (x) => x.id, (x) => x.outcome)
+  if ('hit' in o && o.hit) return { outcome: o.hit }
+  if (o.names?.length) return { error: 'many', names: o.names }
+  return { error: 'none' }
+}

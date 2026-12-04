@@ -40,6 +40,8 @@ impl Env {
         let config = home.path().join("config");
         std::fs::create_dir_all(&config).unwrap();
         if let Some(y) = yaml {
+            // `{home}` stands for the temp home (projects root of workspace tests)
+            let y = y.replace("{home}", &home.path().display().to_string());
             std::fs::write(config.join("settings.yaml"), y).unwrap();
         }
         std::fs::write(
@@ -429,6 +431,79 @@ fn cli_refs_and_project() {
         .args(["chat", "--ref", "bogus:1", "x"])
         .assert()
         .code(2);
+}
+
+/// composer-context "CLI project prefers the workspace project" (#28).
+#[test]
+fn cli_project_prefers_the_workspace_project() {
+    let yaml = format!("{PRODUCTIVITY}projects:\n  root: \"{{home}}/Projects\"\n");
+    let env = Env::start_yaml(vec![], lhd::tools::Registry::builtin(), Some(&yaml));
+    let token = std::fs::read_to_string(env.home.path().join("data/api-token")).unwrap();
+    let d = lh_client::Daemon::new(&env.url, Some(token.trim().to_string()));
+    env.rt.block_on(async {
+        for name in ["Отчёт Q4 (демо)", "Сайт", "Сайт для мамы"] {
+            d.post::<serde_json::Value>("/v1/workspaces", &serde_json::json!({"name": name}))
+                .await
+                .unwrap();
+        }
+        for outcome in ["Отчёт Q4 (демо)", "Запустить рассылку"] {
+            d.post::<serde_json::Value>("/v1/projects", &serde_json::json!({"outcome": outcome}))
+                .await
+                .unwrap();
+        }
+    });
+    assert!(env.home.path().join("Projects/Сайт").is_dir(), "temp root");
+    // the folder wins over an outcome with the same name
+    let out = env
+        .lh()
+        .args(["chat", "/project Отчёт Q4 (демо)"])
+        .assert()
+        .success()
+        .stdout(contains("project: Отчёт Q4 (демо)\n"));
+    let id = thread_id(&out.get_output().stderr);
+    let t: lh_proto::Thread = env
+        .rt
+        .block_on(d.get(&format!("/v1/threads/{id}")))
+        .unwrap();
+    assert!(t.workspace_id.is_some() && t.project_id.is_none(), "{t:?}");
+    env.lh()
+        .args(["threads", "--project", "Отчёт Q4 (демо)"])
+        .assert()
+        .success()
+        .stdout(contains(&id));
+    // an outcome only when no folder matches; `lh threads --project` finds it too
+    let out = env
+        .lh()
+        .args(["chat", "/project рассыл"])
+        .assert()
+        .success()
+        .stdout(contains(
+            "project: Запустить рассылку (outcome, not a folder)",
+        ));
+    let id2 = thread_id(&out.get_output().stderr);
+    env.lh()
+        .args(["threads", "--project", "Запустить рассылку"])
+        .assert()
+        .success()
+        .stdout(contains(&id2))
+        .stdout(contains(&id).not());
+    // several folders: the names are listed
+    env.lh()
+        .args(["chat", "-t", &id, "/project сайт для"])
+        .assert()
+        .success();
+    env.lh()
+        .args(["chat", "-t", &id, "/project йт"])
+        .assert()
+        .failure()
+        .stderr(contains("«Сайт», «Сайт для мамы»"));
+    // `-` unlinks the folder
+    env.lh()
+        .args(["chat", "-t", &id, "/project -"])
+        .assert()
+        .success()
+        .stdout(contains("project: none"));
+    assert!(env.mock.requests().is_empty(), "no model call");
 }
 
 /// composer-context "CLI slash capture".

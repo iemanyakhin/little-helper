@@ -7,18 +7,24 @@ import { toast } from '@/components/ui/toast'
 import { invoke } from '@/lib/api'
 import { commandError } from '@/lib/chat/format'
 import { shortDay } from '@/lib/goals'
-import { pendingIn, rv, type Review, type ReviewEntry, type ReviewProposal } from '@/lib/review'
+import { dayMonth, pendingIn, rv, startedEarlier, type Review, type ReviewEntry, type ReviewProposal } from '@/lib/review'
 
 /**
  * Weekly review (add-tasks-weekly-review 4.1): the intro, then the steps one at a time with
  * progress; each entry shows the proposals computed by code with «Принять» / «Пропустить»
  * (`next_action` asks for a title, `defer` shows its date with a date picker); «Шаг пройден»,
  * «Завершить обзор». Every change goes through `/v1/reviews*` and is applied only on accept.
+ * An open review prepared on an earlier day asks first: continue it or start over.
  */
 export function ReviewPage() {
   const { data, setData, error } = useLoad(() => invoke('review_current'))
   const [busy, setBusy] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
+  // an open review from an earlier day: offer to continue it or start over (#26)
+  const [kept, setKept] = useState<string | null>(null)
+  const d = new Date()
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const askContinue = data && startedEarlier(data, today) && kept !== data.id
 
   const start = async (fresh: boolean) => {
     setBusy(true)
@@ -55,6 +61,19 @@ export function ReviewPage() {
           <div className="btn-row">
             <Button variant="primary" onClick={() => void start(false)} disabled={busy}>
               {busy ? rv.starting : rv.start}
+            </Button>
+          </div>
+        </div>
+      )}
+      {data && askContinue && (
+        <div className="callout stack mb-4" data-testid="review-continued">
+          <p className="m-0">{rv.continued(dayMonth(data.as_of))}</p>
+          <div className="btn-row">
+            <Button variant="primary" onClick={() => setKept(data.id)} disabled={busy}>
+              {rv.keep}
+            </Button>
+            <Button onClick={() => void start(true)} disabled={busy}>
+              {rv.restart}
             </Button>
           </div>
         </div>

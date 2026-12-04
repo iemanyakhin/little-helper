@@ -44,6 +44,9 @@ pub const AHEAD_DAYS: i64 = 7;
 pub const DEFER_DAYS: i64 = 7;
 /// An open review younger than this is continued instead of starting a new one.
 pub const REUSE_DAYS: i64 = 3;
+/// An open review older than this is stale: it is marked `abandoned` automatically, so neither
+/// the app nor `lh review` offers to continue it with week-old facts (#26).
+pub const STALE_DAYS: i64 = 7;
 /// Most entries per step.
 pub const STEP_MAX: usize = 30;
 pub const LIST_DEFAULT: usize = 10;
@@ -719,8 +722,38 @@ impl Reviews {
         Ok(())
     }
 
-    /// The newest open review, if any.
+    /// Whether `r` was created at least `days` ago.
+    fn older_than(&self, r: &Review, days: i64) -> bool {
+        let now = Timestamp::from_microsecond((self.time.clock)()).unwrap_or(Timestamp::UNIX_EPOCH);
+        r.created_at
+            .parse::<Timestamp>()
+            .map(|c| now.as_second() - c.as_second() >= days * 86_400)
+            .unwrap_or(false)
+    }
+
+    /// Mark open reviews older than [`STALE_DAYS`] `abandoned`.
+    async fn expire_stale(&self) -> Result<()> {
+        let open = self
+            .store
+            .call(|db| db.list_reviews(Some("open"), LIST_MAX))
+            .await?;
+        for mut r in open {
+            if self.older_than(&r, STALE_DAYS) {
+                tracing::info!(
+                    "review: {} is older than {STALE_DAYS} days, abandoned",
+                    r.id
+                );
+                r.status = "abandoned".into();
+                r.updated_at = self.stamp();
+                self.save(&r).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The newest open review, if any; stale ones are abandoned first.
     pub async fn current(&self) -> Result<Option<Review>> {
+        self.expire_stale().await?;
         Ok(self
             .store
             .call(|db| db.list_reviews(Some("open"), 1))
@@ -735,15 +768,7 @@ impl Reviews {
         self.gate()?;
         let _w = self.write.lock().await;
         if let Some(mut open) = self.current().await? {
-            let young = open
-                .created_at
-                .parse::<Timestamp>()
-                .map(|c| {
-                    let now = Timestamp::from_microsecond((self.time.clock)())
-                        .unwrap_or(Timestamp::UNIX_EPOCH);
-                    now.as_second() - c.as_second() < REUSE_DAYS * 86_400
-                })
-                .unwrap_or(false);
+            let young = !self.older_than(&open, REUSE_DAYS);
             if young && !req.fresh {
                 return Ok((open, false));
             }
@@ -815,6 +840,7 @@ impl Reviews {
     }
 
     pub async fn get(&self, id: &str) -> Result<Review> {
+        self.expire_stale().await?;
         let key = id.to_string();
         self.store
             .call(move |db| db.get_review(&key))
@@ -831,6 +857,7 @@ impl Reviews {
                 "unknown status `{s}`; expected open, done or abandoned"
             )));
         }
+        self.expire_stale().await?;
         let status = status.map(str::to_string);
         let limit = limit.unwrap_or(LIST_DEFAULT).clamp(1, LIST_MAX);
         let reviews = self

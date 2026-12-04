@@ -129,7 +129,8 @@ enum Command {
         /// `default_model` in settings.yaml).
         #[arg(short, long)]
         model: Option<String>,
-        /// Link the thread to a task project first (outcome, id, or `none` to unlink).
+        /// Link the thread to a project first: a workspace project (folder) name or id, else a
+        /// task project outcome; `none` unlinks.
         #[arg(long)]
         project: Option<String>,
         /// Attach context the daemon resolves: `task:<id>`, `project:<id>`, `fact:<id>`,
