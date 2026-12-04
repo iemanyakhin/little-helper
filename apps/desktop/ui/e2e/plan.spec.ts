@@ -79,3 +79,18 @@ test('dragging a bar moves start and due; «Отменить» takes it back', a
   await expect.poll(async () => (await calls(page, 'undo_action')).length).toBe(1)
   await expect(page.getByRole('button', { name: /^Записаться на забег: 1 дек – 10 дек/ })).toBeVisible()
 })
+
+test('plan and flows run under a frozen Object.prototype (Tauri freezePrototype)', async ({ page }) => {
+  const problems: string[] = []
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`))
+  await page.addInitScript(() => {
+    if (window === window.top) Object.freeze(Object.prototype)
+  })
+  await withFake(page, DATA)
+  await page.goto('/#/goals/g-run')
+  await page.getByRole('tab', { name: 'План' }).click()
+  await expect(page.getByTestId('gantt-bar')).toHaveCount(5)
+  await page.goto('/#/review')
+  await expect(page.getByRole('img', { name: 'Потоки за 30 ноя – 6 дек 2026' })).toBeVisible()
+  expect(problems).toEqual([])
+})

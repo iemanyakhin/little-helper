@@ -1,4 +1,3 @@
-import { scaleUtc } from 'd3-scale'
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react'
 import { useMode } from '@/app/mode'
 import { ErrorLine, Section, Table, Td, Th, useLoad } from '@/components/lh/page'
@@ -56,6 +55,16 @@ function rowsOf(v: PlanView): Row[] {
     if (items.length) rows.push({ kind: 'milestones', title, items })
   }
   return rows
+}
+
+/**
+ * A linear time scale (what `d3-scale`'s `scaleUtc` does here): `d3-scale` pulls in
+ * `d3-color`, which assigns `toString` on prototype objects at load and throws under Tauri's
+ * frozen `Object.prototype` (the same reason Mermaid runs in a frame, add-chat-diagrams).
+ */
+function timeScale(d0: number, d1: number, width: number) {
+  const k = width / (d1 - d0)
+  return (t: number) => (t - d0) * k
 }
 
 /** A label that fits the label column. */
@@ -195,7 +204,7 @@ function GanttChart({
   const from = addDays(v.from, -1)
   const to = addDays(v.to, 2)
   const width = (daysBetween(from, to) + 1) * px
-  const x = useMemo(() => scaleUtc().domain([toMs(from), toMs(to) + 86_400_000]).range([0, width + px]), [from, to, width, px])
+  const x = useMemo(() => timeScale(toMs(from), toMs(to) + 86_400_000, width + px), [from, to, width, px])
   const xd = (d: string) => x(toMs(d))
   const rows = rowsOf(v)
   const height = HEAD + rows.length * ROW + 8

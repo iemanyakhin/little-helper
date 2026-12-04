@@ -15,7 +15,7 @@
 ## 3. Desktop
 
 - [x] 3.1 Tauri commands `plan_get`, `plan_task_change`, `plan_link`, `plan_milestone_add|change|delete`, `plan_kr_date` with permissions; test `plan_and_flow_commands`
-- [x] 3.2 `src/lib/plan.ts` (types, drag semantics, strings), `src/components/lh/gantt.tsx` (own SVG + `d3-scale`), `src/styles/plan.css`
+- [x] 3.2 `src/lib/plan.ts` (types, drag semantics, strings), `src/components/lh/gantt.tsx` (own SVG), `src/styles/plan.css`
 - [x] 3.3 Tab «План» on the project page and the goal page
 - [x] 3.4 Fake bridge: plans with undo; Vitest `gantt.test.tsx`; Playwright `e2e/plan.spec.ts` (both themes + axe, pointer drag)
 - [x] 3.5 Showcase screenshot `goal-plan` (light and dark)
