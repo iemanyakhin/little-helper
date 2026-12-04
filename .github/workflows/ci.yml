@@ -39,6 +39,9 @@ jobs:
           LH_REQUIRE_SANDBOX: "1"
       # temporal-ru-en: the rules must stay exact on the rule-covered subset (no model in CI)
       - run: cargo run -q -p lh-cli --bin lh -- eval temporal --rules-only
+      # end-to-end smoke through the CLI on a scratch daemon with the offline model
+      # (docs/acceptance/e2e-scenario.md, part B)
+      - run: scripts/e2e-smoke.sh
 
   desktop:
     strategy:
