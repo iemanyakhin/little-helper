@@ -57,8 +57,13 @@ pub const TASKS: [(&str, &str); 9] = [
     ("background", "fast"),
 ];
 /// Classes of media work routed outside the chat-model chains (change add-voice-input):
-/// `stt` — speech recognition. Their chains hold engines, not chat models.
-pub const MEDIA_CLASSES: [&str; 1] = ["stt"];
+/// `stt` — speech recognition, `tts` — reading aloud. Their chains hold engines, not chat
+/// models.
+pub const MEDIA_CLASSES: [&str; 2] = ["stt", "tts"];
+/// The downloaded neural voices (Piper through sherpa-onnx, change simplify-voice-ux).
+pub const TTS_PIPER: &str = "local/piper";
+/// The system voices (`say` on macOS, espeak-ng on Linux; change add-tts).
+pub const TTS_SYSTEM: &str = "local/system";
 /// The on-device speech recognizer (whisper.cpp, ADR 0009); the default `stt` chain.
 pub const STT_LOCAL: &str = "local/whisper";
 /// End of the `stt` step that says only the model download is lacking.
@@ -556,6 +561,66 @@ pub fn decide_stt(
     }
 }
 
+/// Choose what reads text aloud (class `tts`) when the user picked no voice: the `classes.tts`
+/// chain of the policy, else [`TTS_PIPER`] then [`TTS_SYSTEM`] — the natural voices when one is
+/// downloaded. `available` tells which local engines have a voice for the text's language.
+/// Cloud synthesizers are listed as not available until stage A4 adds them, and a
+/// `local-only` project never uses one. Nothing passes → `model: None` with a notice.
+pub fn decide_tts(
+    policy: &RoutingPolicy,
+    workspace: Option<&str>,
+    local_only: bool,
+    available: &dyn Fn(&str) -> bool,
+) -> RouteDecision {
+    let chain: Vec<String> = policy
+        .classes
+        .get("tts")
+        .filter(|c| !c.is_empty())
+        .cloned()
+        .unwrap_or_else(|| vec![TTS_PIPER.to_string(), TTS_SYSTEM.to_string()]);
+    let mut steps = vec![step("task", "task tts → class tts")];
+    let mut chosen = None;
+    for e in chain {
+        let local = e.split_once('/').is_some_and(|(p, _)| p == "local");
+        if local_only && !local {
+            steps.push(step(
+                "privacy",
+                format!("{e}: the project is local-only and this synthesizer is not local"),
+            ));
+        } else if !local {
+            steps.push(step(
+                "available",
+                format!("{e}: cloud speech synthesis is not available yet"),
+            ));
+        } else if !available(&e) {
+            steps.push(step("available", format!("{e}: no voice installed")));
+        } else {
+            chosen = Some(e);
+            break;
+        }
+    }
+    let notice = chosen.is_none().then(|| {
+        let why: Vec<String> = steps
+            .iter()
+            .filter(|s| s.rule != "task")
+            .map(|s| s.detail.clone())
+            .collect();
+        format!("Озвучивание недоступно: {}", why.join("; "))
+    });
+    RouteDecision {
+        model: chosen,
+        requested: "auto".into(),
+        class: Some("tts".into()),
+        task: "tts".into(),
+        origin: Origin::Interactive.as_str().into(),
+        workspace: workspace.map(str::to_string),
+        steps,
+        downgraded: false,
+        notice,
+        at: None,
+    }
+}
+
 /// The router of the daemon: inputs for [`decide`], spend, recent decisions.
 pub struct Router {
     config_dir: PathBuf,
@@ -756,6 +821,17 @@ impl Router {
         d
     }
 
+    /// Decide which engine reads aloud when no voice was picked ([`decide_tts`]). Not kept in
+    /// the recent list: readings are frequent and always local for now.
+    pub fn decide_tts(&self, available: &dyn Fn(&str) -> bool) -> RouteDecision {
+        let (policy, _) = self.policy();
+        let mut d = decide_tts(&policy, None, false, available);
+        d.at = Some(crate::store::format_ts(
+            jiff::Timestamp::now().as_microsecond(),
+        ));
+        d
+    }
+
     /// Decide without recording (for `explain`).
     pub async fn explain(&self, requested: &str, ctx: &RouteCtx) -> RouteDecision {
         let d = self.decide(requested, ctx).await;
@@ -776,6 +852,7 @@ impl Router {
                     .map(|t| (t.clone(), task_class(&policy, t))),
             )
             .chain(std::iter::once(("stt".to_string(), "stt".to_string())))
+            .chain(std::iter::once(("tts".to_string(), "tts".to_string())))
             .collect();
         let mut key_terms: BTreeMap<String, String> = BTreeMap::new();
         key_terms.insert("kimi-code".into(), "interactive".into());
@@ -1155,6 +1232,40 @@ mod tests {
         assert!(read_policy(&f).is_err());
         std::fs::write(&f, "budget:\n  daily_usd: 2\n").unwrap();
         assert_eq!(read_policy(&f).unwrap().0.budget.daily_usd, Some(2.0));
+    }
+
+    /// simplify-voice-ux "Reading aloud is routed as class tts".
+    #[test]
+    fn tts_prefers_piper_then_system_and_refuses_cloud() {
+        let p = RoutingPolicy::default();
+        let d = decide_tts(&p, None, false, &|e| e == TTS_PIPER || e == TTS_SYSTEM);
+        assert_eq!(d.model.as_deref(), Some(TTS_PIPER));
+        assert_eq!(d.class.as_deref(), Some("tts"));
+        let d = decide_tts(&p, None, false, &|e| e == TTS_SYSTEM);
+        assert_eq!(d.model.as_deref(), Some(TTS_SYSTEM));
+        assert!(
+            d.steps
+                .iter()
+                .any(|s| s.detail.contains("no voice installed"))
+        );
+        let d = decide_tts(&p, None, false, &|_| false);
+        assert!(d.model.is_none());
+        assert!(d.notice.unwrap().starts_with("Озвучивание недоступно"));
+        let mut p = RoutingPolicy::default();
+        p.classes.insert(
+            "tts".into(),
+            vec!["openai/gpt-4o-mini-tts".into(), TTS_SYSTEM.into()],
+        );
+        assert!(validate_policy(&p).is_ok());
+        let d = decide_tts(&p, None, false, &|_| true);
+        assert_eq!(d.model.as_deref(), Some(TTS_SYSTEM));
+        assert!(
+            d.steps
+                .iter()
+                .any(|s| s.detail.contains("not available yet"))
+        );
+        let d = decide_tts(&p, Some("w1"), true, &|_| true);
+        assert!(d.steps.iter().any(|s| s.rule == "privacy"));
     }
 
     /// Spec voice-input: "Speech recognition is routed as class stt".

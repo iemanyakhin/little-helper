@@ -138,7 +138,13 @@ export interface FakeOptions {
    * Reading aloud (add-tts): the fake speaker never makes a sound; each paragraph "plays" for
    * `paragraphMs` (default 1500). `unavailable` answers like a Linux without espeak-ng.
    */
-  speech?: { unavailable?: string; voices?: { id: string; name: string; lang: string }[]; paragraphMs?: number }
+  speech?: {
+    unavailable?: string
+    voices?: { id: string; name: string; lang: string }[]
+    paragraphMs?: number
+    /** Natural voices already downloaded (`piper:<id>`). */
+    piperReady?: string[]
+  }
   /**
    * Voice input (add-voice-input): the speech model state (default `ready`; a download takes
    * three status polls), the recognized text (default «Позвонить Ивану послезавтра в 10»), or
@@ -150,8 +156,10 @@ export interface FakeOptions {
    * prompt; levels are reported while recording. `micExplained` (default true) is the flag set
    * after the explanation screen.
    */
-  recorder?: { deny?: boolean; levels?: number[] }
+  recorder?: { deny?: boolean; levels?: number[]; thenSilence?: boolean }
   micExplained?: boolean
+  /** «Отправлять сразу» (`voice_input.auto_send`) on. */
+  voiceAutoSend?: boolean
 }
 
 export interface FakeHandle {
@@ -279,7 +287,9 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       const levels = opts.recorder?.levels ?? [0.2, 0.7, 0.4, 0.9]
       let i = 0
       onLevel(levels[0])
-      const timer = setInterval(() => onLevel(levels[++i % levels.length]), 50)
+      // `thenSilence`: the levels once, then a quiet room (hands-free dictation ends by itself)
+      const next = () => (opts.recorder?.thenSilence && i >= levels.length - 1 ? 0.016 : levels[++i % levels.length])
+      const timer = setInterval(() => onLevel(next()), 50)
       return Promise.resolve({
         stop() {
           clearInterval(timer)
@@ -308,6 +318,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
     },
   }
   if (opts.uiMode) settings.values.ui = { mode: opts.uiMode }
+  if (opts.voiceAutoSend) settings.values.voice_input = { auto_send: true }
   const inbox: FakeHandle['inbox'] = new Map()
   const suggestions: FakeHandle['suggestions'] = new Map()
   const tasks: FakeHandle['tasks'] = new Map()
@@ -1108,6 +1119,49 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   // the daemon's speaker without sound (add-tts)
   const speech: Rec = { state: 'idle', source: null, paragraph: 0, paragraphs: 0, progress: 0 }
   const spoken: FakeHandle['spoken'] = []
+  // natural voices (simplify-voice-ux): a download takes three status reads
+  const piper = [
+    { id: 'piper:ru_RU-irina-medium', name: 'Ирина', lang: 'ru', gender: 'female' },
+    { id: 'piper:ru_RU-denis-medium', name: 'Денис', lang: 'ru', gender: 'male' },
+    { id: 'piper:en_US-amy-medium', name: 'Amy', lang: 'en', gender: 'female' },
+  ].map((v) => ({
+    ...v,
+    bytes: 67_000_000,
+    state: opts.speech?.piperReady?.includes(v.id) ? 'ready' : 'missing',
+    downloaded: 0,
+    total: 0,
+    error: null as string | null,
+  }))
+  let piperEngine = Boolean(opts.speech?.piperReady?.length)
+  const speechVoices = () => {
+    if (opts.speech?.unavailable) return { unavailable: opts.speech.unavailable, voices: [], catalog: [] }
+    for (const v of piper.filter((x) => x.state === 'downloading')) {
+      v.downloaded = Math.min(v.total, v.downloaded + Math.ceil(v.total / 3))
+      if (v.downloaded >= v.total) {
+        v.state = 'ready'
+        piperEngine = true
+      }
+    }
+    const ready = piper.filter((v) => v.state === 'ready')
+    const system = opts.speech?.voices ?? [
+      { id: 'Milena', name: 'Milena', lang: 'ru' },
+      { id: 'Yuri (Enhanced)', name: 'Yuri (Enhanced)', lang: 'ru' },
+      { id: 'Daniel', name: 'Daniel', lang: 'en' },
+    ]
+    const voices = [
+      ...ready.map((v) => ({ id: v.id, name: `${v.name} (Piper)`, lang: v.lang, engine: 'piper' })),
+      ...system.map((v) => ({ ...v, engine: 'system' })),
+    ]
+    const ru = ready.find((v) => v.lang === 'ru')?.id ?? system.find((v) => v.lang === 'ru' && /Enhanced|Premium/.test(v.name))?.id ?? system.find((v) => v.lang === 'ru')?.id
+    return {
+      engine: 'say',
+      voices,
+      catalog: piper.map((v) => ({ ...v })),
+      engine_bytes: piperEngine ? 0 : 27_000_000,
+      default_voice: ru ?? null,
+      default_voice_en: ready.find((v) => v.lang === 'en')?.id ?? null,
+    }
+  }
   const paraMs = opts.speech?.paragraphMs ?? 1500
   let speechTimer: ReturnType<typeof setInterval> | null = null
   const speechStop = () => {
@@ -1236,16 +1290,17 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       case 'speech_status':
         return { ...speech }
       case 'speech_voices':
-        return opts.speech?.unavailable
-          ? { unavailable: opts.speech.unavailable, voices: [] }
-          : {
-              engine: 'say',
-              voices: opts.speech?.voices ?? [
-                { id: 'Milena', name: 'Milena', lang: 'ru' },
-                { id: 'Yuri (Enhanced)', name: 'Yuri (Enhanced)', lang: 'ru' },
-                { id: 'Daniel', name: 'Daniel', lang: 'en' },
-              ],
-            }
+        return speechVoices()
+      case 'speech_voice_download': {
+        const v = piper.find((x) => x.id === a.voice || x.id === `piper:${String(a.voice)}`)
+        if (!v) throw err('invalid_request', `unknown voice \`${String(a.voice)}\``)
+        if (v.state !== 'ready') {
+          v.state = 'downloading'
+          v.downloaded = 0
+          v.total = v.bytes + (piperEngine ? 0 : 27_000_000)
+        }
+        return speechVoices()
+      }
       case 'speech_speak': {
         if (opts.speech?.unavailable) throw err('no_voice', opts.speech.unavailable)
         const text = String(a.text ?? '')
@@ -2063,6 +2118,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
           'speech.voice',
           'speech.voice_en',
           'speech.rate',
+          'voice_input.auto_send',
         ]
         const key = String(a.key)
         if (key === 'speech.rate' && !(Number(a.value) >= 80 && Number(a.value) <= 400))

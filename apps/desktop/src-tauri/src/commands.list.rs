@@ -147,6 +147,7 @@ pub const COMMANDS: &[&str] = &[
     "speech_speak",
     "speech_control",
     "speech_voices",
+    "speech_voice_download",
     "stt_transcribe",
     "stt_model_status",
     "stt_model_download",

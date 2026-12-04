@@ -1,11 +1,12 @@
 // desktop-app "Quick ask window" and "First-run default model" in the new quick ask window.
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { ModeProvider } from '@/app/mode'
 import { ThemeProvider } from '@/app/theme'
 import { installFakeTauri, type FakeOptions } from '@/testing/fake-tauri'
 import { called, stores } from '@/test-utils'
+import { HOLD_MS } from '@/components/lh/voice-input'
 import { QuickAsk } from './quick-ask'
 
 function renderQuick(opts: FakeOptions = {}) {
@@ -56,5 +57,25 @@ describe('quick ask window', () => {
     expect(await screen.findByText('Нужно ваше разрешение: Записать файл')).toBeInTheDocument()
     await user.type(input, '{Escape}')
     expect(called(fake, 'hide_quick')).toHaveLength(1)
+  })
+
+  it('push_to_talk_in_the_quick_ask_window (simplify-voice-ux)', async () => {
+    const fake = renderQuick()
+    const box = screen.getByRole('textbox', { name: 'Быстрый вопрос' })
+    fireEvent.keyDown(box, { key: ' ', code: 'Space', altKey: true })
+    await screen.findByRole('group', { name: 'Идёт запись' })
+    await new Promise((r) => setTimeout(r, HOLD_MS + 50))
+    fireEvent.keyUp(box, { key: ' ', code: 'Space', altKey: true })
+    await waitFor(() => expect(box).toHaveValue('Позвонить Ивану послезавтра в 10'))
+    expect(called(fake, 'send_message')).toHaveLength(0)
+  })
+
+  it('dictated_question_is_sent_at_once_with_auto_send (simplify-voice-ux)', async () => {
+    const fake = renderQuick({ voiceAutoSend: true })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Голосовой ввод' }))
+    await user.click(await screen.findByRole('button', { name: 'Готово: распознать' }))
+    await waitFor(() => expect(screen.getByTestId('quick-answer')).toHaveTextContent('Ответ: Позвонить Ивану послезавтра в 10'))
+    expect(fake.recorder.stopped).toBe(1)
   })
 })

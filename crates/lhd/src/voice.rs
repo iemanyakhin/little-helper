@@ -456,6 +456,21 @@ impl Voice {
             e => SttError::BadAudio(e.to_string()),
         })?;
         let duration_ms = pcm.duration_ms();
+        // leading and trailing silence cut off (VAD): less to decode, no words invented on a
+        // quiet tail of a hands-free recording; nothing left → nothing was said
+        let pcm = lh_voice::vad::trim(&pcm);
+        if pcm.samples.is_empty() {
+            tracing::info!(duration_ms, "stt: no speech in the recording");
+            return Ok(SttResult {
+                text: String::new(),
+                language: language.code().unwrap_or("ru").to_string(),
+                duration_ms,
+                elapsed_ms: 0,
+                engine: engine_id,
+                model: m.id.to_string(),
+                route,
+            });
+        }
         let prompt = self.prompt().await;
         let _busy = self.busy.lock().await;
         let engine = self.engine.clone();

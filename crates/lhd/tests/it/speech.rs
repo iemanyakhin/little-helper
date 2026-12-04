@@ -79,10 +79,14 @@ async fn speak_through_the_api() {
     assert_eq!(
         spoken,
         [
-            ("Итоги.".to_string(), Some("Milena".to_string()), 200),
+            (
+                "Итоги.".to_string(),
+                Some("Yuri (Enhanced)".to_string()),
+                200
+            ),
             (
                 "Встреча в 15 ноль-ноль, смотри ссылка.".to_string(),
-                Some("Milena".to_string()),
+                Some("Yuri (Enhanced)".to_string()),
                 200
             ),
             ("The end.".to_string(), Some("Daniel".to_string()), 200),

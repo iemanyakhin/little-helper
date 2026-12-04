@@ -535,6 +535,7 @@ export interface Commands {
   speech_speak: [{ text: string; source?: string | null; voice?: string | null; rate?: number | null }, SpeechStatus]
   speech_control: [{ action: 'pause' | 'resume' | 'stop' }, SpeechStatus]
   speech_voices: [undefined, VoiceList]
+  speech_voice_download: [{ voice: string }, VoiceList]
 }
 
 /** What the daemon's speaker does (`GET /v1/speech`, change add-tts). */
@@ -554,7 +555,28 @@ export interface VoiceList {
   engine?: string | null
   /** «нет голоса: …» when nothing can speak. */
   unavailable?: string | null
-  voices: { id: string; name: string; lang: string }[]
+  voices: { id: string; name: string; lang: string; engine?: 'piper' | 'system' }[]
+  /** Neural voices that can be downloaded (change simplify-voice-ux). */
+  catalog?: PiperVoice[]
+  /** Bytes of the neural engine still to download with the first voice. */
+  engine_bytes?: number
+  /** What reads when the settings name no voice. */
+  default_voice?: string | null
+  default_voice_en?: string | null
+}
+
+/** A downloadable neural voice (`VoiceList.catalog`). */
+export interface PiperVoice {
+  id: string
+  name: string
+  lang: string
+  gender: string
+  bytes: number
+  /** `missing`, `downloading`, `ready` or `failed`. */
+  state: string
+  downloaded: number
+  total: number
+  error?: string | null
 }
 
 /** One undoable action (`GET /v1/undo`, change undoable-actions). */

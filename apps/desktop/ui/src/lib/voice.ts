@@ -78,6 +78,35 @@ export function setMicExplained() {
   }
 }
 
+/**
+ * The explanation screen shows only before the very first macOS prompt: not once the user
+ * read it, and not when the microphone is already allowed (WebKit answers the Permissions API).
+ */
+export async function needsExplanation(): Promise<boolean> {
+  if (micExplained()) return false
+  try {
+    const p = await navigator.permissions?.query({ name: 'microphone' as PermissionName })
+    if (p?.state === 'granted') {
+      setMicExplained()
+      return false
+    }
+  } catch {
+    // no Permissions API for the microphone: explain
+  }
+  return true
+}
+
+/** «Отправлять сразу» (`voice_input.auto_send`), read when the text arrives so a change applies at once. */
+export async function autoSendEnabled(): Promise<boolean> {
+  try {
+    const s = await invoke('get_settings')
+    const v = (s as { values?: { voice_input?: { auto_send?: boolean } } }).values?.voice_input
+    return v?.auto_send === true
+  } catch {
+    return false
+  }
+}
+
 /** Base64 of bytes (chunked: `String.fromCharCode` takes limited arguments). */
 export function toBase64(b: Uint8Array): string {
   let s = ''
@@ -221,13 +250,13 @@ export function insertDictation(value: string, caret: number, text: string): { v
   return { value: v, caret: (before + pre + t).length }
 }
 
-/** Push-to-talk: hold ⌥Space in a field (released → recognize). */
-export const isPushToTalk = (e: { altKey: boolean; code: string; metaKey: boolean; ctrlKey: boolean }) =>
-  e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'Space'
+/** ⌥Space anywhere in the window: a tap starts hands-free dictation, holding records until release. */
+export const isPushToTalk = (e: { altKey: boolean; code: string; metaKey: boolean; ctrlKey: boolean; shiftKey?: boolean }) =>
+  e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'Space' // ⌥⇧Space is quick ask
 
 export const vs = {
   mic: 'Голосовой ввод',
-  micHint: 'Нажмите, чтобы диктовать, или держите ⌥ Пробел',
+  micHint: 'Нажмите и говорите — запись остановится сама после паузы. ⌥ Пробел — то же с клавиатуры; держите, чтобы записывать до отпускания',
   stop: 'Готово: распознать',
   cancel: 'Отменить',
   recording: 'Идёт запись',
@@ -242,18 +271,21 @@ export const vs = {
   setupLocal:
     'Голос распознаётся на этом Mac: запись никуда не отправляется и удаляется сразу после распознавания. Текст появится в поле — отправляете его вы.',
   modelTitle: 'Нужна модель распознавания речи',
-  modelText: (mb: number) => `Её нужно скачать один раз — около ${mb} МБ. Модель хранится в кэше приложения.`,
+  modelText: (mb: number) =>
+    `Один раз скачать около ${mb} МБ — дальше голос распознаётся на этом Mac, запись никуда не уходит. Когда модель скачается, запись начнётся сама.`,
   modelDownload: (mb: number) => `Скачать модель (${mb} МБ)`,
   modelProgress: 'Скачивание модели',
   modelFailed: 'Скачать не удалось',
   retry: 'Повторить',
   micTitle: 'macOS спросит доступ к микрофону',
   micText:
-    'Сейчас появится системное окно «Little Helper запрашивает доступ к микрофону» — нажмите «Разрешить». Микрофон работает, только пока идёт запись: пока нажата кнопка или удерживается ⌥ Пробел.',
+    'Сейчас появится системное окно «Little Helper запрашивает доступ к микрофону» — нажмите «Разрешить». Это окно и это объяснение — только один раз. Микрофон работает, только пока идёт запись: она останавливается сама после паузы.',
   micLater: 'Если откажете, доступ можно включить позже в «Системных настройках → Конфиденциальность и безопасность → Микрофон».',
   continue: 'Продолжить',
   record: 'Начать запись',
   modelReady: 'Модель готова. Можно диктовать.',
   notNow: 'Не сейчас',
+  globalTitle: 'Мысль голосом → во «Входящие»',
+  close: 'Закрыть',
   done: 'Готово',
 }

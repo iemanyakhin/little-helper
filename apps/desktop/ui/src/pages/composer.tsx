@@ -141,8 +141,8 @@ export function Composer({ threadId, model, catalog, disabled, onSend, onCommand
     contexts: chips.filter((x) => x.kind === 'gtd_context').map((x) => x.id),
   })
 
-  const submit = async () => {
-    const body = text.trim()
+  const submit = async (override?: string) => {
+    const body = (override ?? text).trim()
     if (!body || busy || disabled) return
     setBusy(true)
     try {
@@ -199,14 +199,21 @@ export function Composer({ threadId, model, catalog, disabled, onSend, onCommand
     }
   }
 
-  // dictated text goes in at the caret; the user sends it (change add-voice-input)
+  // dictated text goes in at the caret; the user sends it (change add-voice-input), or it is
+  // sent at once with «Отправлять сразу» (change simplify-voice-ux)
+  const dictated = (said: string) => insertDictation(text, input.current?.selectionStart ?? caret, said)
   const voice = (
     <VoiceInput
       field={input}
       workspaceId={workspaceId}
       onText={(said) => {
-        const r = insertDictation(text, input.current?.selectionStart ?? caret, said)
+        const r = dictated(said)
         edit(r.value, r.caret)
+      }}
+      onSend={(said) => {
+        const r = dictated(said)
+        edit(r.value, r.caret)
+        void submit(r.value)
       }}
     />
   )

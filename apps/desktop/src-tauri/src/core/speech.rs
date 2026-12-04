@@ -1,7 +1,7 @@
 //! Reading aloud (change add-tts; daemon API `/v1/speech*`): the «Озвучить» button, `/say` and
 //! the voice settings.
 
-use lh_proto::speech::{SpeakRequest, SpeechStatus, VoiceList};
+use lh_proto::speech::{SpeakRequest, SpeechStatus, VoiceDownloadRequest, VoiceList};
 
 use super::{Core, Result};
 
@@ -50,5 +50,16 @@ impl Core {
     /// Russian and English voices of this computer (`GET /v1/speech/voices`).
     pub async fn speech_voices(&self) -> Result<VoiceList> {
         Ok(self.daemon().get("/v1/speech/voices").await?)
+    }
+
+    /// Start downloading a neural voice (`POST /v1/speech/voices/download`).
+    pub async fn speech_voice_download(&self, voice: String) -> Result<VoiceList> {
+        Ok(self
+            .daemon()
+            .post(
+                "/v1/speech/voices/download",
+                &VoiceDownloadRequest { voice },
+            )
+            .await?)
     }
 }

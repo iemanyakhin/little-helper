@@ -128,6 +128,9 @@ pub struct VoiceInputSettings {
     pub max_seconds: u32,
     /// Unload the model after this many idle seconds.
     pub unload_after_seconds: u32,
+    /// Send the dictated text at once instead of leaving it in the field (change
+    /// simplify-voice-ux; the desktop app reads it).
+    pub auto_send: bool,
 }
 
 impl Default for VoiceInputSettings {
@@ -137,6 +140,7 @@ impl Default for VoiceInputSettings {
             language: "auto".into(),
             max_seconds: 300,
             unload_after_seconds: 60,
+            auto_send: false,
         }
     }
 }

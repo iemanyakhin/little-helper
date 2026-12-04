@@ -43,10 +43,10 @@ export function active(s: SpeechStatus): boolean {
   return s.state !== 'idle'
 }
 
-/** Start reading `text`; errors (no voice, nothing to read) become a toast. */
-export async function speak(text: string, source: string): Promise<boolean> {
+/** Start reading `text` (with `voice` for this reading only); errors (no voice, nothing to read) become a toast. */
+export async function speak(text: string, source: string, voice?: string): Promise<boolean> {
   try {
-    set(await invoke('speech_speak', { text, source }))
+    set(await invoke('speech_speak', voice ? { text, source, voice } : { text, source }))
     return true
   } catch (e) {
     fail(e)
