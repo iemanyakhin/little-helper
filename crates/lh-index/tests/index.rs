@@ -379,3 +379,53 @@ fn performance_1000_files() {
     assert!(index_s < 60.0, "indexing took {index_s} s");
     assert!(p95 < 100.0, "query p95 {p95} ms");
 }
+
+/// file-index "Counted files are searchable": while a sync runs, every file `status` counts
+/// can already be found (the manifest row is written after the batch is committed and the
+/// reader reloaded; CI on 2026-12-04 saw «Файлов: 8» and an empty search).
+#[test]
+fn counted_files_are_searchable_during_a_sync() {
+    let (_d, root) = tmp();
+    let (_c, cache) = tmp();
+    for n in 0..200 {
+        std::fs::write(
+            root.join(format!("note-{n:03}.md")),
+            format!("Заметка {n}: общийтермин встречается везде.\n"),
+        )
+        .unwrap();
+    }
+    let idx = FileIndex::open(&cache.join("files")).unwrap();
+    let c = cfg(&[(&root, None)]);
+    let done = AtomicBool::new(false);
+    let mut checks = 0;
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            sync(&idx, &c);
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        loop {
+            let finished = done.load(std::sync::atomic::Ordering::SeqCst);
+            let counted = idx.status().unwrap().files;
+            let found: std::collections::HashSet<PathBuf> = idx
+                .search(&Query {
+                    limit: 1000,
+                    ..q("общийтермин")
+                })
+                .unwrap()
+                .into_iter()
+                .map(|h| h.path)
+                .collect();
+            assert!(
+                found.len() as u64 >= counted,
+                "status counts {counted} files, search finds {}",
+                found.len()
+            );
+            checks += 1;
+            if finished {
+                assert_eq!(counted, 200);
+                break;
+            }
+        }
+    });
+    assert!(checks > 1);
+}

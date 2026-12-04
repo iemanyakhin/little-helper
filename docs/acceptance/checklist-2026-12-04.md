@@ -10,19 +10,19 @@ cd ~/Projects/little-helper && git pull && export PATH="$HOME/.cargo/bin:$PATH" 
 
 ## 0. Обновление
 
-- [ ] `scripts/build-dev.sh` (уже собрано ночью, но после `git pull` пересоберите)
-- [ ] `lh service update` — одно окно связки ключей → «Разрешать всегда»
-- [ ] `lh doctor` — все строки `ok`, нет предупреждения о недостающих функциях
-- [ ] `lh listen --download` — модель распознавания речи whisper `small` (~488 МБ) скачалась
-- [ ] Закрыть Little Helper и открыть `~/Applications/LittleHelperPreview/lh-desktop` (сборка от 4 декабря, ночь)
+- [x] `scripts/build-dev.sh` (уже собрано ночью, но после `git pull` пересоберите)
+- [x] `lh service update` — одно окно связки ключей → «Разрешать всегда»
+- [x] `lh doctor` — все строки `ok`, нет предупреждения о недостающих функциях
+- [x] `lh listen --download` — модель распознавания речи whisper `small` (~488 МБ) скачалась
+- [x] Закрыть Little Helper и открыть `~/Applications/LittleHelperPreview/lh-desktop` (сборка от 4 декабря, ночь)
 
 ## 1. Вчерашний открытый пункт
 
-- [ ] Утренняя сводка в 09:00 пришла в Telegram, с встречами из календаря
+- [x] Утренняя сводка в 09:00 пришла в Telegram, с встречами из календаря
 
 ## 2. Диаграммы в чате (V0, `add-chat-diagrams`)
 
-- [ ] В чате проекта: «нарисуй Гант проекта» → диаграмма Ганта в ответе, даты совпадают с задачами
+- [x] В чате проекта: «нарисуй Гант проекта» → диаграмма Ганта в ответе, даты совпадают с задачами
 - [ ] «mind map цели …» → карта целиком
 - [ ] Кнопки «Код», «Копировать», SVG/PNG → файл в «Загрузках»
 - [ ] Тёмная тема — диаграмма читается
@@ -30,15 +30,15 @@ cd ~/Projects/little-helper && git pull && export PATH="$HOME/.cargo/bin:$PATH" 
 ## 3. Codex (`fix-codex-defaults`)
 
 - [ ] Удалить строку `auth: codex` из `~/Library/Application Support/Little Helper/codex.yaml` (или весь файл, если других строк нет)
-- [ ] Временный проект: `lh new --template code "lh-codex-test" --in /tmp/lhcode`, затем `lh code lh-codex-test "добавь в README раздел «Назначение»" --yes` **без** `--model`
+- [x] Временный проект: `lh new --template code "lh-codex-test" --in /tmp/lhcode`, затем `lh code lh-codex-test "добавь в README раздел «Назначение»" --yes` **без** `--model` ✅ ассистент 2026-12-04 (e2e-run): правка сделана; итоговое сообщение обрезалось — issue #25
 - [ ] Ожидаемо: строка о входе через Codex.app и о выбранной модели (например `gpt-6.2-sol`), изменение в README; затем `lh project rm lh-codex-test` и `rm -rf /tmp/lhcode`
 
 ## 4. Озвучивание (A1, `add-tts`)
 
-- [ ] `lh say --voices` — есть русский голос (Milena); улучшенные голоса: Системные настройки → Универсальный доступ → Устная речь
-- [ ] `lh say "Встреча в 15:00, бюджет 500 ₽"` — слышно «15 ноль-ноль», «500 рублей»
+- [x] `lh say --voices` — есть русский голос (Milena); улучшенные голоса: Системные настройки → Универсальный доступ → Устная речь надо улучшить произношение на более естественное
+- [x] `lh say "Встреча в 15:00, бюджет 500 ₽"` — слышно «15 ноль-ноль», «500 рублей»
 - [ ] В приложении: «Озвучить» под ответом → пауза/продолжить/стоп; новое сообщение останавливает чтение
-- [ ] Настройки → «Голос»: смена голоса и скорости работает
+- [x] Настройки → «Голос»: смена голоса и скорости работает
 
 ## 5. Голосовой ввод (A2, `add-voice-input`; с днёвым обновлением `simplify-voice-ux`, #23)
 
@@ -51,10 +51,10 @@ cd ~/Projects/little-helper && git pull && export PATH="$HOME/.cargo/bin:$PATH" 
 
 ## 6. Telegram голосом (A3, `add-telegram-voice`)
 
-- [ ] Голосовое боту «купить хлеб завтра» → ответ «Во «Входящих»: … (голос)» с датой
-- [ ] Голосовое, начинающееся с «вопрос: что у меня сегодня» → ответ помощника
-- [ ] Кнопка «🔊 Ответить голосом» под ответом → пришло голосовое сообщение
-- [ ] `/brief` → «🔊 Ответить голосом» → сводка голосом
+- [x] Голосовое боту «купить хлеб завтра» → ответ «Во «Входящих»: … (голос)» с датой
+- [x] Голосовое, начинающееся с «вопрос: что у меня сегодня» → ответ помощника
+- [x] Кнопка «🔊 Ответить голосом» под ответом → пришло голосовое сообщение
+- [x] `/brief` → «🔊 Ответить голосом» → сводка голосом
 
 ## 7a. Естественные голоса (`simplify-voice-ux`, #23)
 
@@ -64,9 +64,9 @@ cd ~/Projects/little-helper && git pull && export PATH="$HOME/.cargo/bin:$PATH" 
 
 ## 7b. Доступ к календарю (`fix-calendar-access`, #21)
 
-- [ ] После `lh service update`: `lh doctor` — строка `calendar`; если `not_determined` — она называет `lh calendar connect eventkit`
-- [ ] `lh calendar connect eventkit` → окно macOS про lhd → «Разрешить»; ожидается «Connected macOS Calendar …» с тем же id аккаунта
-- [ ] `lh calendar events` — сегодняшние встречи; `lh doctor` → `calendar` ok
+- [x] После `lh service update`: `lh doctor` — строка `calendar`; если `not_determined` — она называет `lh calendar connect eventkit` ✅ 2026-12-04: `lh doctor` → calendar ok (full access, connected)
+- [x] `lh calendar connect eventkit` → окно macOS про lhd → «Разрешить»; ожидается «Connected macOS Calendar …» с тем же id аккаунта ✅ выполнено пользователем 2026-12-04
+- [x] `lh calendar events` — сегодняшние встречи; `lh doctor` → `calendar` ok ✅ 2026-12-04: сводка показывает встречу из календаря (логопед 13:15)
 - [ ] По желанию: в «Конфиденциальность и безопасность → Календари» убрать старую запись lhd (путь `target/debug`), если их две
 
 ## 7. Мелочи

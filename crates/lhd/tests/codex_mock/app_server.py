@@ -133,6 +133,15 @@ def run_turn(params):
                 return
         finish("completed")
         return
+    if "по частям" in text:
+        # a long message streamed slower than the client polls (#25)
+        for part in ["Добавил в README ", "раздел «Назначение». ", "В нём описал проект ", "до самого конца."]:
+            delta(part)
+            time.sleep(0.5)
+        notify("item/completed", {"threadId": THREAD, "turnId": TURN, "completedAtMs": 0, "item": {
+            "type": "agentMessage", "id": "msg-1", "text": "Готово.", "phase": None}})
+        finish("completed")
+        return
     if "сломай" in text:
         finish("failed", {"message": "модель недоступна", "codexErrorInfo": None,
                           "additionalDetails": None, "misalignment": None})

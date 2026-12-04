@@ -565,6 +565,30 @@ async fn open_review_is_continued_and_fresh_abandons() {
     assert_eq!(l.reviews[0].id, d.id, "newest first");
 }
 
+/// weekly-review "Stale open review is closed automatically" (#26).
+#[tokio::test]
+async fn stale_open_review_is_closed_automatically() {
+    let e = open(&yaml(false, true, ""), sunday_17(), None).await;
+    let a: Review = ok(e.start(json!({})).await).await;
+    // six days later it is still open and offered
+    e.set_clock(at("2026-12-12T08:00:00Z"));
+    let cur: Review = ok(e.get("/v1/reviews/current").send().await.unwrap()).await;
+    assert_eq!(cur.id, a.id);
+    // after seven days it is abandoned without anyone starting a new one
+    e.set_clock(at("2026-12-14T08:00:00Z"));
+    let r = e.get("/v1/reviews/current").send().await.unwrap();
+    assert_eq!(r.status(), 404, "no open review is offered");
+    let old: Review = ok(e
+        .get(&format!("/v1/reviews/{}", a.id))
+        .send()
+        .await
+        .unwrap())
+    .await;
+    assert_eq!(old.status, "abandoned");
+    let l: ReviewList = ok(e.get("/v1/reviews?status=open").send().await.unwrap()).await;
+    assert!(l.reviews.is_empty());
+}
+
 /// weekly-review "Module or part off".
 #[tokio::test]
 async fn module_or_part_off_refuses_new_reviews() {

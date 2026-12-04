@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cut, findProject, mentionAt, mentionItems, move, parseCommand, slashItems, slashQuery } from './composer'
+import { cut, findProject, findProjectTarget, mentionAt, mentionItems, move, parseCommand, slashItems, slashQuery } from './composer'
 
 const commands = [
   { name: 'capture', args: '<текст>', description: 'Записать во Входящие' },
@@ -58,5 +58,23 @@ describe('composer', () => {
     expect(findProject('мамы', ps)).toEqual({ project: ps[1] })
     expect(findProject('сайт', ps)).toEqual({ error: 'many' })
     expect(findProject('-', ps)).toEqual({ project: null })
+  })
+
+  it('/project prefers workspace projects, then outcomes, and lists several matches (#28)', () => {
+    const ws = [
+      { id: 'w1', name: 'Отчёт Q4 (демо)' },
+      { id: 'w2', name: 'Сайт' },
+      { id: 'w3', name: 'Сайт для мамы' },
+    ]
+    const ps = [
+      { id: 'p1', outcome: 'Отчёт Q4 (демо)' },
+      { id: 'p2', outcome: 'Запустить рассылку' },
+    ]
+    expect(findProjectTarget('отчёт q4 (демо)', ws, ps)).toEqual({ workspace: ws[0] })
+    expect(findProjectTarget('сайт', ws, ps)).toEqual({ workspace: ws[1] })
+    expect(findProjectTarget('рассыл', ws, ps)).toEqual({ outcome: ps[1] })
+    expect(findProjectTarget('с', [ws[1], ws[2]], ps)).toEqual({ error: 'many', names: ['Сайт', 'Сайт для мамы'] })
+    expect(findProjectTarget('нет такого', ws, ps)).toEqual({ error: 'none' })
+    expect(findProjectTarget('-', ws, ps)).toEqual({ none: true })
   })
 })
