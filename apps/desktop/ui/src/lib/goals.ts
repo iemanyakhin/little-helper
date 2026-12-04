@@ -190,6 +190,7 @@ export const FRAMEWORKS: [string, string][] = [
 ]
 
 export const g = {
+  tabOverview: 'Обзор',
   title: 'Цели',
   lead: (n: number, active: number, paused: number) =>
     n

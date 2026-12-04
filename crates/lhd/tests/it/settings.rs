@@ -363,6 +363,7 @@ async fn modules_listed() {
             "inbox_clarify",
             "inbox_list",
             "inbox_process",
+            "plan_link_propose",
             "task_add",
             "task_probe",
             "task_update",

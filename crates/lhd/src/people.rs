@@ -1008,6 +1008,22 @@ impl People {
     }
 
     /// `POST /v1/people/interactions`.
+    /// Dates (`YYYY-MM-DD`) of interactions dated `from..=to`, for the flows (change
+    /// add-reflection-sankey): only counted there, never named.
+    pub async fn interaction_dates(&self, from: &str, to: &str) -> Result<Vec<String>> {
+        let (f, t) = (from.to_string(), to.to_string());
+        Ok(self
+            .memory
+            .read(move |g| {
+                Ok(g.interactions()?
+                    .into_iter()
+                    .filter(|i| i.date.as_str() >= f.as_str() && i.date.as_str() <= t.as_str())
+                    .map(|i| i.date)
+                    .collect())
+            })
+            .await?)
+    }
+
     pub async fn add_interaction(&self, req: NewInteraction) -> Result<InteractionView> {
         let _w = self.write.lock().await;
         let dir = self.directory().await?;

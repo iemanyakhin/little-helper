@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use super::{Db, Result, StoreError};
 
 const GOAL_COLS: &str = "id, title, level, area, framework, why, status, start_date, target, project_ids, next_action_id, if_then, review_rrule, created_at, updated_at, completed_at";
-const KR_COLS: &str = "id, goal_id, kind, title, unit, start, target, current, done, position, created_at, updated_at, done_at";
+const KR_COLS: &str = "id, goal_id, kind, title, unit, start, target, current, done, position, created_at, updated_at, done_at, due_date";
 const CHECKIN_COLS: &str = "id, goal_id, kr_id, value, done, date, note, created_at";
 const ANALYSIS_COLS: &str = "id, goal_id, status, model, proposal, warnings, created_at";
 const REFLECTION_COLS: &str =
@@ -69,6 +69,7 @@ fn kr_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KeyResult> {
         created_at: r.get(10)?,
         updated_at: r.get(11)?,
         done_at: r.get(12)?,
+        due_date: r.get(13)?,
     })
 }
 
@@ -148,11 +149,12 @@ fn put_goal(c: &rusqlite::Connection, g: &Goal) -> Result<()> {
 fn put_kr(c: &rusqlite::Connection, k: &KeyResult) -> Result<()> {
     c.execute(
         &format!(
-            "INSERT INTO goal_key_results ({KR_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            "INSERT INTO goal_key_results ({KR_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, title = excluded.title,
              unit = excluded.unit, start = excluded.start, target = excluded.target,
              current = excluded.current, done = excluded.done, position = excluded.position,
-             updated_at = excluded.updated_at, done_at = excluded.done_at"
+             updated_at = excluded.updated_at, done_at = excluded.done_at,
+             due_date = excluded.due_date"
         ),
         params![
             k.id,
@@ -167,7 +169,8 @@ fn put_kr(c: &rusqlite::Connection, k: &KeyResult) -> Result<()> {
             k.position,
             k.created_at,
             k.updated_at,
-            k.done_at
+            k.done_at,
+            k.due_date
         ],
     )?;
     Ok(())
@@ -366,6 +369,7 @@ mod tests {
             created_at: "a".into(),
             updated_at: "a".into(),
             done_at: None,
+            due_date: None,
         };
         db.write_goal(&GoalWrite {
             goal: Some(g.clone()),

@@ -14,6 +14,7 @@ pub mod goals;
 pub mod inbox;
 pub mod memory;
 pub mod people;
+pub mod plan;
 pub mod projects;
 pub mod reminders;
 pub mod settings;

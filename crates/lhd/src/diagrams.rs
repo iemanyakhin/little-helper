@@ -103,7 +103,12 @@ pub fn estimate_days(estimate_min: Option<u32>) -> i64 {
 /// The bar of a task: `(start, inclusive end, status)`, or `None` for items a plan does not
 /// show (someday, reference, trashed).
 pub fn bar_span(it: &TaskItem, today: Date, zone: &TimeZone) -> Option<(Date, Date, &'static str)> {
-    let defer = it.defer_until.as_ref().and_then(date_value);
+    // the planned start of the plan (change add-gantt) wins over «отложить до»
+    let defer = it
+        .planned_start
+        .as_deref()
+        .and_then(|s| s.parse::<Date>().ok())
+        .or_else(|| it.defer_until.as_ref().and_then(date_value));
     let due = it.due.as_ref().and_then(date_value);
     match it.status.as_str() {
         "done" => {
@@ -570,6 +575,8 @@ mod tests {
             created_at: "2026-11-20T09:00:00Z".into(),
             updated_at: "2026-11-25T09:00:00Z".into(),
             completed_at: None,
+            planned_start: None,
+            blocked_by: Vec::new(),
         }
     }
 

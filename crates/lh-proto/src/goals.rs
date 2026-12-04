@@ -81,6 +81,9 @@ pub struct KeyResult {
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_at: Option<String>,
+    /// Own target date `YYYY-MM-DD` (change add-gantt); without it the goal's target is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
 }
 
 /// One progress update.
@@ -375,6 +378,9 @@ pub struct GoalPatch {
 pub struct KeyResultPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Own target date `YYYY-MM-DD` (change add-gantt); empty clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

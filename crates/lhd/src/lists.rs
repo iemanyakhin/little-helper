@@ -399,6 +399,8 @@ mod tests {
             created_at: created.into(),
             updated_at: created.into(),
             completed_at: None,
+            planned_start: None,
+            blocked_by: Vec::new(),
         }
     }
 

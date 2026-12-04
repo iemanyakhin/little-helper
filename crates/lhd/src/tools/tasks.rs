@@ -452,6 +452,7 @@ fn change(args: &Value) -> Result<Change, String> {
             due: s(args, "due"),
             waiting_on: s(args, "waiting_on"),
             waiting_person_id: None,
+            planned_start: None,
         },
         s(args, "project"),
     ))

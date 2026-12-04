@@ -1020,6 +1020,8 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
             completed_at: None,
+            planned_start: None,
+            blocked_by: Vec::new(),
         }
     }
 

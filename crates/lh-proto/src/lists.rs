@@ -70,6 +70,9 @@ pub struct TaskPatch {
     /// Link to a person entity by id or exact name (change add-people-v0); empty clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_person_id: Option<String>,
+    /// Planned start `YYYY-MM-DD` (change add-gantt); empty clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_start: Option<String>,
 }
 
 /// `POST /v1/tasks/{id}/move` body.

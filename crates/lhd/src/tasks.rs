@@ -23,6 +23,21 @@ pub const MAX_TITLE_CHARS: usize = 300;
 pub const MAX_NOTES_CHARS: usize = 20_000;
 pub const MAX_PERSON_CHARS: usize = 120;
 
+/// A plan date: `YYYY-MM-DD` only (dates of the plan come from a drag or a date field, never
+/// from a phrase); empty clears.
+pub fn plan_day(s: &str, field: &str) -> Result<Option<String>> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    match s.parse::<jiff::civil::Date>() {
+        Ok(d) if s.len() == 10 => Ok(Some(d.to_string())),
+        _ => Err(TasksError::Invalid(format!(
+            "{field} `{s}` is not a date YYYY-MM-DD"
+        ))),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TasksError {
     Invalid(String),
@@ -399,6 +414,8 @@ impl Tasks {
             created_at: now.clone(),
             updated_at: now,
             completed_at: None,
+            planned_start: None,
+            blocked_by: Vec::new(),
         };
         self.save(new_projects.clone(), vec![it.clone()]).await?;
         for p in &new_projects {
@@ -472,10 +489,27 @@ impl Tasks {
                 })?)
             };
         }
+        if let Some(ps) = &p.planned_start {
+            it.planned_start = plan_day(ps, "planned_start")?;
+        }
         it.updated_at = self.stamp();
         self.save(vec![], vec![it.clone()]).await?;
         self.events.item("updated", &it);
         Ok(it)
+    }
+
+    /// Replace the confirmed dependencies of an item (change add-gantt; the plan service
+    /// checks them first). Returns the item before and after.
+    pub async fn set_blocked_by(&self, id: &str, ids: Vec<String>) -> Result<(TaskItem, TaskItem)> {
+        self.gate()?;
+        let _w = self.write.lock().await;
+        let before = self.get(id).await?;
+        let mut it = before.clone();
+        it.blocked_by = ids;
+        it.updated_at = self.stamp();
+        self.save(vec![], vec![it.clone()]).await?;
+        self.events.item("updated", &it);
+        Ok((before, it))
     }
 
     /// `DELETE /v1/tasks/{id}`.
@@ -677,6 +711,8 @@ impl Tasks {
                 created_at: now.clone(),
                 updated_at: now.clone(),
                 completed_at: None,
+                planned_start: None,
+                blocked_by: Vec::new(),
             });
         }
         self.save(vec![project.clone()], items.clone()).await?;

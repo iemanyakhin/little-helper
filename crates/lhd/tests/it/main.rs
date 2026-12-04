@@ -33,6 +33,7 @@ mod memory;
 mod models;
 mod office_edit;
 mod people;
+mod plan;
 mod reminders;
 mod restart;
 mod retrieval;

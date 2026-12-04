@@ -232,6 +232,9 @@ export function NudgesSection() {
       <Row title={t.setLimit} hint={t.setLimitHint}>
         <NumberField label={t.setLimit} value={n.daily_limit} min={0} max={50} onCommit={(v) => void set('nudges.daily_limit', v)} />
       </Row>
+      <Row title={t.setCapacity} hint={t.setCapacityHint}>
+        <NumberField label={t.setCapacity} value={n.weekly_capacity_h} min={1} max={120} onCommit={(v) => void set('nudges.weekly_capacity_h', v)} />
+      </Row>
       <Row title={t.setChannels} hint={t.setChannelsHint}>
         <fieldset className="m-0 flex flex-wrap gap-3 border-0 p-0">
           <legend className="sr-only">{t.setChannels}</legend>

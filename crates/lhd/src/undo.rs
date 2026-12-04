@@ -50,6 +50,22 @@ pub enum UndoOp {
     FactRestore { fact: Box<lh_memory::Fact> },
     /// `office_edit`: the document gets back its previous version.
     OfficeUndo { version: String },
+    /// A milestone moved or edited on the plan gets its previous state back (change add-gantt).
+    MilestoneRestore {
+        before: Box<lh_proto::plan::Milestone>,
+        updated_at: String,
+    },
+    /// A deleted milestone comes back.
+    MilestoneRecreate {
+        milestone: Box<lh_proto::plan::Milestone>,
+    },
+    /// A key result's own target date set on the plan goes back.
+    KeyResultDateRestore {
+        goal_id: String,
+        kr_id: String,
+        before: Option<String>,
+        updated_at: String,
+    },
 }
 
 /// What one call did, for the user: a localized line and, when it can be undone, the inverse.
@@ -107,6 +123,7 @@ pub struct Reverter {
     pub memory: Option<Arc<crate::memory::Memory>>,
     /// `<data>/office/versions`.
     pub office_versions: Option<std::path::PathBuf>,
+    pub plans: Option<Arc<crate::plans::Plans>>,
 }
 
 fn missing(what: &str) -> RevertError {
@@ -219,6 +236,32 @@ impl Reverter {
                 .map(|_| ())
                 .map_err(conflict)
             }
+            UndoOp::MilestoneRestore { before, updated_at } => self
+                .plans
+                .as_ref()
+                .ok_or_else(|| missing("plans"))?
+                .restore_milestone((**before).clone(), updated_at)
+                .await
+                .map_err(conflict),
+            UndoOp::MilestoneRecreate { milestone } => self
+                .plans
+                .as_ref()
+                .ok_or_else(|| missing("plans"))?
+                .recreate_milestone((**milestone).clone())
+                .await
+                .map_err(conflict),
+            UndoOp::KeyResultDateRestore {
+                goal_id,
+                kr_id,
+                before,
+                updated_at,
+            } => self
+                .plans
+                .as_ref()
+                .ok_or_else(|| missing("plans"))?
+                .restore_kr_date(goal_id, kr_id, before.clone(), updated_at)
+                .await
+                .map_err(conflict),
         }
     }
 }
