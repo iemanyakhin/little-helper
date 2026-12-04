@@ -69,5 +69,10 @@ lh-office = { workspace = true, features = ["fixtures"] }
 assert_cmd.workspace = true
 predicates.workspace = true
 
+# Scratch daemon of the end-to-end smoke run (scripts/e2e-smoke.sh).
+[[example]]
+name = "e2e_daemon"
+required-features = ["testing"]
+
 [lints]
 workspace = true

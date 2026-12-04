@@ -72,5 +72,6 @@ apps/desktop             Tauri app (src-tauri) + React UI (ui)
 openspec/                specs and changes
 docs/                    concept, ADRs (docs/adr/README.md), plans, acceptance, design
 spikes/                  Ф0 experiments
-scripts/                 dev-cert.sh, dev-sign.sh, build-dev.sh, build-dmg.sh, clean-target.sh
+scripts/                 dev-cert.sh, dev-sign.sh, build-dev.sh, build-dmg.sh, clean-target.sh,
+                         e2e-smoke.sh (CLI smoke on a scratch daemon), e2e-demo-data.sh
 ```
