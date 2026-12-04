@@ -111,6 +111,37 @@ const REPORT_WITH_CHATS = {
   ],
 }
 
+// A Gantt chart in a chat answer (add-chat-diagrams), as `diagram_data` returns it.
+const GANTT = [
+  'gantt',
+  '    title Ремонт кухни',
+  '    dateFormat YYYY-MM-DD',
+  '    axisFormat %d.%m',
+  '    section Задачи',
+  '    Выбрать плитку :done, t1, 2026-11-25, 2026-11-29',
+  '    Заказать замер :crit, t2, 2026-11-27, 2026-11-28',
+  '    Купить лампы :t3, 2026-12-01, 2026-12-02',
+  '    Покрасить стены :active, t4, 2026-12-09, 2026-12-11',
+  '    section Вехи',
+  '    Цель Уютный дом :milestone, m1, 2026-12-20, 0d',
+].join('\n')
+const DIAGRAM_THREAD = {
+  id: 'th-gantt',
+  title: 'План ремонта',
+  model: 'chatgpt/gpt-6-luna',
+  events: [
+    { type: 'user_message', text: 'Нарисуй Гант ремонта кухни' },
+    { type: 'turn_started', turn_id: 'g1', model: 'chatgpt/gpt-6-luna', user_seq: 1 },
+    {
+      type: 'assistant_message',
+      turn_id: 'g1',
+      text: `План по датам из задач проекта: замер — критичный, покраска стен идёт сейчас.\n\n\`\`\`mermaid\n${GANTT}\n\`\`\``,
+      partial: false,
+    },
+    { type: 'turn_finished', turn_id: 'g1' },
+  ],
+}
+
 type Shot = [name: string, route: string, extra: FakeOptions, step?: (p: Page) => Promise<void>, mode?: 'simple' | 'extended']
 
 // Nav v2 screens in the order of the README.
@@ -144,6 +175,15 @@ const SHOTS: Shot[] = [
       await p.getByTestId('approval').waitFor()
       await p.getByRole('button', { name: /Использованы факты/ }).first().click()
       await p.waitForTimeout(300)
+    },
+  ],
+  [
+    'chat-diagram',
+    '#/chat/th-gantt',
+    { threads: [DIAGRAM_THREAD, ...(DATA.threads ?? [])] },
+    async (p) => {
+      await p.getByRole('img', { name: 'Диаграмма: Ремонт кухни' }).locator('svg').waitFor({ timeout: 15_000 })
+      await p.waitForTimeout(500)
     },
   ],
   [
@@ -191,6 +231,18 @@ const SHOTS: Shot[] = [
     { secrets: ['openrouter'], chatgpt: { signedIn: true } },
     async (p) => {
       await p.getByTestId('tg-link').waitFor()
+    },
+  ],
+  [
+    'settings-voice',
+    '#/today',
+    { brief: BRIEF, speech: { piperReady: ['piper:ru_RU-irina-medium'] } },
+    async (p) => {
+      // through the sidebar: a hash-only goto can wait for a load that WebKit never fires
+      await p.getByRole('link', { name: 'Настройки' }).click()
+      await p.getByRole('button', { name: 'Голос' }).click()
+      await p.getByRole('list', { name: 'Естественные голоса' }).waitFor()
+      await p.waitForTimeout(300)
     },
   ],
   [

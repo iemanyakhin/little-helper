@@ -20,13 +20,15 @@ cargo test --workspace
 openspec validate --all --strict
 ```
 
+The default features of `lhd` build whisper.cpp and libopus from C/C++ sources: CMake and a C++ compiler must be installed (Command Line Tools on macOS). Rust ≥ 1.99 (Relate).
+
 Desktop UI (`apps/desktop/ui`, React; see its README): `npm ci && npm run lint && npm test && npm run build` there; `npm run test:e2e` needs `npx playwright install webkit`. Tokens come only from `docs/design/tokens/tokens.json` (`npm run tokens`).
 
 Integration tests of `lhd` and `lh-cli` live in one binary per crate: add a new file as a module under `crates/<crate>/tests/it/` (`use crate::common;`, list it in `it/main.rs`), not as `tests/<name>.rs` — each extra test binary links the whole crate again (~250 MB in debug). Only a test that needs its own process (installs a global tracing subscriber, mutates env vars or the cwd) stays a separate `tests/<name>.rs`. Run one file with `cargo test -p lhd --test it <file>::`.
 
 On macOS build binaries you will run with `scripts/build-dev.sh` (cargo build + `scripts/dev-sign.sh`): ad-hoc signed builds trigger a Keychain dialog after every rebuild, which blocks `lhd` running as a service. One-time setup by the user: `scripts/dev-cert.sh`, then "Always Allow" once per Keychain item. Never run `dev-cert.sh` or trigger Keychain dialogs from an agent. `LH_TEST_TEMP_KEYCHAIN=1 cargo test -p lh-cli --test it dev_signing::` exercises the scripts in a throwaway keychain (no dialogs). The service runs a pinned copy of `lhd` (`<data dir>/bin/lhd`, see `paths::service_binary`), so builds never change what it runs; only `lh service install|update` replace it (they sign the copy with the dev identity, so a plain `cargo build` is enough for the service), and on macOS each new build then costs one Keychain approval — agents never run them against the user's real service.
 
-On the 8 GB dev Mac keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.
+On the 8 GB MacBook Air (test box; the main machine is a 16 GB MacBook Pro) keep parallel builds low when other heavy work runs: `CARGO_BUILD_JOBS=4`.
 
 ## Lessons for agents (2026-12)
 
@@ -55,7 +57,7 @@ Several agents often work in this repo at once, on the user's real Macs. These r
 
 ```
 crates/lh-core           shared types, version, errors
-crates/lh-platform       OS differences (paths, secrets vault, autostart, sandbox, code signatures, EventKit via JXA, OCR, system voices)
+crates/lh-platform       OS differences (paths, secrets vault, autostart, sandbox, code signatures, EventKit via JXA, OCR, speech engines and players)
 crates/lh-models         model providers: one streaming chat contract over 3 wire protocols
 crates/lh-memory         memory graph contract + SQLite engine, people
 crates/lh-memory-relate  Relate engine (default, ADR 0002)
@@ -65,6 +67,7 @@ crates/lh-projects       workspace projects and templates
 crates/lh-index          file index (tantivy)
 crates/lh-office         office read / edit / preview
 crates/lh-skills         SKILL.md registry
+crates/lh-voice          audio decoding, whisper.cpp (Transcriber), energy VAD, Ogg/Opus encoding
 crates/lh-proto          HTTP API types
 crates/lh-client         API client
 crates/lhd               daemon (lib + bin)
