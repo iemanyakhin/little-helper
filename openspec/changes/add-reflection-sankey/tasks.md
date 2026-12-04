@@ -1,6 +1,6 @@
 ## 1. Daemon
 
-- [x] 1.1 `meeting_rules` table (migration 0018), `store/plan.rs`: rules, chat activity, check-ins of a period; `People::interaction_dates`
+- [x] 1.1 `meeting_rules` table (migration 0019), `store/plan.rs`: rules, chat activity, check-ins of a period; `People::interaction_dates`
 - [x] 1.2 `lhd::flows` (pure): periods, labels, rules, suggestions, sums in hours and counts, activity and goal views, observation facts and plain text; unit tests with fixed dates
 - [x] 1.3 `Plans::flows|observe|add_rule|delete_rule`, routes `/v1/flows*`, feature `flows`
 - [x] 1.4 Integration tests in `crates/lhd/tests/it/plan.rs` (week flows with remembered binding, comparison, observations)

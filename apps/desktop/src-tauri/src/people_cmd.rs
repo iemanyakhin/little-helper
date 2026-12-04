@@ -57,6 +57,28 @@ pub async fn person_split(core: State<'_, Core>, id: String) -> Result<PersonDet
 }
 
 #[tauri::command]
+pub async fn people_meetings(
+    core: State<'_, Core>,
+    date: Option<String>,
+) -> Result<lh_proto::people::DayMeetings> {
+    core.people_meetings(date.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn person_delete(
+    core: State<'_, Core>,
+    id: String,
+    now: Option<bool>,
+) -> Result<lh_proto::people::PersonDeleted> {
+    core.person_delete(&id, now.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn person_restore(core: State<'_, Core>, id: String) -> Result<PersonDetail> {
+    core.person_restore(&id).await
+}
+
+#[tauri::command]
 pub async fn person_note(
     core: State<'_, Core>,
     id: String,

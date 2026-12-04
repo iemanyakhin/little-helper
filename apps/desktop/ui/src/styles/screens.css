@@ -117,6 +117,8 @@
   .event time { color: var(--lh-text-secondary); font-variant-numeric: tabular-nums; }
   /* past: secondary, not tertiary — tertiary text fails AA contrast on the app background */
   .event.past { color: var(--lh-text-secondary); }
+  /* «Подготовиться» under a meeting with known people (today-meeting-prep), in the text column */
+  .event-prep { padding-left: 108px; margin: -2px 0 4px; }
   .now-line { display: flex; align-items: center; gap: 12px; color: var(--lh-accent-text); font-size: var(--lh-text-small-size); font-weight: 500; margin: 2px 0 2px -21px; }
   .now-line::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--lh-accent-solid); }
   .now-line::after { content: ''; flex: 1; height: 1px; background: var(--lh-accent-subtle-border); }

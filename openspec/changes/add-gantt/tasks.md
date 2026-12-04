@@ -1,6 +1,6 @@
 ## 1. Data
 
-- [x] 1.1 Migration `0018_plan.sql`: `task_items.planned_start`, `task_items.blocked_by`, `goal_key_results.due_date`, `project_milestones`, `plan_link_proposals` (and `meeting_rules` for add-reflection-sankey)
+- [x] 1.1 Migration `0019_plan.sql`: `task_items.planned_start`, `task_items.blocked_by`, `goal_key_results.due_date`, `project_milestones`, `plan_link_proposals` (and `meeting_rules` for add-reflection-sankey)
 - [x] 1.2 `lh-proto`: `plan.rs`, new fields of `TaskItem`, `TaskPatch`, `KeyResult`, `KeyResultPatch`; feature `plan`
 - [x] 1.3 Settings `nudges.weekly_capacity_h` (1–120, default 30)
 

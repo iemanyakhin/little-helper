@@ -152,6 +152,26 @@ export interface PersonPrep {
   note?: string
 }
 
+/** `GET /v1/people/meetings` (change today-meeting-prep): the day's meetings with known persons. */
+export interface DayMeetings {
+  date: string
+  meetings: { calendar_id: string; uid: string; instance: string; title: string; start: string; people: PersonRef[] }[]
+}
+
+/** The key that joins a calendar event and its known persons. */
+export const meetingKey = (e: { calendar_id: string; uid: string; instance: string }) => `${e.calendar_id}\u0000${e.uid}\u0000${e.instance}`
+
+/** `DELETE /v1/people/{id}` (change people-delete). */
+export interface PersonDeleted {
+  id: string
+  name: string
+  deleted_at: string
+  restore_until?: string
+  facts: number
+  interactions_removed: number
+  interactions_detached: number
+}
+
 declare module '@/lib/api' {
   interface Commands {
     person_prepare: [{ id: string }, PersonPrep]
@@ -162,6 +182,9 @@ declare module '@/lib/api' {
     person_aliases: [{ id: string; change: AliasChange }, PersonDetail]
     person_merge: [{ id: string; from: string }, PersonDetail]
     person_split: [{ id: string }, PersonDetail]
+    person_delete: [{ id: string; now?: boolean }, PersonDeleted]
+    people_meetings: [{ date?: string } | undefined, DayMeetings]
+    person_restore: [{ id: string }, PersonDetail]
     person_note: [{ id: string; note: { text: string; private?: boolean } }, MemoryFact]
     interaction_add: [{ request: NewInteraction }, InteractionView]
     interaction_delete: [{ id: string }, unknown]
@@ -338,6 +361,14 @@ export const pe = {
   split: 'Разделить',
   splitLabel: (n: string) => `Разделить: ${n}`,
   splitDone: (n: string) => `Отделено: ${n}`,
+  remove: 'Удалить',
+  removeTitle: (n: string) => `Удалить «${n}»?`,
+  removeText:
+    'Человек пропадёт из «Людей» и из памяти: факты о нём сотрутся, встречи только с ним удалятся, в общих встречах останутся другие. Задачи «жду от» останутся. Вернуть можно в течение 7 дней.',
+  removeCancel: 'Отмена',
+  removed: (n: string) => `Удалён: ${n}`,
+  removedDetail: (facts: number) => (facts ? `Стёрто фактов: ${facts}` : undefined),
+  restored: (n: string) => `Возвращён: ${n}`,
   factsTitle: 'Что известно',
   noFacts: 'Фактов пока нет.',
   manual: 'вручную',
@@ -373,6 +404,8 @@ export const pe = {
   // people-ux-p1
   back2: 'Память · Люди',
   prepare: 'Подготовиться к встрече',
+  prepShort: 'Подготовиться',
+  prepWith: (n: string) => `Подготовиться к встрече: ${n}`,
   preparing: 'Собираю сводку…',
   prepTitle: (n: string) => `Сводка перед встречей с ${n}`,
   prepMeeting: 'Встреча',

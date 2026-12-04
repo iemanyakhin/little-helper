@@ -8,7 +8,9 @@ import { reviewOn } from '@/lib/review'
 import { localDate, reasonText, urgencyOf } from '@/lib/tasks'
 import { t } from '@/strings'
 import { RemindButton, RemindersSection } from './reminders'
-import { BriefSection, CalendarSection, calendarView, useTodayCalendar } from './today-calendar'
+import { BriefSection, CalendarSection, calendarView, useMeetingPeople, useTodayCalendar } from './today-calendar'
+import { PrepCard } from './person-prep'
+import type { PersonRef } from '@/lib/people'
 
 /** How many ranked actions Today shows. */
 const NOW_LIMIT = 5
@@ -32,6 +34,8 @@ export function TodayPage() {
     return { inbox, now, waiting }
   })
   const calendar = useTodayCalendar()
+  const meetingPeople = useMeetingPeople(calendar.result)
+  const [prep, setPrep] = useState<PersonRef | null>(null)
   // the brief is optional: none yet, or the module off, shows nothing
   const brief = useLoad(() => invoke('brief_today').catch(() => null))
   const { done, complete, error: doneError } = useComplete(() => void refreshInbox())
@@ -58,8 +62,11 @@ export function TodayPage() {
           view={calendarView(calendar.result)}
           onRefresh={() => void calendar.refresh()}
           refreshing={calendar.refreshing}
+          people={meetingPeople}
+          onPrepare={setPrep}
         />
       )}
+      {prep && <PrepCard key={prep.id} id={prep.id} name={prep.name} onClose={() => setPrep(null)} />}
       {data && (
         <>
           <Section

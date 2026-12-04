@@ -74,7 +74,8 @@ export interface FakeOptions {
     error?: string
     stale?: boolean
     issues?: { account_id: string; code: string; message: string }[]
-    events?: { title: string; start: string; end: string; all_day?: boolean; location?: string; status?: string }[]
+    /** `people`: ids of known persons attending (what `people_meetings` answers for the event). */
+    events?: { title: string; start: string; end: string; all_day?: boolean; location?: string; status?: string; people?: string[] }[]
   }
   /** Active task projects (composer project picker, `@` picker). */
   projects?: { id: string; outcome: string }[]
@@ -939,6 +940,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
   const peopleToday = opts.peopleToday ?? '2026-12-03'
   const people: FakeHandle['people'] = new Map()
   const ent = (pid: string) => people.get(pid) as Ent | undefined
+  const deletedPeople = new Map<string, Ent[]>()
   for (const x of opts.people ?? []) {
     people.set(x.id, { kind: 'person', aliases: [], emails: [], private: (x.kind ?? 'person') === 'person', facts: [], interactions: [], waiting: [], upcoming: [], ...x })
     // own copies: tests change them, the fixtures are shared between tests
@@ -1827,6 +1829,16 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       case 'revoke_project_grant':
         opts.projectGrants = (opts.projectGrants ?? []).filter((g) => !(g.workspace_id === a.workspaceId && g.tool === a.tool))
         return null
+      case 'people_meetings': {
+        const evs = opts.calendar?.events ?? []
+        return {
+          date: '2026-12-03',
+          meetings: evs.flatMap((e, i) => {
+            const ps = (e.people ?? []).map((pid) => ent(pid)).filter((x): x is Ent => !!x)
+            return ps.length ? [{ calendar_id: 'cal-1', uid: `ev-${i}`, instance: e.start, title: e.title, start: e.start, people: ps.map((x) => ({ id: x.id, name: x.name })) }] : []
+          }),
+        }
+      }
       case 'person_prepare': {
         const d = personDetail(resolvePerson(String(a.id)))
         return {
@@ -2266,7 +2278,7 @@ export function installFakeTauri(opts: FakeOptions = {}) {
       case 'workspace_remove': {
         const d = wsOf(a.id)
         workspaces.delete(d.workspace.id as string)
-        return { id: d.workspace.id }
+        return { id: d.workspace.id, forgotten_facts: a.forgetMemory ? (d.facts as unknown[]).length : 0 }
       }
       case 'workspace_post_create': {
         const d = wsOf(a.id)
@@ -2487,6 +2499,28 @@ export function installFakeTauri(opts: FakeOptions = {}) {
         root.interactions = root.interactions.filter((i) => i._from !== m.id)
         root.waiting = root.waiting.filter((w) => w._from !== m.id)
         return personDetail(m)
+      }
+      case 'person_delete': {
+        const e = resolvePerson(String(a.id))
+        const group = [...people.values()].filter((x) => x === e || (x as Ent).merged_into === e.id) as Ent[]
+        for (const g of group) people.delete(g.id)
+        deletedPeople.set(e.id, group)
+        return {
+          id: e.id,
+          name: e.name,
+          deleted_at: '2026-12-03T09:00:00Z',
+          restore_until: a.now ? undefined : '2026-12-10T09:00:00Z',
+          facts: e.facts.length,
+          interactions_removed: e.interactions.length,
+          interactions_detached: 0,
+        }
+      }
+      case 'person_restore': {
+        const group = deletedPeople.get(String(a.id))
+        if (!group) throw err('not_found', `no deleted person ${String(a.id)} to restore`)
+        deletedPeople.delete(String(a.id))
+        for (const g of group) people.set(g.id, g)
+        return personDetail(ent(String(a.id))!)
       }
       case 'person_note': {
         const e = resolvePerson(String(a.id))

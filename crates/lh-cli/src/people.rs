@@ -1,5 +1,5 @@
-//! `lh people list|show|add|alias|merge|split|note|log|capture|proposals|accept|reject`
-//! (spec: cli-people; change add-people-v0). Dates and «N дней назад» come from the daemon,
+//! `lh people list|show|add|alias|merge|split|note|log|capture|proposals|accept|reject|rm|
+//! restore|deleted` (spec: cli-people; changes add-people-v0, people-delete). Dates and «N дней назад» come from the daemon,
 //! computed by code.
 
 use std::process::ExitCode;
@@ -9,9 +9,9 @@ use clap::Subcommand;
 use lh_client::{Daemon, encode};
 use lh_proto::MemoryFact;
 use lh_proto::people::{
-    AcceptProposal, AliasChange, CaptureRequest, InteractionView, MergeRequest, NewInteraction,
-    NewPerson, PeopleList, PeopleProposal, PersonChoice, PersonDetail, PersonNote, PersonRef,
-    PersonSummary, ProposalAccepted, ProposalList, Resolved,
+    AcceptProposal, AliasChange, CaptureRequest, DeletedPeople, InteractionView, MergeRequest,
+    NewInteraction, NewPerson, PeopleList, PeopleProposal, PersonChoice, PersonDeleted,
+    PersonDetail, PersonNote, PersonRef, PersonSummary, ProposalAccepted, ProposalList, Resolved,
 };
 
 use crate::chat::report;
@@ -114,6 +114,27 @@ pub enum PeopleCommand {
     },
     /// Reject a proposal.
     Reject { id: String },
+    /// Delete a person (with everyone merged into them): their facts are erased, meetings
+    /// with only them removed, shared ones kept without them. Restorable for 7 days with
+    /// `lh people restore <id>`.
+    Rm {
+        person: String,
+        /// Erase at once: nothing to restore.
+        #[arg(long)]
+        now: bool,
+        /// Do not ask (with --now).
+        #[arg(long, short)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Bring a deleted person back (within 7 days).
+    Restore { id: String },
+    /// Deleted people that can still be restored.
+    Deleted {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn json_out<T: serde::Serialize>(v: &T) {
@@ -306,7 +327,31 @@ fn print_proposal(p: &PeopleProposal) {
     }
 }
 
+/// `--now` cannot be undone: ask in a terminal, refuse elsewhere without `--yes`.
+fn confirm_now(person: &str) -> bool {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        eprintln!("--now стирает без возможности восстановить; добавьте --yes");
+        return false;
+    }
+    print!("Стереть «{person}» без возможности восстановить? [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    matches!(line.trim(), "y" | "Y" | "yes" | "д" | "да")
+}
+
 pub async fn run(base: &str, cmd: PeopleCommand) -> ExitCode {
+    if let PeopleCommand::Rm {
+        person,
+        now: true,
+        yes: false,
+        ..
+    } = &cmd
+        && !confirm_now(person)
+    {
+        return ExitCode::from(1);
+    }
     let d = Daemon::from_env(base);
     let r: Result<(), lh_client::Error> = async {
         match cmd {
@@ -422,6 +467,58 @@ pub async fn run(base: &str, cmd: PeopleCommand) -> ExitCode {
                     p.person.name,
                     p.person.aliases.join(", ")
                 );
+            }
+            PeopleCommand::Rm {
+                person, now, json, ..
+            } => {
+                let path = format!(
+                    "/v1/people/{}{}",
+                    encode(&person),
+                    if now { "?now=true" } else { "" }
+                );
+                let r: PersonDeleted = d.delete(&path).await?;
+                if json {
+                    json_out(&r);
+                } else {
+                    println!(
+                        "Удалён: {} — стёрто фактов: {}, встреч удалено: {}, общих встреч без него: {}",
+                        r.name, r.facts, r.interactions_removed, r.interactions_detached
+                    );
+                    match &r.restore_until {
+                        Some(until) => println!(
+                            "Можно вернуть до {}: lh people restore {}",
+                            until.get(..10).unwrap_or(until),
+                            r.id
+                        ),
+                        None => println!("Восстановить нельзя."),
+                    }
+                }
+            }
+            PeopleCommand::Restore { id } => {
+                let p: PersonDetail = d
+                    .post(
+                        &format!("/v1/people/{}/restore", encode(&id)),
+                        &serde_json::json!({}),
+                    )
+                    .await?;
+                println!("Восстановлен: {} ({})", p.person.name, p.person.id);
+            }
+            PeopleCommand::Deleted { json } => {
+                let l: DeletedPeople = d.get("/v1/people/deleted").await?;
+                if json {
+                    json_out(&l);
+                } else if l.people.is_empty() {
+                    println!("Удалённых нет.");
+                } else {
+                    for p in &l.people {
+                        println!(
+                            "{}  {}  можно вернуть до {}",
+                            p.id,
+                            p.name,
+                            p.restore_until.get(..10).unwrap_or(&p.restore_until)
+                        );
+                    }
+                }
             }
             PeopleCommand::Split { merged } => {
                 let p: PersonDetail = d

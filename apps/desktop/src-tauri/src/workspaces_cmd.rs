@@ -43,8 +43,13 @@ pub async fn workspace_rename(
 }
 
 #[tauri::command]
-pub async fn workspace_remove(core: State<'_, Core>, id: String) -> Result<serde_json::Value> {
-    core.workspace_remove(&id).await
+pub async fn workspace_remove(
+    core: State<'_, Core>,
+    id: String,
+    forget_memory: Option<bool>,
+) -> Result<lh_proto::workspaces::WorkspaceRemoved> {
+    core.workspace_remove(&id, forget_memory.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]

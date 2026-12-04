@@ -49,7 +49,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0015_people.sql"),
     include_str!("../migrations/0016_thread_organization.sql"),
     include_str!("../migrations/0017_undo.sql"),
-    include_str!("../migrations/0018_plan.sql"),
+    include_str!("../migrations/0018_people_trash.sql"),
+    include_str!("../migrations/0019_plan.sql"),
 ];
 
 /// MCP access log entries older than this are deleted (spec: memory-mcp-server, "Access log").

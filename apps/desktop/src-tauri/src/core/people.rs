@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use lh_proto::MemoryFact;
 use lh_proto::people::{
-    AcceptProposal, AliasChange, CaptureRequest, InteractionView, MergeRequest, NewInteraction,
-    NewPerson, PeopleList, PeopleProposal, PersonDetail, PersonNote, PersonPatch, ProposalAccepted,
-    ProposalList,
+    AcceptProposal, AliasChange, CaptureRequest, DayMeetings, InteractionView, MergeRequest,
+    NewInteraction, NewPerson, PeopleList, PeopleProposal, PersonDeleted, PersonDetail, PersonNote,
+    PersonPatch, ProposalAccepted, ProposalList,
 };
 
 use super::{CmdError, Core, Result};
@@ -82,6 +82,38 @@ impl Core {
             .daemon()
             .post(
                 &format!("/v1/people/{}/split", seg(id)),
+                &serde_json::json!({}),
+            )
+            .await?)
+    }
+
+    /// The meetings of `date` (default today) with known persons (change today-meeting-prep).
+    pub async fn people_meetings(&self, date: Option<&str>) -> Result<DayMeetings> {
+        let q = date
+            .map(|d| format!("?date={}", seg(d)))
+            .unwrap_or_default();
+        Ok(self
+            .daemon()
+            .get(&format!("/v1/people/meetings{q}"))
+            .await?)
+    }
+
+    /// «Удалить» (change people-delete): the person leaves people and memory; restorable for
+    /// a week unless `now`.
+    pub async fn person_delete(&self, id: &str, now: bool) -> Result<PersonDeleted> {
+        let q = if now { "?now=true" } else { "" };
+        Ok(self
+            .daemon()
+            .delete(&format!("/v1/people/{}{q}", seg(id)))
+            .await?)
+    }
+
+    /// «Отменить» after a delete.
+    pub async fn person_restore(&self, id: &str) -> Result<PersonDetail> {
+        Ok(self
+            .daemon()
+            .post(
+                &format!("/v1/people/{}/restore", seg(id)),
                 &serde_json::json!({}),
             )
             .await?)

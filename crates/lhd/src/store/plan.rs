@@ -1,5 +1,5 @@
 //! Project milestones, proposed dependencies (change add-gantt) and meeting rules plus the
-//! activity reads of the flows (change add-reflection-sankey) in `lh.db` (migration 0018).
+//! activity reads of the flows (change add-reflection-sankey) in `lh.db` (migration 0019).
 
 use lh_proto::goals::CheckIn;
 use lh_proto::plan::{LinkProposal, MeetingRule, Milestone};

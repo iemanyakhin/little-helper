@@ -121,7 +121,7 @@ declare module '@/lib/api' {
     workspace_create: [{ request: NewWorkspace }, CreatedWorkspace]
     workspace_adopt: [{ request: AdoptRequest }, AdoptPlan]
     workspace_rename: [{ id: string; name: string }, Workspace]
-    workspace_remove: [{ id: string }, { id: string }]
+    workspace_remove: [{ id: string; forgetMemory?: boolean }, { id: string; forgotten_facts: number }]
     workspace_post_create: [{ id: string; approve: boolean }, { ran: CommandResult[] }]
     workspace_link_outcome: [{ id: string; projectId: string }, { workspace_id: string; project_id: string; linked: boolean }]
     workspace_unlink_outcome: [{ id: string; projectId: string }, { workspace_id: string; project_id: string; linked: boolean }]
@@ -202,6 +202,9 @@ export const pj = {
   removeTitle: (n: string) => `Убрать «${n}» из списка?`,
   removeText: 'Проект пропадёт из Little Helper. Папка и все файлы в ней останутся на месте — их можно добавить снова.',
   removed: (n: string) => `Проект «${n}» убран из списка. Файлы остались в папке.`,
+  forgetMemory: (n: number) => `Стереть и память проекта (${n} ${plural(n, 'факт', 'факта', 'фактов')})`,
+  forgetMemoryHint: 'Иначе факты останутся в «Памяти». Копия в папке проекта (.lh/memory) не меняется.',
+  memoryErased: (n: number) => `Память проекта стёрта: ${n} ${plural(n, 'факт', 'факта', 'фактов')}.`,
   // New project dialog
   newTitle: 'Новый проект',
   newLead: 'Выберите шаблон: он создаст папку с файлами, AGENTS.md и памятью проекта.',

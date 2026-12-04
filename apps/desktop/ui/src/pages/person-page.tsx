@@ -6,7 +6,7 @@ import { ErrorLine, Section, useLoad } from '@/components/lh/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
@@ -27,6 +27,8 @@ import {
   type PersonDetail,
 } from '@/lib/people'
 import { PrepCard } from './person-prep'
+import { UNDO_MS } from './chat-threads'
+import { ch } from '@/lib/chat/threads'
 import { t } from '@/strings'
 import { usePeopleChanges } from './people-page'
 
@@ -45,6 +47,7 @@ export function PersonPage({ id }: { id: string }) {
   const [recording, setRecording] = useState(false)
   const [noting, setNoting] = useState(false)
   const [prep, setPrep] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const onChange = useCallback(() => reload(), [reload])
   usePeopleChanges(onChange)
 
@@ -68,6 +71,37 @@ export function PersonPage({ id }: { id: string }) {
     } catch (x) {
       setProblem(commandError(x))
       throw x
+    }
+  }
+
+  /** «Удалить»: leave for the list with «Отменить» in the toast (restore within 7 days). */
+  const remove = async () => {
+    if (!d) return
+    const name = d.person.name
+    setProblem(null)
+    try {
+      const r = await invoke('person_delete', { id: d.person.id })
+      setRemoving(false)
+      navigate({ page: 'people' })
+      toast({
+        title: pe.removed(name),
+        description: pe.removedDetail(r.facts),
+        duration: UNDO_MS,
+        action: {
+          label: ch.undo,
+          onClick: () =>
+            void invoke('person_restore', { id: r.id }).then(
+              () => {
+                toast({ title: pe.restored(name), variant: 'success' })
+                navigate({ page: 'person', personId: r.id })
+              },
+              (x: unknown) => toast({ title: commandError(x), variant: 'danger' }),
+            ),
+        },
+      })
+    } catch (x) {
+      setRemoving(false)
+      setProblem(commandError(x))
     }
   }
 
@@ -124,6 +158,9 @@ export function PersonPage({ id }: { id: string }) {
             <DropdownMenuContent>
               <DropdownMenuItem onSelect={() => setEditing((e) => !e)}>{editing ? pe.editDone : pe.edit}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setMerging(true)}>{pe.merge}</DropdownMenuItem>
+              <DropdownMenuItem variant="danger" onSelect={() => setRemoving(true)}>
+                {pe.remove}
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -325,6 +362,22 @@ export function PersonPage({ id }: { id: string }) {
           )}
         </Section>
       </div>
+      <Dialog open={removing} onOpenChange={setRemoving}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{pe.removeTitle(p.name)}</DialogTitle>
+            <DialogDescription>{pe.removeText}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRemoving(false)}>
+              {pe.removeCancel}
+            </Button>
+            <Button variant="danger" onClick={() => void remove()}>
+              {pe.remove}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <MergeDialog
         open={merging}
         onOpenChange={setMerging}
